@@ -781,11 +781,10 @@ and pattern pat =
                | _ -> false)
              ps
       in
-      H.map_pattern ~closed (l, List_.map patlist_arg ps, r)
+      H.map_pattern ~closed (l, List_.map hash_pattern_arg ps, r)
   | PatWhen (pat, exp) -> G.PatWhen (pattern pat, expr exp)
   | PatAs (pat, id) -> G.PatAs (pattern pat, (ident id, G.empty_id_info ()))
-  | PatPin (_tk, exp) ->
-      OtherPat (("PatPin", G.fake "PatPin"), [ G.E (expr exp) ])
+  | PatPin (tk, exp) -> OtherPat (("PatPin", tk), [ G.E (expr exp) ])
 
 and patlist_arg = function
   | PArgSplat (tk, idopt) ->
@@ -797,7 +796,7 @@ and patlist_arg = function
       let exp =
         G.E (G.Call (G.IdSpecial (G.Spread, tk) |> G.e, arg |> fb) |> G.e)
       in
-      G.OtherPat (("PArgSplat", G.fake "PArgSplat"), [ exp ])
+      G.OtherPat (("PArgSplat", tk), [ exp ])
   | PArgKeyVal (p1, tk, p2) ->
       let p2 =
         match p2 with
@@ -808,6 +807,12 @@ and patlist_arg = function
   | PArgPat p -> pattern p
   | PArgSplatNil (tk1, tk2) -> G.OtherPat (("PArgSplatNil", tk1), [ G.Tk tk2 ])
   | PArgEllipsis tok -> PatEllipsis tok
+
+and hash_pattern_arg = function
+  | PArgSplat (tk, Some x) ->
+      H.map_pattern_rest tk (G.PatId (ident x, G.empty_id_info ()))
+  | PArgSplat (tk, None) -> H.map_pattern_rest tk (PatWildcard tk)
+  | arg -> patlist_arg arg
 
 and type_ e =
   let e = expr e in

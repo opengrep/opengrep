@@ -43,3 +43,43 @@ def break_skips_the_rest_of_the_loop(ks):
                 pass
         # ok: taint-switch-case-python
         sink(y)
+
+
+def mapping_rest_binds_the_map():
+    v = {"a": 1, "b": taint_source()}
+    match v:
+        case {"a": 1, **rest}:
+            # ruleid: taint-switch-case-python
+            sink(rest)
+
+
+def mapping_rest_of_an_untainted_map():
+    v = {"a": 1, "b": 2}
+    match v:
+        case {"a": 1, **rest}:
+            # ok: taint-switch-case-python
+            sink(rest)
+
+
+def mapping_literal_key():
+    v = {1: taint_source()}
+    match v:
+        case {1: x}:
+            # ruleid: taint-switch-case-python
+            sink(x)
+
+
+def mapping_value_key():
+    v = {Color.RED: taint_source()}
+    match v:
+        case {Color.RED: y}:
+            # ruleid: taint-switch-case-python
+            sink(y)
+
+
+def mapping_other_key():
+    v = {"k": taint_source(), "j": 1}
+    match v:
+        case {"j": w}:
+            # ok: taint-switch-case-python
+            sink(w)

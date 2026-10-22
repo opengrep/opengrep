@@ -510,6 +510,13 @@ let key_offset_of_pattern (key_pat : G.pattern) : offset option =
       Some (dot_offset (prefix ^ String_.strip_wrapping_char ':' s, tok))
   | _ -> None
 
+(* The key of a map-pattern entry as an expression, when it is a value. *)
+let key_expr_of_pattern (key_pat : G.pattern) : G.expr option =
+  match key_pat with
+  | G.PatLiteral lit -> Some (G.L lit |> G.e)
+  | G.OtherPat (("ExprToPattern", _), [ G.E e ]) -> Some e
+  | _ -> None
+
 (*****************************************************************************)
 (* lvalue *)
 (*****************************************************************************)
@@ -849,7 +856,7 @@ and pattern env pat : stmts * lval * stmts =
    * identifier binds nothing. *)
   | G.OtherPat (("Subpattern", _), [ G.I _; G.P inner ]) -> pattern env inner
   (* A pattern built by [H.map_pattern] binds what its key-value entries
-   * bind. *)
+   * bind, and its rest entry binds the whole map. *)
   | G.OtherPat ((("MapPattern" | "ClosedMapPattern"), _), _) -> (
       match H.map_pattern_entries pat with
       | Some (l, entries, r) ->
@@ -858,8 +865,22 @@ and pattern env pat : stmts * lval * stmts =
               CLJ_ME1.map_binding_entries entries
             else entries
           in
-          pattern env
-            (G.PatList (l, List.filter H.is_map_pair_pattern entries, r))
+          let pre_ss, lval, ss =
+            pattern env
+              (G.PatList (l, List.filter H.is_map_pair_pattern entries, r))
+          in
+          let rest_ss =
+            entries
+            |> List.concat_map (fun (entry : G.pattern) ->
+                   match H.map_pattern_rest_of entry with
+                   | Some rest ->
+                       pattern_assign_statements env
+                         ~eorig:(Related (G.P rest))
+                         (mk_e (Fetch lval) (Related (G.P rest)))
+                         rest
+                   | None -> [])
+          in
+          (pre_ss, lval, ss @ rest_ss)
       | None -> todo (G.P pat))
   | G.PatWhen (pat_inner, when_expr) ->
       let pre_ss, lval, pat_stmts = pattern env pat_inner in
@@ -940,7 +961,19 @@ and map_pair_assign_stmts env tmp (pat : G.pattern) : stmt list =
           let lval_i = { base = Var tmp; rev_offset = [ offset_i ] } in
           let exp = mk_e (Fetch lval_i) eorig in
           pattern_assign_statements env exp ~eorig val_pat
-      | None -> fixme_stmt ToDo (G.P pat))
+      | None -> (
+          (* a key that is a value with no static offset (Python `1`,
+             `Color.RED`): the value is [tmp[key]] *)
+          match key_expr_of_pattern key_pat with
+          | Some key_e ->
+              let eorig = Related (G.P pat) in
+              let key_ss, key = expr env key_e in
+              let offset_i = { o = Index key; oorig = NoOrig } in
+              let lval_i = { base = Var tmp; rev_offset = [ offset_i ] } in
+              key_ss
+              @ pattern_assign_statements env (mk_e (Fetch lval_i) eorig) ~eorig
+                  val_pat
+          | None -> fixme_stmt ToDo (G.P pat)))
   | _ -> fixme_stmt ToDo (G.P pat)
 
 and _catch_exn env exn : stmts * lval * stmts =
@@ -1266,13 +1299,7 @@ and pattern_match_cond env (scrutinee : IL.exp) (pat : G.pattern) :
       |> List_.map (fun p ->
              match H.unwrap_map_pair_pattern p with
              | G.PatKeyVal (key, value) ->
-                 let key_expr =
-                   match key with
-                   | G.PatLiteral lit -> Some (G.L lit |> G.e)
-                   | G.OtherPat (("ExprToPattern", _), [ G.E e ]) -> Some e
-                   | _ -> None
-                 in
-                 (key_expr, key_offset_of_pattern key, value)
+                 (key_expr_of_pattern key, key_offset_of_pattern key, value)
              | other -> (None, None, other))
       |> pm_lower_entries env scrutinee
   | G.PatList (_, pats, t2) ->
@@ -3818,6 +3845,12 @@ and dict env (_, orig_entries, _) orig : stmts * exp =
             | G.Container (G.Tuple, (_, [ korig; vorig ], _)) ->
                 entry_of_kv korig vorig
             | _ -> todo (G.E orig))
+        (* Python `{**other}` and Ruby `{**other}` unpack a mapping. *)
+        | G.Call
+            ( { e = G.IdSpecial ((G.Spread | G.HashSplat), _); _ },
+              (_, [ G.Arg e ], _) ) ->
+            let ss, e' = expr env e in
+            (ss, Spread e')
         | __else__ -> todo (G.E orig))
       orig_entries
   in
