@@ -342,12 +342,15 @@ let check_destination_in_targets (targets : Scanning_root.t list)
   let absolute (path : Fpath.t) : Fpath.t =
     Fpath.normalize (Fpath.append cwd path)
   in
-  let rec deepest_existing (path : Fpath.t) : Fpath.t =
+  (* the deepest existing directory of [path] and the segments below it *)
+  let rec deepest_existing (path : Fpath.t) (missing : string list) :
+      Fpath.t * string list =
     let path = Fpath.rem_empty_seg path in
     match UFile.entry path with
     | UFile.Absent when not (Fpath.is_root path) ->
-        deepest_existing (Fpath.parent path)
-    | _ -> path
+        let parent, base = Fpath.split_base path in
+        deepest_existing parent (Fpath.to_string base :: missing)
+    | _ -> (path, missing)
   in
   if Fpath.is_rel dest_path then
     targets
@@ -369,15 +372,19 @@ let check_destination_in_targets (targets : Scanning_root.t list)
              if inside then
                (* not normalised: a '..' after a symbolic link goes to the
                   parent of the link's target *)
-               match
-                 Rpath.of_fpath
-                   (deepest_existing
-                      (Fpath.parent (Fpath.append cwd dest_path)))
-               with
+               let existing, missing =
+                 deepest_existing (Fpath.parent (Fpath.append cwd dest_path)) []
+               in
+               match Rpath.of_fpath existing with
                | Ok path
                  when Fpath.is_prefix
                         (Fpath.to_dir_path dir.canonical)
-                        (Fpath.to_dir_path (Rpath.to_fpath path)) ->
+                        (* normalised: the missing directories do not exist
+                           yet, so none of them is a symbolic link *)
+                        (Fpath.to_dir_path
+                           (Fpath.normalize
+                              (List.fold_left Fpath.add_seg
+                                 (Rpath.to_fpath path) missing))) ->
                    ()
                | Ok _
                | Error _ ->
