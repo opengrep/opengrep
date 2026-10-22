@@ -239,10 +239,8 @@ let scan_baseline_and_remove_duplicates (caps : < Cap.chdir ; Cap.tmp >)
       Profiler.record profiler ~name:"baseline_core_time" (fun () ->
           Git_wrapper.run_with_worktree caps ~commit (fun () ->
               Globals.reset ();
-              (* the baseline worktree holds the same directories as the
-                 repository, so a target relative to the current directory
-                 names the same file there; an absolute one would name the
-                 file of the head instead *)
+              (* relative paths refer to the same files in the baseline
+                 worktree *)
               let in_baseline ({ target_fpath; _ } : Target_and_root.t) : bool =
                 let x = !!(from_cwd target_fpath) in
                 Sys.file_exists x
@@ -251,9 +249,8 @@ let scan_baseline_and_remove_duplicates (caps : < Cap.chdir ; Cap.tmp >)
                 | S_LNK -> false
                 | _ -> true
               in
-              (* Per-target replay targets carry [project_root = None]: the
-                 per-target engine does not consult it.  Interfile replay
-                 targets get real roots below instead — see
+              (* [project_root = None]: the per-target engine does not read
+                 it; interfile replay targets get their roots from
                  [baseline_targets]. *)
               let targets_in_match =
                 List_.filter_map
@@ -273,25 +270,8 @@ let scan_baseline_and_remove_duplicates (caps : < Cap.chdir ; Cap.tmp >)
                   baseline_rules
               in
               let interfile_targets () : replay_input =
-                  (* An interfile match depends on files that carry no match of
-                     their own — the caller supplying the taint — so replaying
-                     only [targets_in_match] cannot reproduce it: the baseline
-                     comes up empty and every pre-existing cross-file finding
-                     gets reported as newly introduced.  The head's scanned set
-                     is no help either, since a diff scan already narrowed the
-                     head to the changed files, so take the baseline's own full
-                     target set. *)
-                  (* Rediscover targets AND project roots inside the baseline
-                     worktree, exactly as the head scan discovered them in the
-                     real checkout.  Rebuilding targets from bare paths with
-                     [project_root = None] would make interfile dispatch fall
-                     back to [cwd] as the root — and [run_with_worktree] enters
-                     the worktree at the subdirectory matching the launch cwd,
-                     so a scan launched from a repo subdirectory would build
-                     the baseline graph without the companion files outside
-                     that subdirectory, resurrecting pre-existing cross-file
-                     findings as "new".  Multi-root scans lose their per-target
-                     roots the same way. *)
+                  (* targets and their project roots, found again in the
+                     baseline worktree as in the head scan *)
                   (* the roots relative to the current directory, as the
                      targets are: an absolute root is the head checkout, and
                      the replay would scan that, not the baseline *)
@@ -419,21 +399,11 @@ let scan_baseline (caps : < Cap.chdir ; Cap.tmp >) (conf : Scan_CLI.conf)
     | Find_targets.Rev rev -> rev
   in
   let status = Git_wrapper.status ~cwd:(Fpath.v ".") ~commit () in
-  (* The differential scan works on paths relative to the current directory:
-     that is the form git lists (Git_wrapper.status) and the form the
-     baseline worktree is scanned in. The targets of an absolute scanning
-     root are absolute, and those of a root above the current directory keep
-     its '../' prefix; both are made relative to the current directory to be
-     matched against git's paths, and are scanned and reported as the user
-     wrote them, exactly as without a baseline. Without this they match none
-     of git's paths and the scan reports no finding and no error. *)
+  (* Paths are matched relative to the current directory; the targets are
+     scanned and reported as given. *)
   let cwd = Rpath.getcwd () |> Rpath.to_fpath |> Fpath.to_dir_path in
-  (* the current directory above is free of symbolic links; a root that
-     goes through one ('/tmp' on macOS, a junction on Windows) is not,
-     and the two cannot be relativized against each other.
-     Only the directory is resolved, so a target that is itself a symlink
-     keeps the name git lists it under. The targets share a few directories,
-     each resolved once. *)
+  (* [cwd] is resolved, so the directory of each target is resolved too; a
+     target that is a symlink keeps the name git lists. *)
   let resolved_dirs : (Fpath.t, Fpath.t) Hashtbl.t = Hashtbl.create 16 in
   let resolve_dir (dir : Fpath.t) : Fpath.t =
     match Hashtbl.find_opt resolved_dirs dir with
