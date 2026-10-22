@@ -3158,13 +3158,17 @@ and expr_lazy_op env op tok arg0 args eorig : stmts * exp =
   let ss0, arg0' = argument env arg0 in
   let (acc_ss, _), args' =
     (* Consider A && B && C, side-effects in B must only take effect `if A`,
-     * and side-effects in C must only take effect `if A && B`. *)
+     * and side-effects in C must only take effect `if A && B`. In
+     * A || B || C they take effect in the else branch instead. *)
     args
     |> List.fold_left_map
          (fun (acc_ss, cond) argi ->
            let ssi, argi' = argument env argi in
            let if_ss =
-             if ssi <> [] then [mk_s @@ If (tok, cond, ssi, [])]
+             if ssi <> [] then
+               match op with
+               | G.Or -> [ mk_s @@ If (tok, cond, [], ssi) ]
+               | _ -> [ mk_s @@ If (tok, cond, ssi, []) ]
              else []
            in
            let condi =
