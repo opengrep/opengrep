@@ -1087,8 +1087,8 @@ let output_format_conf ~text ~files_with_matches ~json ~emacs ~vim ~sarif
 let outputs_conf ~text_outputs ~json_outputs ~emacs_outputs ~vim_outputs
     ~sarif_outputs ~gitlab_sast_outputs ~gitlab_secrets_outputs
     ~junit_xml_outputs =
-  (* the flag each format comes from, so that a clash can name what was
-   * actually typed rather than the constructor behind it *)
+  (* the flag each format comes from, so that a clash refers to the flag as
+   * given rather than to the constructor behind it *)
   let by_format : (Output_format.t * string * string list) list =
     [
       (Output_format.Text, "--text-output", text_outputs);
@@ -1204,7 +1204,7 @@ let test_CLI_conf ~test ~target_roots ~config ~json ~force_color ~optimizations
         config
     in
     (* those three flags are options in the scan CLI too, so the test run
-     * gets the value the user typed, whatever it is, and None when the flag
+     * gets the value as given, whatever it is, and None when the flag
      * is absent
      *)
     Some
