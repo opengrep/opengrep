@@ -4090,16 +4090,12 @@ and stmt_expr env ?g_expr st : stmts * exp =
       (* Switch used as an expression (e.g. Elixir `case`).
        * Mirror the stmt-context Switch handler but lower each case body with
        * stmt_expr so the branch value is captured into a fresh variable. *)
-      let ss, translate_cases, switch_expr_opt' =
+      let ss, translate_case, switch_expr_opt' =
         match switch_expr_opt with
         | Some switch_expr ->
             let ss, switch_expr' = cond env switch_expr in
-            ( ss,
-              switch_expr_and_cases_to_exp tok
-                (H.cond_to_expr switch_expr)
-                switch_expr',
-              Some switch_expr' )
-        | None -> ([], cases_to_exp tok, None)
+            (ss, switch_expr_and_case_to_exp switch_expr', Some switch_expr')
+        | None -> ([], case_to_exp, None)
       in
       let break_label, break_label_s, switch_env =
         switch_break_label env tok
@@ -4114,7 +4110,7 @@ and stmt_expr env ?g_expr st : stmts * exp =
       in
       let jumps, bodies =
         cases_and_bodies_to_stmts switch_env switch_expr_opt' tok break_label
-          translate_cases lower_body cases_and_bodies
+          translate_case lower_body cases_and_bodies
       in
       let eorig =
         match g_expr with
@@ -4680,23 +4676,19 @@ and stmt_aux env st : stmts =
       let st2 = List.concat_map (stmt env) (Option.to_list st2) in
       ss @ condition_output env e' tok @ [ mk_s (If (tok, e', st1, st2)) ]
   | G.Switch (tok, switch_expr_opt, cases_and_bodies) ->
-      let ss, translate_cases, switch_expr_opt' =
+      let ss, translate_case, switch_expr_opt' =
         match switch_expr_opt with
         | Some switch_expr ->
             let ss, switch_expr' = cond env switch_expr in
-            ( ss,
-              switch_expr_and_cases_to_exp tok
-                (H.cond_to_expr switch_expr)
-                switch_expr',
-              Some switch_expr' )
-        | None -> ([], cases_to_exp tok, None)
+            (ss, switch_expr_and_case_to_exp switch_expr', Some switch_expr')
+        | None -> ([], case_to_exp, None)
       in
       let break_label, break_label_s, switch_env =
         switch_break_label env tok
       in
 
       let jumps, bodies =
-        cases_and_bodies_to_stmts switch_env switch_expr_opt' tok break_label translate_cases
+        cases_and_bodies_to_stmts switch_env switch_expr_opt' tok break_label translate_case
           (stmt switch_env) cases_and_bodies
       in
       ss @ jumps @ bodies @ break_label_s
@@ -4903,92 +4895,57 @@ and for_each env tok (pat, tok2, e) st : stmts =
   @ break_label_s
 
 (* TODO: Maybe this and the following function could be merged *)
-and switch_expr_and_cases_to_exp tok switch_expr_orig switch_expr env cases : stmts * exp =
+and switch_expr_and_case_to_exp switch_expr env (case : G.case) : stmts * exp =
   (* If there is a scrutinee, the cases are expressions we need to check for equality with the scrutinee  *)
-  let ss, es =
-    List.fold_left
-      (fun (ss, es) -> function
-        | G.Case (tok, G.PatLiteral l) ->
-            ( ss,
-              case_value_test env.lang tok ~eorig:(related_tok tok) switch_expr
-                (mk_e (Literal l) (related_tok tok))
-              :: es )
-        | G.Case (_tok, (G.OtherPat ((tag, _), [ E _ ]) as pat))
-          when Option.is_some (relational_pattern_operator tag) ->
-            (* Relational pattern (`case < 0:`) or Kotlin range test
-             * (`in 1..5 ->`): a structural cond, not an
-             * equality. Route it through [pattern_match_cond], which rebuilds
-             * [switch_expr <op> rhs]. Must come before the generic
-             * [OtherPat (_, [E c])] equality shortcut below, which would
-             * otherwise turn it into [switch_expr == rhs]. *)
-            let pm_ss, pm_cond = pattern_match_cond env switch_expr pat in
-            (ss @ pm_ss, pm_cond :: es)
-        | G.Case (tok, G.OtherPat (_, [ E c ]))
-        | G.CaseEqualExpr (tok, c) ->
-            let c_ss, c' = expr env c in
-            ( ss @ c_ss,
-              case_value_test env.lang tok ~eorig:(related_tok tok) switch_expr
-                c'
-              :: es )
-        | G.Default tok ->
-            (* Default is not tested: cases_and_bodies_to_stmts leaves it out
-               of the cases it tests and sends control to it when they all fail.
-            *)
-            impossible (G.Tk tok)
-        | G.Case (_tok, pat) ->
-            (* Generic structural cond via [pattern_match_cond]: covers
-             * [PatLiteral] (when nested), [PatList]/[PatTuple] (length +
-             * per-slot recursion), [PatType], and via [pattern_to_expr]
-             * any future patterns the helper grows to support. A PatWhen
-             * guard is not part of this condition: [case_tests]
-             * tests it after the bindings of its pattern. *)
-            let pm_ss, pm_cond = pattern_match_cond env switch_expr pat in
-            (ss @ pm_ss, pm_cond :: es)
-        | G.OtherCase ((_todo_categ, tok), _any) ->
-            (ss, fixme_exp ToDo (G.Tk tok) (related_tok tok) :: es))
-      ([], []) cases
-  in
-  (* A [CasesAndBody] with a single case does not need the [Or] wrapper —
-   * unwrapping it here keeps downstream consumers (e.g. the arity-guard
-   * recogniser in the taint transfer) from having to peel it off. *)
-  ( ss,
-    match es with
-    | [ single ] -> single
-    | _ ->
-        {
-          e = Operator ((Or, tok), mk_unnamed_args es);
-          eorig = SameAs switch_expr_orig;
-        } )
+  match case with
+  | G.Case (tok, G.PatLiteral l) ->
+      ( [],
+        case_value_test env.lang tok ~eorig:(related_tok tok) switch_expr
+          (mk_e (Literal l) (related_tok tok)) )
+  | G.Case (_tok, (G.OtherPat ((tag, _), [ E _ ]) as pat))
+    when Option.is_some (relational_pattern_operator tag) ->
+      (* Relational pattern (`case < 0:`) or Kotlin range test
+       * (`in 1..5 ->`): a structural cond, not an
+       * equality. Route it through [pattern_match_cond], which rebuilds
+       * [switch_expr <op> rhs]. Must come before the generic
+       * [OtherPat (_, [E c])] equality shortcut below, which would
+       * otherwise turn it into [switch_expr == rhs]. *)
+      pattern_match_cond env switch_expr pat
+  | G.Case (tok, G.OtherPat (_, [ E c ]))
+  | G.CaseEqualExpr (tok, c) ->
+      let c_ss, c' = expr env c in
+      (c_ss, case_value_test env.lang tok ~eorig:(related_tok tok) switch_expr c')
+  | G.Default tok ->
+      (* Default is not tested: cases_and_bodies_to_stmts leaves it out
+         of the cases it tests and sends control to it when they all fail.
+      *)
+      impossible (G.Tk tok)
+  | G.Case (_tok, pat) ->
+      (* Generic structural cond via [pattern_match_cond]: covers
+       * [PatLiteral] (when nested), [PatList]/[PatTuple] (length +
+       * per-slot recursion), [PatType], and via [pattern_to_expr]
+       * any future patterns the helper grows to support. A PatWhen
+       * guard is not part of this condition: [case_tests]
+       * tests it after the bindings of its pattern. *)
+      pattern_match_cond env switch_expr pat
+  | G.OtherCase ((_todo_categ, tok), _any) ->
+      ([], fixme_exp ToDo (G.Tk tok) (related_tok tok))
 
-and cases_to_exp tok env cases : stmts * exp =
-  (* If we have no scrutinee, the cases are boolean expressions, so we Or them together *)
-  let ss, es =
-    List.fold_left
-      (fun (ss, es) -> function
-        | G.Case (tok, G.PatLiteral l) ->
-            (ss, { e = Literal l; eorig = related_tok tok } :: es)
-        | G.Case (_, G.OtherPat (_, [ E c ]))
-        | G.CaseEqualExpr (_, c) ->
-            let c_ss, c' = expr env c in
-            (ss @ c_ss, c' :: es)
-        | G.Default tok ->
-            (* Default is not tested: cases_and_bodies_to_stmts leaves it out
-               of the cases it tests and sends control to it when they all fail.
-            *)
-            impossible (G.Tk tok)
-        (* TODO: Other patterns? Maybe not worth it. *)
-        | G.Case (tok, _) ->
-            (ss, fixme_exp ToDo (G.Tk tok) (related_tok tok) :: es)
-        | G.OtherCase ((_, tok), _) ->
-            (ss, fixme_exp ToDo (G.Tk tok) (related_tok tok) :: es))
-      ([], []) cases
-  in
-  ( ss,
-    match es with
-    | [ single ] -> single
-    | _ ->
-        { e = Operator ((Or, tok), mk_unnamed_args es); eorig = related_tok tok }
-  )
+and case_to_exp env (case : G.case) : stmts * exp =
+  (* If we have no scrutinee, the cases are boolean expressions *)
+  match case with
+  | G.Case (tok, G.PatLiteral l) -> ([], { e = Literal l; eorig = related_tok tok })
+  | G.Case (_, G.OtherPat (_, [ E c ]))
+  | G.CaseEqualExpr (_, c) ->
+      expr env c
+  | G.Default tok ->
+      (* Default is not tested: cases_and_bodies_to_stmts leaves it out
+         of the cases it tests and sends control to it when they all fail.
+      *)
+      impossible (G.Tk tok)
+  (* TODO: Other patterns? Maybe not worth it. *)
+  | G.Case (tok, _) -> ([], fixme_exp ToDo (G.Tk tok) (related_tok tok))
+  | G.OtherCase ((_, tok), _) -> ([], fixme_exp ToDo (G.Tk tok) (related_tok tok))
 
 (* The branches of a switch: their tests, then their bodies, in order. The
  * cases of every branch are tested in order, `default` excepted; when they
@@ -4996,7 +4953,7 @@ and cases_to_exp tok env cases : stmts * exp =
  * and otherwise to [break_label]. Each body keeps its place: in a language
  * with fallthrough, a body that does not break falls into the next one,
  * except the body of a Java switch rule (`case 1 -> s`, tagged "->"). *)
-and cases_and_bodies_to_stmts env switch_expr_opt tok break_label translate_cases
+and cases_and_bodies_to_stmts env switch_expr_opt tok break_label translate_case
     lower_body (cases_and_bodies : G.case_and_body list) : stmts * stmts =
   let is_default = function
     | G.Default _ -> true
@@ -5029,7 +4986,7 @@ and cases_and_bodies_to_stmts env switch_expr_opt tok break_label translate_case
         let jump =
           match tested with
           | [] -> jumps
-          | _ -> case_tests env switch_expr_opt tok translate_cases label tested jumps
+          | _ -> case_tests env switch_expr_opt tok translate_case label tested jumps
         in
         let default_s =
           if List.exists is_default cases then [ mk_s (Label default_label) ]
@@ -5061,13 +5018,13 @@ and cases_and_bodies_to_stmts env switch_expr_opt tok break_label translate_case
  * Each test ends in a jump, to [body_label] or to the next test, and the
  * bindings sit here rather than before the body, which a previous body may
  * fall into. *)
-and case_tests env cond_opt tok translate_cases body_label cases jumps : stmts =
+and case_tests env cond_opt tok translate_case body_label cases jumps : stmts =
   let goto label = mk_s (Goto (tok, label)) in
   let rec tests = function
     | [] -> jumps
     | case :: rest ->
         let next_label = fresh_label env ~label:"__switch_next" tok in
-        let case_ss, case_cond = translate_cases env [ case ] in
+        let case_ss, case_cond = translate_case env case in
         let bind pat =
           match cond_opt with
           | Some cond when pattern_binds pat ->
