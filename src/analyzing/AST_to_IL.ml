@@ -81,8 +81,8 @@ type env = {
    *
    * Only [assign] on a container LHS and the [VarDef]-with-[EPattern]
    * case of [stmt_aux] set it. The other entry points that reach
-   * [pattern] — [LetPattern], `for`-loop headers, `match`/`case` and
-   * `with … as` patterns — leave it unset, so a member/index target in
+   * [pattern] ([LetPattern], `for`-loop headers, `match`/`case` and
+   * `with … as` patterns) leave it unset, so a member/index target in
    * those binding contexts (e.g. Python's `for o.a, o.b in xs` or
    * `with f() as o.d`) evaluates into a throwaway tmp instead of
    * binding. That is a known gap, not a guarantee. Cleared on every
@@ -390,7 +390,7 @@ let rec is_destructuring_pattern (p : G.pattern) : bool =
       true
   | G.PatTyped (p1, _) -> is_destructuring_pattern p1
   (* `let x @ p = f()`: [pattern] binds both the alias and the inner
-   * pattern's variables, whatever shape [p] has — even a plain
+   * pattern's variables, whatever shape [p] has: even a plain
    * `let a @ b` binds two variables, which [lval_of_ent] cannot do. *)
   | G.PatAs _ -> true
   | _ -> false
@@ -419,7 +419,7 @@ let case_value_test (lang : Lang.t) (tok : Tok.t) ~(eorig : orig)
   in
   mk_e (Operator ((op, tok), mk_unnamed_args args)) eorig
 
-(* The comparison of a test pattern whose subject is implicit: a C#
+(* The comparison of a test pattern whose scrutinee is implicit: a C#
  * relational pattern (`< 5`) or a Kotlin range test (`in r`). The front end
  * records the operator as the tag of an [OtherPat] holding the rhs. *)
 let relational_pattern_operator (tag : string) : G.operator option =
@@ -481,18 +481,18 @@ let record_field_offset (tok : Tok.t) (dot_ident : G.dotted_ident) : offset =
   | [] -> dot_offset ("", tok)
 
 (* Build a field [Dot] offset from a map-pair key pattern. Returns [None]
- * for opaque keys — callers fall back to binding the value without a key
+ * for opaque keys: callers fall back to binding the value without a key
  * projection, losing field-sensitivity for that leaf.
  *
  * The [OtherPat((":"|"::"), …)] branches below recognise the Clojure
  * parser's encoding of atom keys; no other parser emits that tag.
  * Clojure distinguishes [:body] (plain keyword) from [::body]
- * (auto-resolved namespaced keyword) — they denote different runtime
+ * (auto-resolved namespaced keyword): they denote different runtime
  * atoms and must produce different offsets. [G.Atom] cannot currently
  * carry that distinction, so we reconstruct the surface form
  * [":body"] / [":body"] from the tag prefix. If [G.Atom] is later
  * extended with a "kind" field, this handling can collapse into the
- * [PatLiteral (G.Atom …)] branch — option (3) in the design
+ * [PatLiteral (G.Atom …)] branch, option (3) in the design
  * discussion. *)
 let key_offset_of_pattern (key_pat : G.pattern) : offset option =
   let stripped (s, tok) = (String_.strip_wrapping_char ':' s, tok) in
@@ -659,8 +659,8 @@ and pattern env pat : stmts * lval * stmts =
           (* Positional list/tuple destructure with optional trailing
            * rest. Each non-rest slot lowers as [pat_i = tmp[i]]. A
            * trailing [PatConstructor("&", [rest_pat])] (Clojure
-           * variadic rest binding) lowers as [rest_pat = tmp[Slice k]]
-           * — a view of [tmp] from index [k] onwards. The slice offset
+           * variadic rest binding) lowers as [rest_pat = tmp[Slice k]],
+           * a view of [tmp] from index [k] onwards. The slice offset
            * carries through to the engine's shape inference: a sink on
            * [rest_pat] reads positions [k..] only, leaving [tmp[0..k-1]]
            * (the head bindings) outside its scope. *)
@@ -729,7 +729,7 @@ and pattern env pat : stmts * lval * stmts =
             (* Rust rest marker: [a, .., z] / (a, .., z) / P(m, ..). It
              * skips any number of elements and binds nothing itself.
              * Slots before it are exact. Slots after it are end-relative,
-             * which this front-indexed lowering cannot express — each is
+             * which this front-indexed lowering cannot express: each is
              * returned with the tail's start index and bound as a view of
              * [tmp[i..]] below: a may-over-approximation (the union of
              * every slot the element could be), not a wrong slot and not
@@ -766,8 +766,8 @@ and pattern env pat : stmts * lval * stmts =
              * scrutinee, whose taint read is the union of those slots.
              * Exact binding ("k-th from the end") would need an
              * end-relative offset kind in [IL.offset]/[Taint.offset],
-             * plus arity tracking in [Obj] shapes to resolve it soundly
-             * — sparse shapes built by writes do not know their length.
+             * plus arity tracking in [Obj] shapes to resolve it soundly:
+             * a sparse shape built by writes does not record its length.
              * For Rust, when the scrutinee is a syntactic literal the
              * marker never reaches here: [expand_rest_marker_by_arity] has
              * already rewritten it into exact wildcard slots. *)
@@ -783,8 +783,8 @@ and pattern env pat : stmts * lval * stmts =
   | G.PatConstructor (G.Id ((_s, tok), _id_info), pats)
     when H.is_map_pair_list pats ->
       (* Elixir struct pattern [%S{a: x}]: the constructor wraps the
-       * key-value pairs over the incoming map. Lower as a map destructure
-       * rather than a positional tuple. *)
+       * key-value pairs over the incoming map, so it is lowered as a map
+       * pattern, not as a tuple. *)
       pattern env (G.PatList (G.fake "[", pats, tok))
   | G.PatConstructor (G.Id ((_s, tok), _id_info), pats) ->
       pattern env (G.PatTuple (G.fake "(", pats, tok))
@@ -888,9 +888,9 @@ and pattern env pat : stmts * lval * stmts =
      *
      * In a destructuring-assignment context ([env.pattern_binds_lvals])
      * and when the expression is a valid assignment target, bind to that
-     * lval so the destructured value actually reaches it. Otherwise — in
+     * lval so the destructured value actually reaches it. Otherwise (in
      * particular for a `case` label such as `case Colors.RED:`, which is a
-     * value to compare against and not a binding target — evaluate the
+     * value to compare against and not a binding target) evaluate the
      * expression so side-effects and taint flow are still captured, and
      * bind a fresh tmp.
      *
@@ -1303,7 +1303,7 @@ and pattern_match_cond env (scrutinee : IL.exp) (pat : G.pattern) :
       ([], pm_lower_type scrutinee name)
   (* C# relational patterns (`< 5`, `>= 0`, …) and Kotlin `when` range tests
    * (`in r`, `!in r`). The frontend records only the
-   * operator and the rhs; the subject is implicit. We reconstruct the real
+   * operator and the rhs; the scrutinee is implicit. We reconstruct the real
    * comparison [scrutinee <op> rhs] here, against the single (already
    * materialised) scrutinee, so it is evaluated once and stays anchored on
    * the scrutinee for cond evaluation. *)
@@ -1946,7 +1946,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
   (* Clojure keyword-as-function [(:body m)]: a single-argument map
    * lookup by the atom [:body]. Lower as a field access
    * [Fetch (m, [Dot :body])] so the shape layer projects the caller's
-   * [Obj] by the matching [Ostr] offset — symmetric with the
+   * [Obj] by the matching [Ostr] offset, symmetric with the
    * map-literal key lowering in [dict]. Macro-expanded chains like
    * [(-> m :body :nested)] arrive as nested [Call] forms, so the
    * recursive [nested_lval] on the argument handles the threaded
@@ -2088,7 +2088,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
    * [h.dig(:a, :b, …)]. Lower as a [Fetch] with a [Dot] offset (and
    * a conditional default-assign for the two-argument [fetch] form)
    * so the shape layer projects the caller's [Obj] by the matching
-   * [Ostr] offset — symmetric with bracket access [h[:k]] and with
+   * [Ostr] offset, symmetric with bracket access [h[:k]] and with
    * the Clojure keyword-as-function lowering above. [ruby_field_
    * access_decode] returns [None] for dynamic keys or unrecognised
    * shapes; in that case we fall through to the generic call
@@ -2197,7 +2197,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
           let tok = G.fake "call" in
           call_generic env ~void tok eorig callee args)
   (* Python library-call field-access: [getattr(obj, "k")] /
-   * [getattr(obj, "k", default)] — the built-in reflective attribute
+   * [getattr(obj, "k", default)], the built-in reflective attribute
    * read. Lower as a [Fetch] with a [Dot] offset so the shape layer
    * projects the caller's [Obj] by the matching [Ostr] offset; the
    * default variant emits [tmp = obj.k; if tmp == nil then tmp =
@@ -2206,8 +2206,8 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
    *
    * [d.get("k")] is deliberately NOT rewritten: [.get] is overloaded
    * across Python's stdlib and third-party libraries (dict, Session,
-   * Queue, Popen, …) and without type info we cannot tell a dict
-   * receiver apart from a method on some other object. A heuristic
+   * Queue, Popen, …), and without type information a dict receiver
+   * cannot be distinguished from another object. A heuristic
    * rewrite would mis-lower e.g. [requests.Session().get(url)] as
    * [Session.url] and break unrelated rules. *)
   | G.Call
@@ -2226,13 +2226,13 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
       emit_field_access env ~callee ~eorig obj_expr id (Some default_expr)
   (* Elixir library-call field-access idioms:
    * - [Map.get(m, :k)] / [Map.get(m, :k, default)]
-   * - [Map.fetch(m, :k)] / [Map.fetch!(m, :k)] — both lower to a
+   * - [Map.fetch(m, :k)] / [Map.fetch!(m, :k)]: both lower to a
    *   plain [Fetch]; the [{:ok, _} | :error] wrapping of [fetch] is
    *   erased (precision loss is acceptable for taint purposes).
-   * - [get_in(m, [:a, :b, …])] — nested lookup; each list element
+   * - [get_in(m, [:a, :b, …])]: nested lookup; each list element
    *   must be a literal atom/string.
    * Dynamic keys fall through to the generic call. *)
-  (* [Map.get(m, :k)] / [Map.fetch!(m, :k)] — both return the value
+  (* [Map.get(m, :k)] / [Map.fetch!(m, :k)]: both return the value
    * directly (one as nil-on-absent, the other as raise-on-absent).
    * Lower as plain [Fetch]. *)
   | G.Call
@@ -2246,7 +2246,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
          && Option.is_some (literal_field_ident key_expr) ->
       let id = Option.get (literal_field_ident key_expr) in
       emit_field_access env ~callee ~eorig map_expr id None
-  (* [Map.get(m, :k, default)] — eager default, conditional assign. *)
+  (* [Map.get(m, :k, default)]: eager default, conditional assign. *)
   | G.Call
       ( { e = G.DotAccess
               ( { e = G.N (G.Id (("Map", _), _)); _ },
@@ -2324,7 +2324,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
       ( ss_map @ [ assign_field; if_stmt ],
         mk_e (Fetch result_lval) eorig )
   (* Java library-call field-access idioms, type-gated on the
-   * receiver being a known [java.util.Map] subtype — [.get] and
+   * receiver being a known [java.util.Map] subtype: [.get] and
    * [.getOrDefault] exist on many unrelated Java types, so we only
    * rewrite when [id_info.id_type] resolves to a Map-family class.
    * Untyped receivers (e.g. parameters without populated [id_type])
@@ -2348,7 +2348,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
          && Option.is_some (literal_field_ident key_expr) ->
       let id = Option.get (literal_field_ident key_expr) in
       emit_field_access env ~callee ~eorig receiver id (Some default_expr)
-  (* [m.put(literal, v)] on a Map-typed receiver — lower as a field
+  (* [m.put(literal, v)] on a Map-typed receiver: lower as a field
    * assign [m.literal = v] so literal-key construction builds a
    * per-field [Obj] shape and field-sensitive [.get] reads flow
    * through. [put] returns the previous value; the emit helper
@@ -2389,7 +2389,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
       let id = Option.get (literal_field_ident key_expr) in
       emit_field_access env ~callee ~eorig receiver id (Some default_expr)
   (* [d.Add(literal, v)] and [d.TryAdd(literal, v)] on a dictionary-
-   * typed receiver — lower as [d.literal = v]. [Add] throws on
+   * typed receiver: lower as [d.literal = v]. [Add] throws on
    * duplicate keys and [TryAdd] returns a bool; both return the
    * prior value, which the emit helper captures precisely. *)
   | G.Call
@@ -2427,7 +2427,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
          && Option.is_some (literal_field_ident key_expr) ->
       let id = Option.get (literal_field_ident key_expr) in
       emit_field_access env ~callee ~eorig receiver id (Some default_expr)
-  (* [m.put(k, v)] / [m.set(k, v)] — field assign, return prior. *)
+  (* [m.put(k, v)] / [m.set(k, v)]: field assign, return prior. *)
   | G.Call
       ( { e = G.DotAccess
               (receiver, _, G.FN (G.Id ((("put" | "set"), _), _))); _ } as
@@ -2438,7 +2438,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
          && Option.is_some (literal_field_ident key_expr) ->
       let id = Option.get (literal_field_ident key_expr) in
       emit_field_write_returning_prior env ~callee ~eorig receiver id value_expr
-  (* [m.putIfAbsent(k, v)] — conditional field assign, return prior. *)
+  (* [m.putIfAbsent(k, v)]: conditional field assign, return prior. *)
   | G.Call
       ( { e = G.DotAccess
               (receiver, _, G.FN (G.Id (("putIfAbsent", _), _))); _ } as
@@ -2449,7 +2449,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
          && Option.is_some (literal_field_ident key_expr) ->
       let id = Option.get (literal_field_ident key_expr) in
       emit_field_write_if_absent env ~callee ~eorig receiver id value_expr
-  (* [m.remove(k)] — clear cell, return prior. *)
+  (* [m.remove(k)]: clear cell, return prior. *)
   | G.Call
       ( { e = G.DotAccess
               (receiver, _, G.FN (G.Id (("remove", _), _))); _ } as
@@ -2460,7 +2460,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
          && Option.is_some (literal_field_ident key_expr) ->
       let id = Option.get (literal_field_ident key_expr) in
       emit_field_remove env ~callee ~eorig receiver id
-  (* [m.getOrElse(k) { body }] — Kotlin trailing-lambda. The parser
+  (* [m.getOrElse(k) { body }]: Kotlin trailing-lambda. The parser
    * encodes this as [Call(Call(m.getOrElse, [k]), [lambda])], so we
    * match the nested-Call shape and invoke the lambda with the key
    * on the fall-through branch. *)
@@ -2508,7 +2508,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
          && Option.is_some (literal_field_ident key_expr) ->
       let id = Option.get (literal_field_ident key_expr) in
       emit_field_access env ~callee ~eorig receiver id (Some default_expr)
-  (* [m.put(k, v)] and [m.update(k, v)] — field assign, return
+  (* [m.put(k, v)] and [m.update(k, v)]: field assign, return
    * prior. [put] returns [Option[V]], [update] returns [Unit];
    * both are captured identically by the helper. *)
   | G.Call
@@ -2521,7 +2521,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
          && Option.is_some (literal_field_ident key_expr) ->
       let id = Option.get (literal_field_ident key_expr) in
       emit_field_write_returning_prior env ~callee ~eorig receiver id value_expr
-  (* [m += (k -> v)] — the tuple is constructed via the [.->] method
+  (* [m += (k -> v)]: the tuple is constructed via the [.->] method
    * call on the key, so we match the nested Call shape. *)
   | G.Call
       ( { e = G.DotAccess
@@ -2543,7 +2543,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
          && Option.is_some (literal_field_ident key_expr) ->
       let id = Option.get (literal_field_ident key_expr) in
       emit_field_write_returning_prior env ~callee ~eorig receiver id value_expr
-  (* Bare apply-read [m(k)] — Scala's apply-syntax, equivalent to
+  (* Bare apply-read [m(k)]: Scala's apply-syntax, equivalent to
    * [m.apply(k)]. The callee is a plain [Name] (not a DotAccess).
    * Gate on the name resolving to a variable-kind (LocalVar /
    * Parameter / Global / EnclosedVar) so constructor calls like
@@ -2565,7 +2565,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
          && Option.is_some (literal_field_ident key_expr) ->
       let id = Option.get (literal_field_ident key_expr) in
       emit_field_access env ~callee:receiver ~eorig receiver id None
-  (* Go [delete(m, literal)] — builtin for clearing a map entry.
+  (* Go [delete(m, literal)]: builtin for clearing a map entry.
    * Unique to maps in Go, so no type gate is needed. [delete]
    * returns nothing; we reuse [emit_field_remove] which also emits
    * a Fetch of the prior value, but that return is never consumed
@@ -2854,10 +2854,10 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
       let instr = mk_s (Instr (mk_i (CallSpecial (Some tmp, (Ref, tok), [ Unnamed e1 ])) eorig)) in
       (ss_e1 @ [instr], mk_e (Fetch tmp) NoOrig)
   (* Rust struct literal [S { f1: v1; f2: v2 }]: each element in
-   * [esorig] arrives as [G.Assign (N (Id f), _, v)] — a field-init.
+   * [esorig] arrives as [G.Assign (N (Id f), _, v)], a field-init.
    * Lower as a [RecordOrDict] of [Entry (L (String f), v)] so the
    * shape layer builds per-field [Ostr] cells and caller-side
-   * field-sensitivity survives the struct construction — the default
+   * field-sensitivity survives the struct construction; the default
    * [Composite (Constructor, …)] is positional and collapses fields.
    * A tuple field [S { 0: v }] arrives as [G.Assign (L (Int 0), _, v)] and
    * is keyed by that integer, as its access [s.0] is. *)
@@ -2873,8 +2873,8 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
       (* Each element is guaranteed by the [for_all] guard to be a
        * field-init [Assign (N (Id …) | L (Int …), _, _)]; any non-matching shape
        * would indicate a parser change, in which case we skip that
-       * element rather than assert — a missing [Entry] is a precision
-       * loss, not a crash — and emit a warning so the drift is
+       * element rather than assert (a missing [Entry] is a precision
+       * loss, not a crash) and emit a warning so the drift is
        * traceable. *)
       let entries_ss, entries =
         esorig
@@ -3629,7 +3629,7 @@ and emit_field_access env ~callee ~eorig (receiver : G.expr)
   (ss_recv @ ss_rest, result)
 
 (* Precise [m.k = v] lowering that mirrors Java/Kotlin [put] /
- * C# [Add]/[TryAdd] / Kotlin [set] — returns the prior value of
+ * C# [Add]/[TryAdd] / Kotlin [set] and returns the prior value of
  * [m.k] as these APIs do:
  *   tmp = Fetch m.k
  *   m.k = v
@@ -3758,14 +3758,14 @@ and clojure_atom_key_literal (e : G.expr) : exp option =
   (* When [env.lang] is Clojure, a map-literal key like [:body] or
    * [::body] arrives here as [OtherExpr("Atom", [Name IdQualified
    * {name_middle = Some (QDots [(prefix, _)]); name_last = (s, tok)}])],
-   * where [prefix] is [":" / "::"] — the auto-resolved-namespace
-   * marker — and [s] carries the atom's surface text (still prefixed
+   * where [prefix] is [":" / "::"] (the auto-resolved-namespace
+   * marker) and [s] carries the atom's surface text (still prefixed
    * with a [:]). We need [:body] and [::body] to produce distinct
    * [Ostr] offsets downstream so field-sensitive taint can tell them
    * apart; emit a [String] literal whose text is [prefix ^ bare] so
    * that [:body] stays [":body"] and [::body] stays ["::body"].
    * [G.Atom] cannot currently carry the [:]/[::] distinction, hence
-   * the bespoke path here — see the comment on
+   * the bespoke path here; see the comment on
    * [key_offset_of_pattern] for the matching pattern-side. *)
   match e.G.e with
   | G.OtherExpr
@@ -4354,18 +4354,18 @@ and break_skips_switch : Lang.t -> bool = function
       true
   | _ -> false
 
-(* Languages in which `next` and `break` outside a loop act on the block
- * that holds them, a lambda in the IL: `next v` ends the block with [v], and
- * `break v` also ends the call that yielded to the block, with [v]. Both are
- * given as a return from the lambda: Ruby and Crystal. *)
-and jumps_leave_block : Lang.t -> bool = function
+(* Languages in which a `break` or `next` with no enclosing loop returns from
+ * the enclosing function, which the front end produces for a block or a
+ * lambda literal: Ruby and Crystal. *)
+and jumps_outside_loops_return : Lang.t -> bool = function
   | Ruby
   | Crystal ->
       true
   | _ -> false
 
-(* `next v` or `break v` outside a loop: the block's lambda returns [v]. *)
-and leave_block env tok (lbl_ident : G.label_ident) : stmts =
+(* A `break v` or `next v` with no enclosing loop: a return of [v], or of
+ * unit without a value, from the function being lowered. *)
+and return_jump_value env tok (lbl_ident : G.label_ident) : stmts =
   let ss, e =
     match lbl_ident with
     | G.LDynamic v -> expr env v
@@ -4749,13 +4749,13 @@ and stmt_aux env st : stmts =
       match lbl_ident with
       | G.LNone -> (
           match env.cont_label with
-          | None when jumps_leave_block env.lang -> leave_block env tok lbl_ident
+          | None when jumps_outside_loops_return env.lang -> return_jump_value env tok lbl_ident
           | None -> impossible (G.Tk tok)
           | Some lbl -> [ mk_s (Goto (tok, lbl)) ])
       | G.LId lbl -> [ mk_s (Goto (tok, label_of_label lbl)) ]
       | G.LDynamic _
-        when Option.is_none env.cont_label && jumps_leave_block env.lang ->
-          leave_block env tok lbl_ident
+        when Option.is_none env.cont_label && jumps_outside_loops_return env.lang ->
+          return_jump_value env tok lbl_ident
       | G.LInt _
       | G.LDynamic _ ->
           todo (G.S st))
@@ -4763,7 +4763,7 @@ and stmt_aux env st : stmts =
       match lbl_ident with
       | G.LNone -> (
           match env.break_labels with
-          | [] when jumps_leave_block env.lang -> leave_block env tok lbl_ident
+          | [] when jumps_outside_loops_return env.lang -> return_jump_value env tok lbl_ident
           | [] -> impossible (G.Tk tok)
           | lbl :: _ -> [ mk_s (Goto (tok, lbl)) ])
       | G.LId lbl -> [ mk_s (Goto (tok, label_of_label lbl)) ]
@@ -4772,8 +4772,8 @@ and stmt_aux env st : stmts =
           | None -> impossible (G.Tk tok)
           | Some lbl -> [ mk_s (Goto (tok, lbl)) ])
       | G.LDynamic _
-        when List.is_empty env.break_labels && jumps_leave_block env.lang ->
-          leave_block env tok lbl_ident
+        when List.is_empty env.break_labels && jumps_outside_loops_return env.lang ->
+          return_jump_value env tok lbl_ident
       | G.LDynamic _ -> impossible (G.Tk tok))
   | G.Label (lbl, st) ->
       let lbl = label_of_label lbl in
@@ -4923,8 +4923,7 @@ and switch_expr_and_case_to_exp switch_expr env (case : G.case) : stmts * exp =
   | G.Case (_tok, pat) ->
       (* Generic structural cond via [pattern_match_cond]: covers
        * [PatLiteral] (when nested), [PatList]/[PatTuple] (length +
-       * per-slot recursion), [PatType], and via [pattern_to_expr]
-       * any future patterns the helper grows to support. A PatWhen
+       * per-slot recursion) and [PatType]. A PatWhen
        * guard is not part of this condition: [case_tests]
        * tests it after the bindings of its pattern. *)
       pattern_match_cond env switch_expr pat
@@ -5042,12 +5041,12 @@ and case_tests env cond_opt tok translate_case body_label cases jumps : stmts =
           | G.Case (_, pat) -> bind pat @ [ goto body_label ]
           | _ -> [ goto body_label ]
         in
-        let here =
+        let case_stmts =
           case_ss
           @ [ mk_s (IL.If (tok, case_cond, on_match, [ goto next_label ]));
               mk_s (Label next_label) ]
         in
-        here @ tests rest
+        case_stmts @ tests rest
   in
   tests cases
 
@@ -5210,7 +5209,7 @@ and function_definition env fdef : function_definition =
    * and each leaf of the pattern is pre-seeded at taint-env setup
    * time with shape [Arg (taint_arg, offset_path)]. See
    * [Taint_signature_extractor.mk_param_assumptions]. No IL
-   * instructions are needed here — the shape system handles the
+   * instructions are needed here: the shape system handles the
    * projection from caller's argument to leaf at call-site
    * signature instantiation. This avoids the destructive overwrite
    * that an IL [Assign] would cause on [mk_fun_input_env]'s pre-
@@ -5264,7 +5263,7 @@ and function_definition env fdef : function_definition =
 
 (* The real file of the program being lowered, read off its first real token.
    Every synthetic-temp sid is stamped with this file, so it must be the
-   genuine source path (never empty/fake) whenever the AST carries a token —
+   genuine source path (never empty/fake) whenever the AST carries a token,
    which it does in practice. *)
 let file_of_any (any : G.any) : string =
   match AST_generic_helpers.range_of_any_opt any with
