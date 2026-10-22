@@ -220,3 +220,21 @@ def later_condition_after_a_false_one
   when false, sink(taint_source())
   end
 end
+
+def hash_pattern_rest_binds_the_hash
+  h = {a: 1, b: taint_source()}
+  case h
+  in {a: 1, **rest}
+    # ruleid: taint-switch-case-ruby
+    sink(rest)
+  end
+end
+
+def hash_pattern_rest_of_an_untainted_hash
+  h = {a: 1, b: 2}
+  case h
+  in {a: 1, **rest}
+    # ok: taint-switch-case-ruby
+    sink(rest)
+  end
+end

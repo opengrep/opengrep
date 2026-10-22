@@ -746,6 +746,12 @@ let variable_of_unknown_key (lang : Lang.t) (e : IL.exp) : IL.name option =
   | T.Oany, Fetch { base = Var (name : IL.name); rev_offset = [] } -> Some name
   | __else__ -> None
 
+(* The entries of [obj] are those before an entry whose key is unknown (a
+ * dynamic key or a spread), which may override any of them: each joins
+ * [entry]. *)
+let join_entries_before_unknown_key ~lang (obj : obj) (entry : cell) : obj =
+  Fields.map (fun (cell : cell) -> unify_cell ~lang cell entry) obj
+
 (* A dict literal is the dict of its entries written in order. An entry at
    an unknown key, 'Oany', joins the cell of every key written before it, as
    a write through 'Oany' does, unless a later entry is at the same
@@ -779,15 +785,19 @@ let record_or_dict_like_obj ~lang taints_and_shapes : shape =
                match offset_of_entry_key lang e with
                | T.Oany ->
                    let entry = field_cell taints shape in
-                   obj
-                   |> Fields.map (fun (cell : cell) ->
-                          unify_cell ~lang cell entry)
+                   join_entries_before_unknown_key ~lang obj entry
                    |> Fields.update T.Oany (function
                         | Some (cell : cell) -> Some cell
                         | None -> Some entry)
                | (T.Ofld _ | T.Oint _ | T.Ostr _ | T.Oslice _) as offset ->
                    add_field_to_obj_check_invariant obj offset taints shape)
-           | `Spread shape -> (
+           | `Spread (taints, shape) -> (
+               let obj =
+                 if Taints.is_empty taints then obj
+                 else
+                   join_entries_before_unknown_key ~lang obj
+                     (Cell (Xtaint.of_taints taints, Bot))
+               in
                match shape with
                | Obj obj' -> unify_obj ~lang obj obj'
                | Bot

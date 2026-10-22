@@ -1946,7 +1946,7 @@ and check_tainted_expr ?(arity = 0) env exp : Taints.t * S.shape * Lval_env.t =
                        taints_acc |> Taints.union e_taints
                        |> add_taints_from_shape e_shape
                      in
-                     ((lval_env, taints_acc), `Spread e_shape)
+                     ((lval_env, taints_acc), `Spread (e_taints, e_shape))
                  | Entry (ke, ve) ->
                      let ke_taints, ke_shape, lval_env =
                        check { env with lval_env } ke

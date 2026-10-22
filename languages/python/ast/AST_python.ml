@@ -223,8 +223,8 @@ and for_if =
 and dictorset_elt =
   | KeyVal of expr * (* TODO of tok ':' *) expr
   | Key of expr
-  (* python3: TODO of tok '**', and merge with ArgPow? *)
-  | PowInline of expr
+  (* python3: TODO merge with ArgPow? *)
+  | PowInline of tok (* '**' *) * expr
 
 (* AugLoad and AugStore are not used.
  * TODO: get rid of? Anyway it's not used in Python_to_generic.ml

@@ -249,6 +249,8 @@ let rec expr env (x : expr) =
           v
           |> List.for_all (function
                | KeyVal _
+               (* `**e` occurs only in a dict *)
+               | PowInline _
                (* semgrep-ext: ... should not count *)
                | Key (Ellipsis _) ->
                    true
@@ -382,10 +384,9 @@ and dictorset_elt env = function
       let v1 = expr env v1 in
       v1
   (* TODO: Spread? this is a DictSpread? *)
-  | PowInline v1 ->
+  | PowInline (tpow, v1) ->
       let v1 = expr env v1 in
-      G.Call
-        (G.IdSpecial (G.Spread, unsafe_fake "spread") |> G.e, fb [ G.arg v1 ])
+      G.Call (G.IdSpecial (G.Spread, info tpow) |> G.e, fb [ G.arg v1 ])
       |> G.e
 
 and number = function
@@ -904,14 +905,33 @@ and cases_and_body env = function
 and case env = function
   | Case (tok, cp) ->
       let x = info tok in
-      let rec to_gexpr = function
-        | CasePat e -> expr env e
-        | CasePatWhen (cp, g) ->
-            G.OtherExpr
-              (("CasePatWhen", x), [ G.E (to_gexpr cp); G.E (expr env g) ])
-            |> G.e
+      let rec to_pattern = function
+        | CasePat e -> case_pattern env e
+        | CasePatWhen (cp, g) -> G.PatWhen (to_pattern cp, expr env g)
       in
-      G.Case (x, H.expr_to_pattern (to_gexpr cp))
+      G.Case (x, to_pattern cp)
+
+(* The pattern of a [case]: a mapping is a map pattern ([H.map_pattern]);
+ * the other forms are converted as expressions are. *)
+and case_pattern env (e : expr) : G.pattern =
+  match e with
+  | DictOrSet (CompList (l, entries, r)) ->
+      H.map_pattern (l, List_.map (case_mapping_entry env) entries, r)
+  | Tuple (CompList (l, xs, r), _) ->
+      G.PatTuple (l, List_.map (case_pattern env) xs, r)
+  | List (CompList (l, xs, r), _) ->
+      G.PatList (l, List_.map (case_pattern env) xs, r)
+  | AsPattern (p, _, id) ->
+      G.PatAs (case_pattern env p, (name env id, G.empty_id_info ()))
+  | _ -> H.expr_to_pattern (expr env e)
+
+and case_mapping_entry env (entry : dictorset_elt) : G.pattern =
+  match entry with
+  | KeyVal (key, value) ->
+      G.PatKeyVal (H.expr_to_pattern (expr env key), case_pattern env value)
+  | PowInline (tpow, rest) ->
+      H.map_pattern_rest (info tpow) (case_pattern env rest)
+  | Key key -> H.expr_to_pattern (expr env key)
 
 and ident_and_id_info env x =
   let x = name env x in

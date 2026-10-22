@@ -838,7 +838,9 @@ case_mapping_pattern:
 case_key_value_pattern:
   | case_literal_pattern ":" case_pattern    { KeyVal ($1, $3) }
   | case_name_path ":" case_pattern          { KeyVal ($1, $3) }
-  | "**" NAME                                { PowInline (Name ($2, Load)) }
+  | "**" NAME                                { PowInline ($1, Name ($2, Load)) }
+  (* sgrep-ext: *)
+  | "..."                                    { Key (Ellipsis $1) }
 
 (* python3-ext: *)
 async_stmt:
@@ -1094,7 +1096,7 @@ dictorset_elem:
   | test            { Key $1 }
   | star_expr       { Key $1 }
   (* python3-ext: *)
-  | "**" expr        { PowInline $2 }
+  | "**" expr        { PowInline ($1, $2) }
 
 (*----------------------------*)
 (* Array access *)
