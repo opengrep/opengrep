@@ -1218,7 +1218,7 @@ let test_interfile_diff_scan_absolute_root (caps : Scan_subcommand.caps) () =
    mentioning the rule and the depth flag; at depth four, and with the limit
    removed by the form the warning prints, it finds the sink and reports no
    warning. *)
-let test_interfile_depth_cut_warning (caps : Scan_subcommand.caps) () =
+let test_interfile_depth_bound_warning (caps : Scan_subcommand.caps) () =
   let chain = {|
 def f1(x):
     f2(x)
@@ -1271,16 +1271,16 @@ def handler():
     |> List_.map (fun (m : Semgrep_output_v1_t.cli_match) ->
            Fpath.to_string m.path)
   in
-  let cut = scan [] in
+  let at_default_depth = scan [] in
   Alcotest.(check (list string)) "nothing found at the default depth" []
-    (files cut);
-  Alcotest.(check int) "one warning" 1 (List.length (messages cut));
+    (files at_default_depth);
+  Alcotest.(check int) "one warning" 1 (List.length (messages at_default_depth));
   Alcotest.(check bool) "the warning mentions the rule and the depth flag" true
     (List.for_all
        (fun (m : string) ->
          String_.contains m ~term:"--interfile-depth=-1"
          && String_.contains m ~term:"interfile-taint")
-       (messages cut));
+       (messages at_default_depth));
   let deep = scan [ "--interfile-depth"; "4" ] in
   Alcotest.(check (list string)) "found at depth four" [ "chain.py" ]
     (files deep);
@@ -3678,7 +3678,7 @@ let tests (caps : < Scan_subcommand.caps >) =
         (test_interfile_uncovered_targets_aggregated caps);
       t "interfile diff scan with an absolute root"
         (test_interfile_diff_scan_absolute_root caps);
-      t "interfile depth cut warning" (test_interfile_depth_cut_warning caps);
+      t "interfile depth bound warning" (test_interfile_depth_bound_warning caps);
       t "interfile SARIF output" (test_interfile_sarif_output caps);
       t "interfile ignored caller" (test_interfile_ignored_caller caps);
       t "interfile with search and intrafile rules"
