@@ -140,7 +140,7 @@ fun emptyBranchKeepsTheWhen(k: Int) {
 fun conditionsShortCircuit() {
   when {
     // ok: taint-switch-case-kotlin
-    true, sink(taint_source()) -> {}
+    true || sink(taint_source()) -> {}
     else -> {}
   }
 }
@@ -148,7 +148,7 @@ fun conditionsShortCircuit() {
 fun laterConditionAfterAFalseOne() {
   when {
     // ruleid: taint-switch-case-kotlin
-    false, sink(taint_source()) -> {}
+    false || sink(taint_source()) -> {}
     else -> {}
   }
 }

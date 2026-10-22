@@ -206,3 +206,17 @@ def hash_pattern_binds_the_value_of_its_key
     sink(y)
   end
 end
+
+def conditions_short_circuit
+  case
+  # ok: taint-switch-case-ruby
+  when true, sink(taint_source())
+  end
+end
+
+def later_condition_after_a_false_one
+  case
+  # ruleid: taint-switch-case-ruby
+  when false, sink(taint_source())
+  end
+end
