@@ -66,6 +66,15 @@ let test_output_file_nested (caps : Scan_subcommand.caps) () =
     ~output_files:[ "sub/dir/findings.sarif" ]
     ()
 
+(* A missing directory followed by '..': the file is written in the directory
+   above the missing one. *)
+let test_output_file_through_missing_directory (caps : Scan_subcommand.caps) ()
+    =
+  run_scan caps ~format_args:[] ~rule:"rules/eqeq.yaml"
+    ~targets:[ "targets/basic/stupid.py" ]
+    ~extra_args:[ "--sarif-output"; "missing/../findings.sarif" ]
+    ~output_files:[ "findings.sarif" ] ()
+
 (* A scan that finds nothing still writes its file, rather than leaving the
  * caller to meet an ENOENT. *)
 let test_output_file_without_findings (caps : Scan_subcommand.caps) () =
@@ -178,6 +187,9 @@ let tests (caps : < Scan_subcommand.caps >) =
       t "--<format>-output nested destination"
         ~checked_output:(Testo.stdout ()) ~normalize:normalise
         (test_output_file_nested caps);
+      t "--<format>-output through a missing directory and '..'"
+        ~checked_output:(Testo.stdout ()) ~normalize:normalise
+        (test_output_file_through_missing_directory caps);
       t "output file written without findings"
         ~checked_output:(Testo.stdout ()) ~normalize:normalise
         (test_output_file_without_findings caps);
