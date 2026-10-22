@@ -331,8 +331,7 @@ let check_destination (dest : string) : unit =
   | UFile.Special ->
       ()
 
-(* A relative destination inside a scan target must resolve inside it: the
- * scanned files can hold a symbolic link to a directory elsewhere. The
+(* A relative destination inside a scan target must resolve inside it. The
  * missing directories of the destination are created later, below the
  * deepest existing one, which is the one resolved. *)
 let check_destination_in_targets (targets : Scanning_root.t list)
