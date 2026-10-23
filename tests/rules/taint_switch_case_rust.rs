@@ -152,3 +152,20 @@ fn break_skips_the_rest_of_the_loop(ks: Vec<i32>) {
         sink(y);
     }
 }
+
+fn struct_pattern_with_rest_binds_its_fields() {
+    let s = S { a: taint_source(), b: 1 };
+    let S { a, .. } = s;
+    // ruleid: taint-switch-case-rust
+    sink(a);
+}
+
+fn field_of_a_struct_pattern_binds_nothing() {
+    let a = taint_source();
+    let s = S { a: 1 };
+    match s {
+        // ruleid: taint-switch-case-rust
+        S { a: x } => sink(a),
+        _ => {}
+    }
+}

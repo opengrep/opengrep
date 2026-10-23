@@ -238,3 +238,22 @@ def hash_pattern_rest_of_an_untainted_hash
     sink(rest)
   end
 end
+
+def hash_pattern_shorthand_binds_the_key
+  h = {a: taint_source()}
+  case h
+  in {a:}
+    # ruleid: taint-switch-case-ruby
+    sink(a)
+  end
+end
+
+def hash_pattern_key_binds_nothing
+  a = taint_source()
+  h = {a: 1}
+  case h
+  in {a: x}
+    # ruleid: taint-switch-case-ruby
+    sink(a)
+  end
+end

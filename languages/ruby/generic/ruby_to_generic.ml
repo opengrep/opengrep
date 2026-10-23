@@ -799,9 +799,11 @@ and patlist_arg = function
       G.OtherPat (("PArgSplat", tk), [ exp ])
   | PArgKeyVal (p1, tk, p2) ->
       let p2 =
-        match p2 with
-        | Some p2 -> pattern p2
-        | None -> PatWildcard tk
+        match (p2, p1) with
+        | Some p2, _ -> pattern p2
+        (* `in {a:}` binds `a` *)
+        | None, PatAtom (_, AtomSimple id) -> G.PatId (id, G.empty_id_info ())
+        | None, _ -> PatWildcard tk
       in
       G.PatKeyVal (pattern p1, p2)
   | PArgPat p -> pattern p
