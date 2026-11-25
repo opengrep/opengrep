@@ -517,6 +517,16 @@ let key_expr_of_pattern (key_pat : G.pattern) : G.expr option =
   | G.OtherPat (("ExprToPattern", _), [ G.E e ]) -> Some e
   | _ -> None
 
+(* A named type as the operand of a type test ([Is], [Instanceof]): the last
+   segment of its name, as a string literal. *)
+let type_name_lit (tok : Tok.t) (name : G.name) : exp =
+  let s =
+    match name with
+    | G.Id ((s, _), _) -> s
+    | G.IdQualified { name_last = (s, _), _; _ } -> s
+  in
+  mk_e (Literal (G.String (tok, (s, tok), tok))) NoOrig
+
 (*****************************************************************************)
 (* lvalue *)
 (*****************************************************************************)
@@ -1235,18 +1245,10 @@ and pm_lower_entries env scrutinee
 (* Cond for [PatType] with a named type ([TyN]). *)
 and pm_lower_type scrutinee name =
   let op_tok = Tok.unsafe_fake_tok "patmatch" in
-  let s =
-    match name with
-    | G.Id ((s, _), _) -> s
-    | G.IdQualified { name_last = (s, _), _; _ } -> s
-  in
-  let ty_lit =
-    mk_e
-      (Literal (G.String (op_tok, (s, op_tok), op_tok)))
-      NoOrig
-  in
   mk_e
-    (Operator ((G.Is, op_tok), [ Unnamed scrutinee; Unnamed ty_lit ]))
+    (Operator
+       ( (G.Is, op_tok),
+         [ Unnamed scrutinee; Unnamed (type_name_lit op_tok name) ] ))
     NoOrig
 
 and pattern_match_cond env (scrutinee : IL.exp) (pat : G.pattern) :
@@ -1864,7 +1866,13 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
           | _ -> impossible (G.E g_expr))
       | _ -> (
           (* All other operators *)
-          let ss_args, args = arguments env (Tok.unbracket args) in
+          let ss_args, args =
+            match op with
+            | G.Is
+            | G.NotIs ->
+                type_test_arguments env (Tok.unbracket args)
+            | _ -> arguments env (Tok.unbracket args)
+          in
           if not void then (ss_args, mk_e (Operator ((op, tok), args)) eorig)
           else
             (* The operation's result is not being used, so it may have side-effects.
@@ -1998,7 +2006,11 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
       (ss_args @ ss_ty @ [instr], mk_e (Fetch lval) NoOrig)
   | G.Call ({ e = G.IdSpecial spec; _ }, args) -> (
       let tok = snd spec in
-      let ss_args, args = arguments env (Tok.unbracket args) in
+      let ss_args, args =
+        match fst spec with
+        | G.Instanceof -> type_test_arguments env (Tok.unbracket args)
+        | _ -> arguments env (Tok.unbracket args)
+      in
       try
         let special = call_special env spec in
         let call_ss, call_exp = call_instr env tok eorig ~void (fun res ->
@@ -3306,6 +3318,15 @@ and arguments env xs : stmts * exp argument list =
   let ss = List.concat_map fst results in
   let args = List.map snd results in
   (ss, args)
+
+(* The operands of a type test, a named type written as [pm_lower_type]
+   writes it, so the two forms of the same test give the same condition. *)
+and type_test_arguments env (xs : G.argument list) : stmts * exp argument list =
+  match xs with
+  | [ value; G.ArgType { t = G.TyN name; _ } ] ->
+      let ss, value = argument env value in
+      (ss, [ value; Unnamed (type_name_lit (G.fake "type") name) ])
+  | _ -> arguments env xs
 
 and argument env arg : stmts * exp argument =
   match arg with
