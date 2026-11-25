@@ -1,0 +1,14 @@
+rules:
+  - id: test-guard-type-test-dart
+    message: A type test keeps its type, so tests of different types differ
+    languages:
+      - dart
+    severity: WARNING
+    mode: taint
+    options:
+      taint_intrafile: true
+      guarded_taint_signatures: true
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)
