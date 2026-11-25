@@ -100,6 +100,11 @@ type env = {
    * lowered is appended to, and that the function returns, when its result
    * is that output (see [AST_generic_helpers.command_output_attribute]). *)
   command_output : name option;
+  (* The value that the Crystal implicit-object receiver ([.foo] in
+   * [when .foo] or [&.foo]) refers to: the case value, or the element of a
+   * tuple case value, while a [when] label is lowered, or the parameter of
+   * the block that [&.foo] stands for. *)
+  implicit_object : exp option;
 }
 
 let empty_env (lang : Lang.t) (file : string) : env =
@@ -111,6 +116,7 @@ let empty_env (lang : Lang.t) (file : string) : env =
     pattern_binds_lvals = false;
     yield_block = None;
     command_output = None;
+    implicit_object = None;
     file;
     idx_counter = Atomic.make 1;
     lang }
@@ -1369,6 +1375,10 @@ and pattern_match_cond env (scrutinee : IL.exp) (pat : G.pattern) :
       (("given", _), [ G.T { t = G.TyApply ({ t = G.TyN name; _ }, _); _ } ])
     ->
       ([], pm_lower_type scrutinee name)
+  (* A Crystal implicit-object call ([when .even?]) is called on the value,
+   * and its result is the condition. *)
+  | G.OtherPat (("ImplicitObjectCall", _), [ G.E call ]) ->
+      expr { env with implicit_object = Some scrutinee } call
   (* C# relational patterns (`< 5`, `>= 0`, …) and Kotlin `when` range tests
    * (`in r`, `!in r`). The frontend records only the
    * operator and the rhs; the scrutinee is implicit. We reconstruct the real
@@ -3015,6 +3025,27 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
   | G.DotAccessEllipsis _ ->
       sgrep_construct (G.E g_expr)
   | G.StmtExpr st -> stmt_expr env ~g_expr st
+  | G.OtherExpr (("ImplicitObject", tok), []) -> (
+      match env.implicit_object with
+      | Some e -> ([], e)
+      | None -> ([], fixme_exp ToDo (G.E g_expr) (related_tok tok)))
+  (* [&.foo] is the block [{ |x| x.foo }]. *)
+  | G.OtherExpr (("ImplicitObjectBlock", tok), [ G.E body ]) ->
+      let id : G.ident = ("!implicit_object!", tok) in
+      let pinfo = G.empty_id_info () in
+      let param : exp =
+        mk_e (Fetch (lval_of_base (Var (var_of_id_info id pinfo)))) (related_tok tok)
+      in
+      let fdef : G.function_definition =
+        {
+          fkind = (G.LambdaKind, tok);
+          fparams = Tok.unsafe_fake_bracket [ G.Param { (G.param_of_id id) with pinfo } ];
+          frettype = None;
+          fbody = G.FBExpr body;
+          fattrs = [];
+        }
+      in
+      expr { env with implicit_object = Some param } (G.Lambda fdef |> G.e)
   | G.OtherExpr (("ShortLambda", _), _) when env.lang =*= Lang.Elixir ->
       let lambda_expr = AST_modifications.convert_elixir_short_lambda g_expr in
       expr env lambda_expr
@@ -5003,6 +5034,10 @@ and switch_expr_and_case_to_exp switch_expr env (case : G.case) : stmts * exp =
        * [switch_expr <op> rhs]. Must come before the generic
        * [OtherPat (_, [E c])] equality shortcut below, which would
        * otherwise turn it into [switch_expr == rhs]. *)
+      pattern_match_cond env switch_expr pat
+  (* A Crystal implicit-object call ([when .even?]) is a condition, not a
+   * value to compare with the scrutinee. *)
+  | G.Case (_tok, (G.OtherPat (("ImplicitObjectCall", _), [ E _ ]) as pat)) ->
       pattern_match_cond env switch_expr pat
   | G.Case (tok, G.OtherPat (_, [ E c ]))
   | G.CaseEqualExpr (tok, c) ->

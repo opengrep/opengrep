@@ -28,6 +28,27 @@ let expr_of_instance_var ((_, tok) as instance_var : string * Tok.t) : G.expr =
   G.DotAccess
     ( G.IdSpecial (G.Self, tok) |> G.e, tok, G.FN (name_of_id instance_var) )
   |> G.e
+
+(* The receiver of an implicit-object call, [.foo] in [when .foo] or
+   [&.foo]: the case value or the block argument. *)
+let implicit_object (tok : Tok.t) : G.expr =
+  G.OtherExpr (("ImplicitObject", tok), []) |> G.e
+
+(* The tokens of [.foo], [.+] and [.@x] hold the dot. *)
+let id_without_dot env (tok : Tree_sitter_run.Token.t) : string * Tok.t =
+  let s, tok = str env tok in
+  ( (if String.starts_with ~prefix:"." s then
+       String.sub s 1 (String.length s - 1)
+     else s),
+    tok )
+
+let id_of_implicit_object_method env
+    (m : CST.anon_choice_impl_obj_meth_id_3a9d445) : string * Tok.t =
+  match m with
+  | `Impl_obj_meth_id tok
+  | `Impl_obj_meth_op tok ->
+      id_without_dot env tok
+
 let expr_of_name name = G.N name |> G.e
 let todo_stmt env label tok =
   G.DirectiveStmt { d = G.OtherDirective ((label, token env tok), []); d_attrs = [] } |> G.s
@@ -881,10 +902,90 @@ and map_argument_with_property env = function
       G.ArgKwd (id, e)
   | `Out _ -> G.OtherArg (("Out", fake "out"), [])
 
-and map_block_argument env (_amp, value) =
+and map_block_argument env (amp, value) =
   match value with
   | `Exp e -> G.Arg (map_expression env e)
-  | `Impl_obj_call _ -> G.OtherArg (("ImplicitObjectCall", fake "block"), [])
+  | `Impl_obj_call c ->
+      G.Arg
+        (G.OtherExpr
+           ( ("ImplicitObjectBlock", token env amp),
+             [ G.E (map_implicit_object_call env c) ] )
+        |> G.e)
+
+(* [.foo(x)], [.foo.bar], [.[i]], [.@x]: calls, indexing and instance
+   variable reads on [implicit_object], in the shapes of the explicit forms
+   ([call_parts], [index_access], [expr_of_instance_var]). *)
+and map_implicit_object_call env (x : CST.implicit_object_call) : G.expr =
+  match x with
+  | `Impl_obj_call_chai c -> map_implicit_object_call_chainable env c
+  | `Impl_obj_call_unch (prev, step) -> (
+      let receiver = implicit_object_receiver env prev in
+      match step with
+      | `Choice_impl_obj_meth_id_arg_list_no_parens (m, args) ->
+          implicit_object_method_call env receiver m
+            (map_argument_list_no_parens env args)
+      | `Choice_impl_obj_meth_id_arg_list_no_parens_with_blk (m, args) ->
+          implicit_object_method_call env receiver m
+            (map_argument_list_no_parens_with_block env args)
+      | `Choice_impl_obj_meth_id_EQ_arg_list_no_parens (m, _eq, args) ->
+          implicit_object_method_call env receiver ~setter:true m
+            (map_argument_list_no_parens env args))
+
+and map_implicit_object_call_chainable env
+    (`Rectype (prev, step) : CST.implicit_object_call_chainable) : G.expr =
+  let receiver = implicit_object_receiver env prev in
+  match step with
+  | `Choice_impl_obj_meth_id_opt_arg_list_with_parens (m, args) ->
+      implicit_object_method_call env receiver m
+        (match args with
+        | None -> []
+        | Some args -> map_argument_list_with_parens env args)
+  | `Choice_impl_obj_meth_id_start_of_index_op_brac_arg_list_choice_RBRACK
+      (m, l, args, r) ->
+      index_access env
+        (implicit_object_method_call env receiver m [])
+        l
+        (map_bracket_argument_list env args)
+        r
+  | `Choice_impl_obj_meth_id_EQ_arg_list_with_parens (m, _eq, args) ->
+      implicit_object_method_call env receiver ~setter:true m
+        (map_argument_list_with_parens env args)
+  | `Choice_impl_obj_meth_id_opt_choice_arg_list_with_parens_brace_blk
+      (m, args, block) ->
+      implicit_object_method_call env receiver m
+        (map_opt_control_exprs env args @ [ map_block_arg env (`Brace block) ])
+  | `Choice_impl_obj_meth_id_opt_choice_arg_list_with_parens_do_end_blk
+      (m, args, block) ->
+      implicit_object_method_call env receiver m
+        (map_opt_control_exprs env args @ [ map_block_arg env (`Do block) ])
+  | `Choice_impl_obj_meth_id_arg_list_with_parens_and_blk (m, args) ->
+      implicit_object_method_call env receiver m
+        (map_argument_list_with_parens_and_block env args)
+  | `Impl_obj_ivar tok ->
+      let ((_, tok) as ivar) = id_without_dot env tok in
+      G.DotAccess (receiver tok, tok, G.FN (name_of_id ivar)) |> G.e
+  | `Impl_obj_index_op (dot, l, args, r) ->
+      index_access env (receiver (token env dot)) l
+        (map_bracket_argument_list env args) r
+
+(* The receiver of a step of an implicit-object call: the previous steps, or
+   [implicit_object] for the first one. *)
+and implicit_object_receiver env
+    (prev : CST.implicit_object_call_chainable option) : Tok.t -> G.expr =
+  match prev with
+  | None -> implicit_object
+  | Some c ->
+      let receiver = map_implicit_object_call_chainable env c in
+      fun (_tok : Tok.t) -> receiver
+
+and implicit_object_method_call env (receiver : Tok.t -> G.expr)
+    ?(setter : bool = false) (m : CST.anon_choice_impl_obj_meth_id_3a9d445)
+    (args : G.argument list) : G.expr =
+  let name, tok = id_of_implicit_object_method env m in
+  let name = if setter then name ^ "=" else name in
+  G.Call
+    (G.DotAccess (receiver tok, tok, G.FN (name_of_id (name, tok))) |> G.e, fb args)
+  |> G.e
 
 and map_block_arg env = function
   | `Brace (l, params, body, r) ->
@@ -937,11 +1038,15 @@ and param_pattern_of_block_body_param_choice env = function
       G.PatTuple (token env l, pats, token env r)
 
 and map_index_operator env (recv, l, args, r) =
-  let args =
-    match args with
+  index_access env (map_expression env recv) l
+    (match args with
     | None -> []
-    | Some args -> map_bracket_argument_list env args |> List_.filter_map (function G.Arg e -> Some e | _ -> None)
-  in
+    | Some args -> map_bracket_argument_list env args)
+    r
+
+and index_access env (recv : G.expr) (l : Tree_sitter_run.Token.t)
+    (args : G.argument list) (r : CST.anon_choice_RBRACK_57c1d11) : G.expr =
+  let args = args |> List_.filter_map (function G.Arg e -> Some e | _ -> None) in
   let arg =
     match args with
     | [ x ] -> x
@@ -951,7 +1056,7 @@ and map_index_operator env (recv, l, args, r) =
     match r with
     | `RBRACK tok | `RBRACKQMARK tok -> token env tok
   in
-  G.ArrayAccess (map_expression env recv, (token env l, arg, r)) |> G.e
+  G.ArrayAccess (recv, (token env l, arg, r)) |> G.e
 
 and map_index_call env (recv, _dot, l, args, r) =
   let r =
@@ -1020,17 +1125,47 @@ and map_exhaustive_case env (tok, cond, ins, _end) =
 
 and map_when env (tok, first, rest, _then, body) =
   let cases =
-    first :: List_.map snd rest
-    |> List_.map (fun x -> G.CaseEqualExpr (token env tok, map_case_expr env x))
+    first :: List_.map snd rest |> List_.map (map_case_label env (token env tok))
   in
   let body = G.Block (fb (Option.value ~default:[] (Option.map (map_statements env) body))) |> G.s in
   G.CasesAndBody (cases, body)
 
-and map_case_expr env = function
-  | `Exp e -> map_expression env e
-  | `Impl_obj_call _ -> G.OtherExpr (("ImplicitObjectCall", fake "call"), []) |> G.e
-  | `Impl_obj_tuple (l, _prefix, _mid, _rest, _comma, r) ->
-      G.Container (G.Tuple, (token env l, [], token env r)) |> G.e
+(* A [when] or [in] label. A value is compared with the case value by [===];
+   an implicit-object call ([.even?]) is called on the case value; a tuple
+   label matches the elements of a tuple case value one by one, [_] matching
+   any. *)
+and map_case_label env (tok : Tok.t) (x : CST.anon_choice_exp_5f47da4) : G.case =
+  match x with
+  | `Exp e -> G.CaseEqualExpr (tok, map_expression env e)
+  | `Impl_obj_call c -> G.Case (tok, implicit_object_call_pattern env c)
+  | `Impl_obj_tuple (l, values, first, rest, _comma, r) ->
+      let value_pattern (e : CST.expression) : G.pattern =
+        G.OtherPat (("ExprToPattern", tok), [ G.E (map_expression env e) ])
+      in
+      let values =
+        match values with
+        | None -> []
+        | Some (e, es, _comma) -> e :: List_.map snd es |> List_.map value_pattern
+      in
+      let first =
+        match first with
+        | `Impl_obj_call c -> implicit_object_call_pattern env c
+        | `Unde t -> G.PatWildcard (token env t)
+      in
+      let rest =
+        rest
+        |> List_.map (fun (_comma, x) ->
+               match x with
+               | `Exp e -> value_pattern e
+               | `Impl_obj_call c -> implicit_object_call_pattern env c
+               | `Unde t -> G.PatWildcard (token env t))
+      in
+      G.Case (tok, G.PatTuple (token env l, values @ (first :: rest), token env r))
+
+and implicit_object_call_pattern env (c : CST.implicit_object_call) : G.pattern =
+  let call = map_implicit_object_call env c in
+  G.OtherPat
+    (("ImplicitObjectCall", AST_generic_helpers.first_info_of_any (G.E call)), [ G.E call ])
 
 and map_case_else env (tok, body) =
   let body = G.Block (fb (Option.value ~default:[] (Option.map (map_statements env) body))) |> G.s in
@@ -1038,8 +1173,7 @@ and map_case_else env (tok, body) =
 
 and map_in_case env (tok, first, rest, _then, body) =
   let cases =
-    first :: List_.map snd rest
-    |> List_.map (fun x -> G.CaseEqualExpr (token env tok, map_case_expr env x))
+    first :: List_.map snd rest |> List_.map (map_case_label env (token env tok))
   in
   let body = G.Block (fb (Option.value ~default:[] (Option.map (map_statements env) body))) |> G.s in
   G.CasesAndBody (cases, body)
