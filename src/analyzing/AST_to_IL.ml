@@ -1154,38 +1154,77 @@ and pm_lower_sequence env scrutinee ~allow_rest pats _tok =
   in
   (List.concat slot_setups, pm_conjoin op_tok (lc :: slot_conds))
 
-(* Cond for entries looked up by key or by field: the key is present
- * ([key in scrutinee], left undecided), and the pattern matches the entry
- * at its offset, read on [scrutinee] directly as in [pm_slot_of]. A key
- * with no expression gives an unsupported condition; an entry whose key
- * has no offset ([key_offset_of_pattern]), or a scrutinee that is not a
- * Fetch, leaves the entry's value untested. *)
+and pm_entry_of scrutinee (key : exp option) (off : offset option) =
+  let text_of_key (e : exp) =
+    match e.e with
+    | Literal (G.String (_, (s, _), _))
+    | Literal (G.Atom (_, (s, _))) ->
+        Some s
+    | _ -> None
+  in
+  let same_kind (e1 : exp) (e2 : exp) =
+    match (e1.e, e2.e) with
+    | Literal (G.String _), Literal (G.String _)
+    | Literal (G.Atom _), Literal (G.Atom _) ->
+        true
+    | _ -> false
+  in
+  match (scrutinee.e, off, key) with
+  | Fetch lval, Some off, _ ->
+      Some (mk_e (Fetch { lval with rev_offset = off :: lval.rev_offset }) NoOrig)
+  | RecordOrDict fields, _, Some key -> (
+      match text_of_key key with
+      | None -> None
+      | Some text ->
+          fields
+          |> List.fold_left
+               (fun value field ->
+                 match field with
+                 | Entry (k, v) -> (
+                     match text_of_key k with
+                     (* Ruby `"k":` is the symbol `:k` but lowers to a string. *)
+                     | Some s when String.equal s text ->
+                         if same_kind k key then Some v else None
+                     | Some _ -> value
+                     | None -> (
+                         match k.e with
+                         | Literal _ -> value
+                         | _ -> None))
+                 | Field (name, v) ->
+                     if String.equal (fst name.ident) text then
+                       match key.e with
+                       | Literal (G.String _) -> Some v
+                       | _ -> None
+                     else value
+                 | Spread _ -> None)
+               None)
+  | _ -> None
+
 and pm_lower_entries env scrutinee
     (entries : (G.expr option * offset option * G.pattern) list) =
   let op_tok = Tok.unsafe_fake_tok "patmatch" in
   let setups, conds =
     entries
     |> List.map (fun (key_opt, off_opt, p) ->
-           let key_ss, present =
+           let key_ss, key_il_opt =
              match key_opt with
              | Some key ->
                  let ss, key_il = expr env key in
-                 ( ss,
-                   mk_e
-                     (Operator ((G.In, op_tok), mk_unnamed_args [ key_il; scrutinee ]))
-                     NoOrig )
-             | None -> ([], fixme_exp ToDo (G.P p) (related_tok op_tok))
+                 (ss, Some key_il)
+             | None -> ([], None)
+           in
+           let present =
+             match key_il_opt with
+             | Some key_il ->
+                 mk_e
+                   (Operator ((G.In, op_tok), mk_unnamed_args [ key_il; scrutinee ]))
+                   NoOrig
+             | None -> fixme_exp ToDo (G.P p) (related_tok op_tok)
            in
            let value_ss, value_cond =
-             match (off_opt, scrutinee.e) with
-             | Some off, Fetch lval ->
-                 let entry =
-                   mk_e
-                     (Fetch { lval with rev_offset = off :: lval.rev_offset })
-                     NoOrig
-                 in
-                 pattern_match_cond env entry p
-             | _ ->
+             match pm_entry_of scrutinee key_il_opt off_opt with
+             | Some entry -> pattern_match_cond env entry p
+             | None ->
                  ([], mk_e (Literal (G.Bool (true, op_tok))) (related_tok op_tok))
            in
            (key_ss @ value_ss, pm_conjoin op_tok [ present; value_cond ]))
