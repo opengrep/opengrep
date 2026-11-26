@@ -2832,6 +2832,19 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
   | G.Record fields ->
       let ss, e = record env fields in
       (ss, e)
+  (* A record updating another value, C# [x with { A = v }], Jsonnet
+     [e1 { a: v }], Rust [S { a: v, ..x }]: the fields of the record, and the
+     others those of [x]. [x] is an entry before the fields, which take
+     precedence over it. *)
+  | G.OtherExpr (("RecordWith", _), [ G.E e1; G.E e2 ]) -> (
+      let ss1, x1 = expr env e1 in
+      let ss2, x2 = expr env e2 in
+      match (e1.e, x1.e, e2.e, x2.e) with
+      | G.Record _, RecordOrDict fields, _, _ ->
+          (ss1 @ ss2, mk_e (RecordOrDict (Spread x2 :: fields)) eorig)
+      | _, _, G.Record _, RecordOrDict fields ->
+          (ss1 @ ss2, mk_e (RecordOrDict (Spread x1 :: fields)) eorig)
+      | _ -> todo (G.E g_expr))
   | G.Container (G.Dict, (l, entries, r))
     when AST_modifications.is_lua_array_table env.lang entries ->
       (* Lua array-like table: {1, 2, 3} parsed as Dict with NextArrayIndex keys *)
@@ -2952,64 +2965,19 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
       let tmp = fresh_lval env tok in
       let instr = mk_s (Instr (mk_i (CallSpecial (Some tmp, (Ref, tok), [ Unnamed e1 ])) eorig)) in
       (ss_e1 @ [instr], mk_e (Fetch tmp) NoOrig)
-  (* Rust struct literal [S { f1: v1; f2: v2 }]: each element in
-   * [esorig] arrives as [G.Assign (N (Id f), _, v)], a field-init.
-   * Lower as a [RecordOrDict] of [Entry (L (String f), v)] so the
-   * shape layer builds per-field [Ostr] cells and caller-side
-   * field-sensitivity survives the struct construction; the default
-   * [Composite (Constructor, …)] is positional and collapses fields.
-   * A tuple field [S { 0: v }] arrives as [G.Assign (L (Int 0), _, v)] and
-   * is keyed by that integer, as its access [s.0] is. *)
-  | G.Constructor (_cname, (_tok1, esorig, _tok2))
-    when env.lang =*= Lang.Rust && esorig <> []
-         && List.for_all
-              (function
-                | { G.e = G.Assign ({ G.e = G.N (G.Id _) | G.L (G.Int _); _ }, _, _); _ }
-                  ->
-                    true
-                | _ -> false)
-              esorig ->
-      (* Each element is guaranteed by the [for_all] guard to be a
-       * field-init [Assign (N (Id …) | L (Int …), _, _)]; any non-matching shape
-       * would indicate a parser change, in which case we skip that
-       * element rather than assert (a missing [Entry] is a precision
-       * loss, not a crash) and emit a warning so the drift is
-       * traceable. *)
-      let entries_ss, entries =
-        esorig
-        |> List.filter_map (fun eiorig ->
-               match eiorig.G.e with
-               | G.Assign
-                   ( { G.e = G.N (G.Id ((field_name, field_tok), _)); _ },
-                     _,
-                     value_expr ) ->
-                   let ss_v, ve = expr env value_expr in
-                   let key =
-                     mk_e
-                       (Literal
-                          (G.String
-                             (Tok.unsafe_fake_bracket (field_name, field_tok))))
-                       (related_tok field_tok)
-                   in
-                   Some (ss_v, Entry (key, ve))
-               | G.Assign
-                   ( { G.e = G.L (G.Int (_, index_tok) as index); _ },
-                     _,
-                     value_expr ) ->
-                   let ss_v, ve = expr env value_expr in
-                   let key = mk_e (Literal index) (related_tok index_tok) in
-                   Some (ss_v, Entry (key, ve))
-               | _ ->
-                   Log.warn (fun m ->
-                       m
-                         "Rust struct-literal field init had unexpected \
-                          shape; skipping (element: %s)"
-                         (G.show_expr_kind eiorig.G.e));
-                   None)
-        |> List.split
-      in
-      let ss = List.concat entries_ss in
-      (ss, mk_e (RecordOrDict entries) eorig)
+  (* Rust struct expression [S { f1: v1, f2: v2, ..base }]: its value is the
+   * record of its fields, updating [base] ([RecordWith]), so the shape layer
+   * builds per-field cells and caller-side field-sensitivity survives the
+   * struct construction; the default [Composite (Constructor, …)] is
+   * positional and collapses fields. A tuple field [S { 0: v }] is the entry
+   * of its integer, as its access [s.0] is. *)
+  | G.Constructor
+      ( _cname,
+        ( _,
+          [ ({ G.e = G.Record _ | G.OtherExpr (("RecordWith", _), _); _ } as body) ],
+          _ ) )
+    when env.lang =*= Lang.Rust ->
+      expr env body
   | G.Constructor (cname, (tok1, esorig, tok2)) ->
       let cname = var_of_name cname in
       let results = List.map (fun eiorig ->
@@ -3439,6 +3407,20 @@ and record env ((_tok, origfields, _) as record_def) : stmts * exp =
               | ___else___ -> todo (G.E e_gen)
             in
             (ss, Some (Field (field_name, field_def)))
+        (* A field named by an expression (Jsonnet [[e]: v], an HCL key that
+           is not a name, a Rust tuple field [0: v]) is the entry of that key. *)
+        | G.F
+            {
+              s =
+                G.DefStmt
+                  ( { G.name = G.EDynamic key; tparams = None; _ },
+                    ( G.VarDef { G.vinit = Some value; _ }
+                    | G.FieldDefColon { G.vinit = Some value; _ } ) );
+              _;
+            } ->
+            let ss_key, key = expr env key in
+            let ss_value, value = expr env value in
+            (ss_key @ ss_value, Some (Entry (key, value)))
         | G.F
             {
               s =
