@@ -133,6 +133,21 @@ let rec expr e =
       let e1 = expr e1 in
       let e2 = expr e2 in
       binary op e1 e2
+  | Range (start, (op, t), end_) ->
+      (* `..` includes the end, `...` does not; a missing bound is nil, as
+         `42..` is `42..nil` *)
+      let op =
+        match op with
+        | B Op_DOT2 -> G.RangeInclusive
+        | _ -> G.Range
+      in
+      let bound = function
+        | Some e -> expr e
+        | None -> G.L (G.Null t) |> G.e
+      in
+      G.Call
+        ( G.IdSpecial (G.Op op, t) |> G.e,
+          fb [ G.Arg (bound start); G.Arg (bound end_) ] )
   | Ternary (e1, _t1, e2, _t2, e3) ->
       let e1 = expr e1 in
       let e2 = expr e2 in
@@ -478,7 +493,8 @@ and binary_msg = function
   | Op_GT -> G.Gt
   | Op_MATCH -> G.RegexpMatch
   | Op_NMATCH -> G.NotMatch
-  | Op_DOT2 -> G.Range
+  (* never in Binop: a range is a [Range] *)
+  | Op_DOT2
   (* never in Binop, only in DotAccess or MethodDef *)
   | Op_AREF
   | Op_ASET ->
@@ -507,9 +523,8 @@ and binary (op, t) e1 e2 =
       in
       G.AssignOp (e1, (op, t), e2)
   | Op_ASSOC -> (G.keyval e1 t e2).e
-  | Op_DOT3 ->
-      (* coupling: make sure to check for the string in generic_vs_generic *)
-      G.Call (G.IdSpecial (G.Op G.Range, t) |> G.e, fb [ G.Arg e1; G.Arg e2 ])
+  (* never in Binop: a range is a [Range] *)
+  | Op_DOT3 -> raise Impossible
 
 and unary (op, t) e =
   match op with

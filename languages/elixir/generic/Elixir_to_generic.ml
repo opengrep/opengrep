@@ -1032,6 +1032,10 @@ and map_expr env v : G.expr =
       | OMatch, _tk -> map_match env v1 v3
       | OPipeline, tk -> map_pipeline env v1 tk v3
       | _else_ -> map_binary_op env v1 v2 v3)
+  | Range (start, dots, stop, step) ->
+      let step = Option.map (fun (_slashes, s) -> map_expr env s) step in
+      G.opcall (G.RangeInclusive, dots)
+        ([ map_expr env start; map_expr env stop ] @ Option.to_list step)
   | OpArity (v1, tslash, pi) ->
       let id = map_wrap_operator_ident env v1 in
       let lit = G.L (G.Int pi) |> G.e in

@@ -1280,11 +1280,16 @@ and map_operation (env : env) (x : CST.operation) =
   match x with
   | `Un_exp x -> map_unary_expression env x
   | `Bin_exp x -> map_binary_expression env x
-  | `Range_exp (v1, v2, v3) ->
-      let v1 = map_expression env v1 in
-      let v2 = map_imm_tok_colon env v2 in
-      let v3 = map_expression env v3 in
-      opcall (Range, v2) [ v1; v3 ]
+  | `Range_exp (v1, v2, v3) -> (
+      let tok = map_imm_tok_colon env v2 in
+      let stop = map_expression env v3 in
+      match v1 with
+      (* `a:s:b`, parsed as `(a:s):b`: from `a` to `b` by steps of `s` *)
+      | `Choice_choice_module_defi (`Choice_un_exp (`Range_exp (start, _, step)))
+        ->
+          opcall (RangeInclusive, tok)
+            [ map_expression env start; stop; map_expression env step ]
+      | _ -> opcall (RangeInclusive, tok) [ map_expression env v1; stop ])
   | `Splat_exp (v1, v2) ->
       let v1 = map_expression env v1 in
       let tok = (* "..." *) token env v2 in

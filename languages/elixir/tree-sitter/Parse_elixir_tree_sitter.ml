@@ -235,7 +235,7 @@ let map_operator_identifier (env : env) (x : CST.operator_identifier) :
   | `DASHDASH tok -> (* "--" *) (OOther "--", token env tok)
   | `PLUSPLUSPLUS tok -> (* "+++" *) (OOther "+++", token env tok)
   | `DASHDASHDASH tok -> (* "---" *) (OOther "---", token env tok)
-  | `DOTDOT tok -> (* ".." *) (O G.Range, token env tok)
+  | `DOTDOT tok -> (* ".." *) (O G.RangeInclusive, token env tok)
   | `LTGT tok -> (* "<>" *) (OOther "<>", token env tok)
   | `STAR tok -> (* "*" *) (O G.Mult, token env tok)
   | `SLASH tok -> (* "/" *) (O G.Div, token env tok)
@@ -485,24 +485,31 @@ and map_binary_operator (env : env) (x : CST.binary_operator) : expr =
       let v2 = (OOther "^^^", (* "^^^" *) token env v2) in
       let v3 = map_expression env v3 in
       binary_call v1 v2 v3
+  | `Exp_SLASHSLASH_exp
+      (`Bin_op (`Exp_choice_PLUSPLUS_exp (start, `DOTDOT dots, stop)), slashes, step)
+    ->
+      let start = map_expression env start in
+      let dots = (* ".." *) token env dots in
+      let stop = map_expression env stop in
+      let slashes = (* "//" *) token env slashes in
+      Range (start, dots, stop, Some (slashes, map_expression env step))
   | `Exp_SLASHSLASH_exp (v1, v2, v3) ->
       let v1 = map_expression env v1 in
       let v2 = (OOther "//", (* "//" *) token env v2) in
       let v3 = map_expression env v3 in
       binary_call v1 v2 v3
-  | `Exp_choice_PLUSPLUS_exp (v1, v2, v3) ->
+  | `Exp_choice_PLUSPLUS_exp (v1, v2, v3) -> (
       let v1 = map_expression env v1 in
-      let v2 =
-        match v2 with
-        | `PLUSPLUS tok -> (OOther "++", (* "++" *) token env tok)
-        | `DASHDASH tok -> (OOther "--", (* "--" *) token env tok)
-        | `PLUSPLUSPLUS tok -> (OOther "+++", (* "+++" *) token env tok)
-        | `DASHDASHDASH tok -> (OOther "---", (* "---" *) token env tok)
-        | `DOTDOT tok -> (O G.Range, (* ".." *) token env tok)
-        | `LTGT tok -> (OOther "<>", (* "<>" *) token env tok)
-      in
-      let v3 = map_expression env v3 in
-      binary_call v1 v2 v3
+      let binary v2 = binary_call v1 v2 (map_expression env v3) in
+      match v2 with
+      | `PLUSPLUS tok -> binary (OOther "++", (* "++" *) token env tok)
+      | `DASHDASH tok -> binary (OOther "--", (* "--" *) token env tok)
+      | `PLUSPLUSPLUS tok -> binary (OOther "+++", (* "+++" *) token env tok)
+      | `DASHDASHDASH tok -> binary (OOther "---", (* "---" *) token env tok)
+      | `DOTDOT tok ->
+          let dots = (* ".." *) token env tok in
+          Range (v1, dots, map_expression env v3, None)
+      | `LTGT tok -> binary (OOther "<>", (* "<>" *) token env tok))
   | `Exp_choice_PLUS_exp (v1, v2, v3) ->
       let v1 = map_expression env v1 in
       let v2 =

@@ -1013,17 +1013,15 @@ and pattern_range (env : env) (x : CST.pattern_range) : expr =
       let v1 = pattern_primitive env v1 in
       let v2 = anon_choice_DOTDOT_ed078ec env v2 in
       let v3 = pattern_primitive env v3 in
-      Binop (v1, v2, v3)
+      Range (Some v1, v2, Some v3)
   | `Choice_DOTDOT_pat_prim (v1, v2) ->
       let v1 = anon_choice_DOTDOT_ed078ec env v1 in
       let v2 = pattern_primitive env v2 in
-      let t = snd v1 in
-      Binop (fake_nil t, v1, v2)
+      Range (None, v1, Some v2)
   | `Pat_prim_choice_DOTDOT (v1, v2) ->
       let v1 = pattern_primitive env v1 in
       let v2 = anon_choice_DOTDOT_ed078ec env v2 in
-      let t = snd v2 in
-      Binop (v1, v2, fake_nil t)
+      Range (Some v1, v2, None)
 
 and subshell (env : env) ((v1, v2, v3) : CST.subshell) =
   let v1 = (* subshell_start *) token2 env v1 in
@@ -2249,19 +2247,17 @@ and range (env : env) (x : CST.range) : AST.expr =
   | `Arg_choice_DOTDOT_arg (v1, v2, v3) ->
       let v1 = arg env v1 in
       let v2 = anon_choice_DOTDOT_ed078ec env v2 in
-      Binop (v1, v2, arg env v3)
+      Range (Some v1, v2, Some (arg env v3))
   | `Choice_DOTDOT_arg (v1, v2) ->
       let v1 = anon_choice_DOTDOT_ed078ec env v1 in
       let v2 = arg env v2 in
-      let t = snd v1 in
-      Binop (fake_nil t, v1, v2)
+      Range (None, v1, Some v2)
   | `Arg_choice_DOTDOT (v1, v2) -> (
       let v1 = arg env v1 in
       let ((_, v2_tok) as v2) = anon_choice_DOTDOT_ed078ec env v2 in
-      let t = snd v2 in
       match fst env.extra with
       | Pattern -> Call (v1, fb [ Arg (Ellipsis v2_tok) ], None)
-      | _ -> Binop (v1, v2, fake_nil t))
+      | _ -> Range (Some v1, v2, None))
 
 and right_assignment_list (env : env) ((v1, v2) : CST.right_assignment_list) :
     AST.expr list =
