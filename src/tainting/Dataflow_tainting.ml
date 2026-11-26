@@ -1908,6 +1908,8 @@ and check_tainted_expr ?(arity = 0) env exp : Taints.t * S.shape * Lval_env.t =
           | G.Append
           | G.Range
           | G.RangeInclusive
+          | G.RangeTo
+          | G.RangeToInclusive
           | G.NotNullPostfix
           | G.Length
           | G.Elvis
