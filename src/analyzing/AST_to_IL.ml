@@ -4562,6 +4562,59 @@ and receive_into env ~(g_expr : G.expr) (lhs : G.expr) tok rtok (ch : lval) :
       in
       fst (assign env ~g_expr x tok element) @ fst (assign env ~g_expr ok tok delivered)
   | _ -> fst (assign env ~g_expr lhs tok element)
+
+(* Go [select]: on entry every channel operand and every sent value is
+   evaluated once, in source order; then one case is chosen, which the
+   analysis does not decide, and only that case sends or receives, a receive
+   assigning its left side there, before its body. [default] runs when no
+   case is chosen. *)
+and select env tok (cases_and_bodies : G.case_and_body list) : stmts =
+  let _break_label, break_label_s, select_env = switch_break_label env tok in
+  (* the statements run on entry, and those run once the case is chosen *)
+  let communication (comm : G.expr) : stmts * stmts =
+    match comm.e with
+    | G.OtherExpr (("Receive", rtok), [ G.E ch ]) ->
+        let ss, _ch = channel env rtok ch in
+        (ss, [])
+    | G.Assign (lhs, atok, { e = G.OtherExpr (("Receive", rtok), [ G.E ch ]); _ })
+      ->
+        let ss, ch = channel env rtok ch in
+        (ss, receive_into select_env ~g_expr:comm lhs atok rtok ch)
+    | G.OtherExpr (("Send", stok), [ G.E ch; G.E value ]) ->
+        let ss_ch, ch = channel env stok ch in
+        let ss_value, value = expr env value in
+        ( ss_ch @ ss_value,
+          [ mk_s (Instr (mk_i (Assign (channel_element env stok ch, value)) (SameAs comm))) ] )
+    | _ ->
+        let ss, _ = expr env comm in
+        (ss, [])
+  in
+  let entry, cases, default =
+    cases_and_bodies
+    |> List.fold_left
+         (fun (entry, cases, default) (case_and_body : G.case_and_body) ->
+           match case_and_body with
+           | G.CasesAndBody ([ G.CaseEqualExpr (ctok, comm) ], body) ->
+               let on_entry, on_choice = communication comm in
+               (entry @ on_entry, cases @ [ (ctok, on_choice, body) ], default)
+           | G.CasesAndBody ([ G.Default _ ], body) -> (entry, cases, Some body)
+           | G.CasesAndBody _
+           | G.CaseEllipsis _ ->
+               todo (G.S (G.Switch (tok, None, [ case_and_body ]) |> G.s)))
+         ([], [], None)
+  in
+  let default = Option.to_list default |> List.concat_map (stmt select_env) in
+  let chosen =
+    List.fold_right
+      (fun ((ctok : Tok.t), (on_choice : stmts), (body : G.stmt)) (otherwise : stmts) ->
+        let choice =
+          mk_e (Fetch (lval_of_base (Var (fresh_var ~str:"select_case" env ctok)))) NoOrig
+        in
+        [ mk_s (If (ctok, choice, on_choice @ stmt select_env body, otherwise)) ])
+      cases default
+  in
+  entry @ chosen @ break_label_s
+
 and switch_break_label env tok : label * stmts * env =
   let break_label = fresh_label env ~label:"__switch_break" tok in
   let switch_env =
@@ -4850,6 +4903,8 @@ and stmt_aux env st : stmts =
       let st1 = stmt env st1 in
       let st2 = List.concat_map (stmt env) (Option.to_list st2) in
       ss @ condition_output env e' tok @ [ mk_s (If (tok, e', st1, st2)) ]
+  | G.Switch (tok, Some (G.OtherCond (("Select", _), [])), cases_and_bodies) ->
+      select env tok cases_and_bodies
   | G.Switch (tok, switch_expr_opt, cases_and_bodies) ->
       let ss, translate_case, switch_expr_opt' =
         match switch_expr_opt with
