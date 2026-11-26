@@ -346,6 +346,8 @@ type operator = [
   | NotMatch (* !~ Ruby *)
   | Range (* .. or ..., Ruby, one arg can be nil for endless range *)
   | RangeInclusive (* '..=' in Rust *)
+  | RangeTo (* '..b' in Rust, '..<b' in Swift: no start, the end excluded *)
+  | RangeToInclusive (* '..=b' in Rust, '...b' in Swift: no start *)
   | NotNullPostfix (* ! in Typescript, postfix operator *)
   | Length (* '#' in Lua *)
   | Elvis (* ?: in Kotlin, can compare possible null value *)

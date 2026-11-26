@@ -1196,6 +1196,8 @@ and operator =
   | NotMatch (* !~ Ruby less: could be desugared to Not RegexpMatch *)
   | Range (* .. or ..., Ruby, one arg can be nil for endless range *)
   | RangeInclusive (* '..=' in Rust *)
+  | RangeTo (* '..b' in Rust, '..<b' in Swift: no start, the end excluded *)
+  | RangeToInclusive (* '..=b' in Rust, '...b' in Swift: no start *)
   | NotNullPostfix (* ! in Typescript, postfix operator *)
   | Length (* '#' in Lua *)
   (* See https://en.wikipedia.org/wiki/Elvis_operator.

@@ -2802,7 +2802,11 @@ and map_range_expression (env : env) (x : CST.range_expression) : G.expr =
       let lhs = map_expression env v1 in
       let dots = token env v2 (* ".." *) in
       G.Call (G.IdSpecial (G.Op G.Range, dots) |> G.e, fb [ G.Arg lhs ]) |> G.e
-  | `DOTDOT_exp x -> map_base_field_initializer env x
+  | `DOTDOT_exp (v1, v2) ->
+      let dots = token env v1 (* ".." *) in
+      let rhs = map_expression env v2 in
+      G.Call (G.IdSpecial (G.Op G.RangeTo, dots) |> G.e, fb [ G.Arg rhs ])
+      |> G.e
   | `DOTDOT tok ->
       let dots = token env tok in
       (* ".." *)
