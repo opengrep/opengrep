@@ -953,32 +953,42 @@ and map_closure_parameter (env : env) (x : CST.anon_choice_pat_4717dcc) :
       G.ParamPattern (pattern, G.implicit_param_classic tk)
   | `Param x -> map_parameter env x
 
+(* A field of a struct expression, or its base [..base]. A field is the
+   definition of the field [a] with its value, the label of a tuple field
+   [0] staying an integer. *)
 and map_field_initializer (env : env)
-    (x : CST.anon_choice_shor_field_init_9cb4441) : G.expr =
+    (x : CST.anon_choice_shor_field_init_9cb4441) :
+    (G.field, Tok.t * G.expr) Either.t =
+  let field (name : G.entity_name) (tok : Tok.t) (value : G.expr) : G.field =
+    G.fld
+      ( { G.name; attrs = []; tparams = None },
+        G.FieldDefColon { vinit = Some value; vtype = None; vtok = Some tok } )
+  in
   match x with
   | `Shor_field_init (v1, v2) ->
       let _outer_attrs = List_.map (map_outer_attribute_item env) v1 in
       let ident = ident env v2 in
       (* pattern (r#)?[a-zA-Zα-ωΑ-Ωµ_][a-zA-Zα-ωΑ-Ωµ\d_]* *)
-      let lhs = G.N (G.Id (ident, G.empty_id_info ())) |> G.e in
       (* bound variable with same ident as field name *)
-      let rhs = G.N (G.Id (ident, G.empty_id_info ())) |> G.e in
-      G.Assign (lhs, G.fake ":", rhs) |> G.e
+      let value = G.N (G.Id (ident, G.empty_id_info ())) |> G.e in
+      Left (field (G.EN (H2.name_of_id ident)) (snd ident) value)
   | `Field_init (v1, v2, v3, v4) ->
       let _outer_attrs = List_.map (map_outer_attribute_item env) v1 in
-      let lhs =
+      let name =
         match v2 with
         | `Id tok ->
             let ident = ident env tok in
             (* pattern (r#)?[a-zA-Zα-ωΑ-Ωµ_][a-zA-Zα-ωΑ-Ωµ\d_]* *)
-            G.N (G.Id (ident, G.empty_id_info ())) |> G.e
+            G.EN (H2.name_of_id ident)
         | `Int_lit tok ->
-            G.L (G.Int (integer_literal env tok)) |> G.e (* integer_literal *)
+            G.EDynamic (G.L (G.Int (integer_literal env tok)) |> G.e) (* integer_literal *)
       in
       let colon = token env v3 (* ":" *) in
-      let rhs = map_expression env v4 in
-      G.Assign (lhs, colon, rhs) |> G.e
-  | `Base_field_init x -> map_base_field_initializer env x
+      Left (field name colon (map_expression env v4))
+  | `Base_field_init (v1, v2) ->
+      let dots = token env v1 (* ".." *) in
+      (* Copy remaining struct fields from this existing instance *)
+      Right (dots, map_expression env v2)
 
 and map_type_argument (env : env) (x : CST.anon_choice_type_637cc4b) :
     G.type_argument =
@@ -1107,14 +1117,6 @@ and map_attribute (env : env) tok ((v1, v2) : CST.attribute) : G.attribute =
       let _equals = token env v1 (* "=" *) in
       let expr = map_expression env v2 in
       OtherAttribute (("AttrAssign", tok), G.[ Name name; E expr ])
-
-and map_base_field_initializer (env : env)
-    ((v1, v2) : CST.base_field_initializer) : G.expr =
-  let dots = token env v1 (* ".." *) in
-  let lhs = G.IdSpecial (G.Spread, dots) |> G.e in
-  (* Copy remaining struct fields from this existing instance *)
-  let rhs = map_expression env v2 in
-  G.AssignOp (lhs, (G.Append, dots), rhs) |> G.e
 
 and map_binary_expression (env : env) (x : CST.binary_expression) : G.expr_kind
     =
@@ -1634,8 +1636,17 @@ and map_expression_except_range (env : env) (x : CST.expression_except_range) =
             map_scoped_type_identifier_in_expression_position env x
         | `Gene_type_with_turb x -> map_generic_type_with_turbofish env x
       in
-      let l, fields, r = map_field_initializer_list env v2 in
-      G.Constructor (name, (l, fields, r)))
+      let l, initializers, r = map_field_initializer_list env v2 in
+      let fields, bases = List.partition_map Fun.id initializers in
+      (* [S { a: x, ..base }] is the record of its fields updating [base]. *)
+      let body =
+        List.fold_left
+          (fun (body : G.expr) ((dots, base) : Tok.t * G.expr) ->
+            G.OtherExpr (("RecordWith", dots), [ G.E body; G.E base ]) |> G.e)
+          (G.Record (l, fields, r) |> G.e)
+          bases
+      in
+      G.Constructor (name, (l, [ body ], r)))
   |> G.e
   |> adjust_range_of_parenthesized_expr env x
 
@@ -2042,7 +2053,8 @@ and map_field_expression (env : env) ((v1, v2, v3) : CST.field_expression)
   G.DotAccess (expr, dot, ident_or_dyn) |> G.e
 
 and map_field_initializer_list (env : env)
-    ((v1, v2, v3, v4) : CST.field_initializer_list) : G.expr list G.bracket =
+    ((v1, v2, v3, v4) : CST.field_initializer_list) :
+    (G.field, Tok.t * G.expr) Either.t list G.bracket =
   let lbrace = token env v1 (* "{" *) in
   let fields =
     match v2 with
