@@ -2783,6 +2783,17 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
         |> G.e
       in
       expr_aux env ~void update_call
+  (* Go [x, ok = <-ch], see [receive_into]. *)
+  | G.Assign
+      ( ({ e = G.Container (G.Tuple, (_, [ _; _ ], _)); _ } as lhs),
+        tok,
+        { e = G.OtherExpr (("Receive", rtok), [ G.E ch ]); _ } )
+  | G.AssignOp
+      ( ({ e = G.Container (G.Tuple, (_, [ _; _ ], _)); _ } as lhs),
+        (G.Eq, tok),
+        { e = G.OtherExpr (("Receive", rtok), [ G.E ch ]); _ } ) ->
+      let ss, ch = channel env rtok ch in
+      (ss @ receive_into env ~g_expr lhs tok rtok ch, mk_unit tok eorig)
   | G.Assign (e1, tok, e2) ->
       let ss_e2, exp = expr env e2 in
       let ss_assign, result = assign env ~g_expr e1 tok exp in
@@ -3025,6 +3036,16 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
   | G.DotAccessEllipsis _ ->
       sgrep_construct (G.E g_expr)
   | G.StmtExpr st -> stmt_expr env ~g_expr st
+  (* Go [<-ch] and [ch <- v], see [channel_element]. *)
+  | G.OtherExpr (("Receive", tok), [ G.E ch ]) ->
+      let ss, ch = channel env tok ch in
+      (ss, mk_e (Fetch (channel_element env tok ch)) eorig)
+  | G.OtherExpr (("Send", tok), [ G.E ch; G.E value ]) ->
+      let ss_ch, ch = channel env tok ch in
+      let ss_value, value = expr env value in
+      ( ss_ch @ ss_value
+        @ [ mk_s (Instr (mk_i (Assign (channel_element env tok ch, value)) eorig)) ],
+        mk_unit tok eorig )
   | G.OtherExpr (("ImplicitObject", tok), []) -> (
       match env.implicit_object with
       | Some e -> ([], e)
@@ -4511,6 +4532,36 @@ and break_continue_labels env tok : stmts * stmts * env =
   let break_label_s = [ mk_s (Label break_label) ] in
   (cont_label_s, break_label_s, st_env)
 
+(* The channel of a Go send or receive, evaluated once. *)
+and channel env tok (ch : G.expr) : stmts * lval =
+  let ss, ch = expr env ch in
+  match ch.e with
+  | Fetch lval -> (ss, lval)
+  | _ ->
+      let aux_ss, _, lval = aux_var env tok ch in
+      (ss @ aux_ss, lval)
+
+(* A Go channel is a container of its elements, all at one index that is not
+   known: [ch <- v] is [ch[e] = v] and [<-ch] is [ch[e]], with [e] a fresh
+   variable, so an element is at the offset [*] of the channel. *)
+and channel_element env tok (ch : lval) : lval =
+  let index =
+    mk_e (Fetch (lval_of_base (Var (fresh_var ~str:"element" env tok)))) NoOrig
+  in
+  { ch with rev_offset = { o = Index index; oorig = NoOrig } :: ch.rev_offset }
+
+(* [lhs = <-ch]. In the Go form [x, ok = <-ch], [x] receives the element and
+   [ok] is a Boolean that says whether a send delivered it. *)
+and receive_into env ~(g_expr : G.expr) (lhs : G.expr) tok rtok (ch : lval) :
+    stmts =
+  let element = mk_e (Fetch (channel_element env rtok ch)) (SameAs g_expr) in
+  match lhs.e with
+  | G.Container (G.Tuple, (_, [ x; ok ], _)) ->
+      let delivered =
+        mk_e (Fetch (lval_of_base (Var (fresh_var ~str:"delivered" env rtok)))) NoOrig
+      in
+      fst (assign env ~g_expr x tok element) @ fst (assign env ~g_expr ok tok delivered)
+  | _ -> fst (assign env ~g_expr lhs tok element)
 and switch_break_label env tok : label * stmts * env =
   let break_label = fresh_label env ~label:"__switch_break" tok in
   let switch_env =
