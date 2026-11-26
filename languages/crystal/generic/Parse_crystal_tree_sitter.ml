@@ -569,7 +569,9 @@ and map_expression_inner env x =
         | `DOTDOT tok -> (G.RangeInclusive, token env tok)
         | `DOTDOTDOT tok -> (G.Range, token env tok)
       in
-      let rhs = Option.value ~default:(G.L (G.Unit op_tok) |> G.e) (Option.map (map_expression env) rhs) in
+      (* a missing bound is nil, as `1..` is `1..nil` *)
+      let nil = G.L (G.Null op_tok) |> G.e in
+      let rhs = Option.fold ~none:nil ~some:(map_expression env) rhs in
       G.opcall (op, op_tok) [ map_expression env lhs; rhs ]
   | `Begi_range (`DOTDOTDOT tok, None, None) ->
       (* bare "..." with no operands — always a semgrep ellipsis, never a real range *)
@@ -580,9 +582,10 @@ and map_expression_inner env x =
         | `DOTDOT tok -> (G.RangeInclusive, token env tok)
         | `DOTDOTDOT tok -> (G.Range, token env tok)
       in
-      let lhs = G.L (G.Unit tok) |> G.e in
-      let rhs = Option.value ~default:(G.L (G.Unit tok) |> G.e) (Option.map (map_expression env) rhs) in
-      G.opcall (op, tok) [ lhs; rhs ]
+      (* a missing bound is nil, as `..1` is `nil..1` *)
+      let nil = G.L (G.Null tok) |> G.e in
+      let rhs = Option.fold ~none:nil ~some:(map_expression env) rhs in
+      G.opcall (op, tok) [ nil; rhs ]
   | `Paren_expres (_lp, stmts, _rp) -> G.stmt_to_expr (G.Block (fb (map_statements env stmts)) |> G.s)
   | `Call c -> map_call env c
   | `Assign (lhs, eq, rhs) ->

@@ -1045,7 +1045,7 @@ and range_or_expression_case_clause (case : T.t) : G.case parser = fun __n -> (
   | None ->
       pure (G.CaseEqualExpr (case.tok, expr))
   | Some (to_, to_expr) ->
-      let func = G.IdSpecial (G.Op G.Range, to_.tok) |> G.e in
+      let func = G.IdSpecial (G.Op G.RangeInclusive, to_.tok) |> G.e in
       pure (G.OtherCase (("RANGE_CASE", to_.tok), [G.E (G.Call (func, fb [G.Arg expr; G.Arg to_expr]) |> G.e)]))
 ) __n
 
@@ -1236,13 +1236,13 @@ and for_header : G.for_header parser = fun __n -> (
       match step_opt with
       | None ->
           let range =
-            G.Call (G.IdSpecial (G.Op G.Range, to_tok.tok) |> G.e,
+            G.Call (G.IdSpecial (G.Op G.RangeInclusive, to_tok.tok) |> G.e,
                     fb [G.Arg from_; G.Arg to_]) |> G.e
           in
           pure (G.ForEach (G.PatId (id, G.empty_id_info ~case_insensitive:true ()), to_tok.tok, range))
       | Some step ->
           let range =
-            G.Call (G.IdSpecial (G.Op G.Range, to_tok.tok) |> G.e,
+            G.Call (G.IdSpecial (G.Op G.RangeInclusive, to_tok.tok) |> G.e,
                     fb [G.Arg from_; G.Arg to_; G.Arg step]) |> G.e
           in
           pure (G.ForEach (G.PatId (id, G.empty_id_info ~case_insensitive:true ()), to_tok.tok, range))

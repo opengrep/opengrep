@@ -224,6 +224,8 @@ and expr =
   | Call of call
   | UnaryOp of operator wrap * expr
   | BinaryOp of expr * operator wrap * expr
+  (* `a..b` and `a..b//s`, from `a` to `b` by steps of `s` *)
+  | Range of expr * tok (* .. *) * expr * (tok (* // *) * expr) option
   (* coming from Erlang (coming itself from Prolog) *)
   | OpArity of
       operator wrap

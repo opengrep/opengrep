@@ -177,10 +177,6 @@ and binary_msg =
   | Op_GT (* > *)
   | Op_MATCH (* =~ *)
   | Op_NMATCH (* !~ *)
-  (* note that one of the binary argument might be a fake nil, because
-   * 42.. is equivalent to 42..nil.
-   * See https://ruby-doc.org/core-2.6.1/Range.html
-   *)
   | Op_DOT2 (* .. *)
   (* only in DotAccess method_name or MethodDef; Never in Binop *)
   | Op_AREF (* [] *)
@@ -210,6 +206,8 @@ type expr =
   | Tuple of expr list
   | Unary of unary_op wrap * expr
   | Binop of expr * binary_op wrap * expr
+  (* `a..b` or `a...b`, where `a..` has no end and `..b` no start *)
+  | Range of expr option * binary_op wrap * expr option
   | Ternary of expr * tok (* ? *) * expr * tok (* : *) * expr
   (* the brackets can be fake when the call is a "Command" *)
   | Call of expr * arguments bracket * expr option
