@@ -911,10 +911,13 @@ and case env = function
       in
       G.Case (x, to_pattern cp)
 
-(* The pattern of a [case]: a mapping is a map pattern ([H.map_pattern]);
- * the other forms are converted as expressions are. *)
+(* The pattern of a [case]: a mapping is a map pattern ([H.map_pattern]),
+ * [p1 | p2] matches if either does; the other forms are converted as
+ * expressions are. *)
 and case_pattern env (e : expr) : G.pattern =
   match e with
+  | BinOp (p1, (BitOr, _), p2) ->
+      G.PatDisj (case_pattern env p1, case_pattern env p2)
   | DictOrSet (CompList (l, entries, r)) ->
       H.map_pattern (l, List_.map (case_mapping_entry env) entries, r)
   | Tuple (CompList (l, xs, r), _) ->
