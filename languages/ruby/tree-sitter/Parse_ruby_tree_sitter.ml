@@ -2466,11 +2466,12 @@ and pair (env : env) (x : CST.pair) =
           (* will be converted to ArgKwd in ruby_to_generic.ml if needed *)
           Left (Binop (v1, (Op_ASSOC, v2), v3))
       | `Choice_str_imm_tok_colon_arg (v1, v2, v3) ->
+          let v2 = (* ":" *) token2 env v2 in
+          (* the key is a symbol: `"k":` is :k *)
           let v1 =
             match v1 with
-            | `Str x -> Literal (String (mk_string_kind (string_ env x)))
+            | `Str x -> Atom (v2, AtomFromString (string_ env x))
           in
-          let v2 = (* ":" *) token2 env v2 in
           let v3 = arg env v3 in
           Left (Binop (v1, (Op_ASSOC, v2), v3))
       | `Choice_hash_key_symb_imm_tok_colon_choice_opt_arg (v1, v2, v3) -> (

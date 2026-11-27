@@ -1198,9 +1198,7 @@ and pm_entry_of scrutinee (key : exp option) (off : offset option) =
                  match field with
                  | Entry (k, v) -> (
                      match text_of_key k with
-                     (* Ruby `"k":` is the symbol `:k` but lowers to a string. *)
-                     | Some s when String.equal s text ->
-                         if same_kind k key then Some v else None
+                     | Some s when String.equal s text && same_kind k key -> Some v
                      | Some _ -> value
                      | None -> (
                          match k.e with

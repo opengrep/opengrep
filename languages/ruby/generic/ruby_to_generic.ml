@@ -281,7 +281,10 @@ let rec expr e =
 and argument arg : G.argument =
   match arg with
   (* sgrep: equivalence between different keyword argument syntax *)
-  | Arg (Binop (Atom (_tk, AtomSimple id), (Op_ASSOC, _v2), v3)) ->
+  | Arg (Binop (Atom (_tk, AtomSimple id), (Op_ASSOC, _v2), v3))
+  | Arg
+      (Binop (Atom (_tk, AtomFromString (_, [ StrChars id ], _)), (Op_ASSOC, _v2), v3))
+    ->
       let e3 = expr v3 in
       G.ArgKwd (id, e3)
   | Arg e -> G.Arg (expr e)
