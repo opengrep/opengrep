@@ -34,3 +34,28 @@ def sink_before_source() do
     y = source() -> 3
   end
 end
+
+# A clause runs only when its condition is truthy, and only the first such
+# clause runs.
+def false_condition() do
+  cond do
+    # ok: cond_taint_rule
+    false -> sink(source())
+    true -> 3
+  end
+end
+
+def true_condition() do
+  cond do
+    # ruleid: cond_taint_rule
+    true -> sink(source())
+  end
+end
+
+def clause_after_true() do
+  cond do
+    true -> 3
+    # ok: cond_taint_rule
+    x -> sink(source())
+  end
+end
