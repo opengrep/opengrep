@@ -1,0 +1,12 @@
+rules:
+  - id: getter-result-callback
+    mode: taint
+    languages:
+      - java
+    message: |
+      Taint through a callback returned by an unresolved getter
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)
+    severity: ERROR

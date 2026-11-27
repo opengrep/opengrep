@@ -1,0 +1,12 @@
+rules:
+  - id: closure-reads-receiver-field
+    mode: taint
+    languages:
+      - go
+    message: |
+      Taint of a receiver field read in a closure
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)
+    severity: ERROR

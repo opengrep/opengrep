@@ -94,6 +94,9 @@ type func = {
   param_sids : G.SId.t list;
       (** [sid]s of [il_params], precomputed for the call-effect
           [ToLval] consumer's bound-vs-free check. *)
+  receiver : IL.name option;
+      (** The method receiver, 'this' under another name: that of the method
+          analysed, or of the method that encloses a lambda. *)
   best_matches : TM.Best_matches.t;
       (** Best matches for the taint sources/etc, see 'Taint_spec_match'. *)
   used_lambdas : IL.NameSet.t;
@@ -374,6 +377,18 @@ let mk_param_sids (params : IL.param list) : G.SId.t list =
     (fun p ->
       Option.map (fun (n : IL.name) -> n.IL.sid) (IL_helpers.pname_of_param p))
     params
+
+let receiver_of_params (params : IL.param list) : IL.name option =
+  params
+  |> List.find_map (function
+       | IL.ParamReceiver { pname; _ } -> Some pname
+       | IL.Param _
+       | IL.ParamRest _
+       | IL.ParamKwd _
+       | IL.ParamContext _
+       | IL.ParamPattern _
+       | IL.ParamFixme ->
+           None)
 
 let unify_mvars_sets env mvars1 mvars2 =
   let xs =
@@ -802,7 +817,7 @@ let effects_of_call_func_arg fun_exp fun_shape args_taints =
         (Display_IL.string_of_exp fun_exp)
         (S.show_shape fun_shape));
   match fun_shape with
-  | S.Arg (fun_arg, arg_offsets) ->
+  | S.Arg (T.BArg fun_arg, arg_offsets) ->
       (* One ToSinkInCall per alternative path so the resolver
        * enumerates each possible callback at the call site. *)
       arg_offsets
@@ -1242,7 +1257,28 @@ let check_orig_if_sink env ?filter_sinks orig taints shape =
   let effects = effects_of_tainted_sinks env taints sinks in
   record_effects env effects
 
-let fix_poly_taint_with_field lang lval xtaint =
+(* The polymorphic l-value that the assumed taint of [lval] refers to, for a
+   field of 'this' or 'self', of the method receiver [receiver] and of a
+   variable, as the signature extractor assumes them; a parameter has an
+   'Arg' shape instead. *)
+let taint_lval_of_lval (lang : Lang.t) ~(receiver : IL.name option)
+    (lval : IL.lval) : T.lval option =
+  let offset () = T.offset_of_rev_IL_offset lang ~rev_offset:lval.rev_offset in
+  match (lval.base, receiver) with
+  | VarSpecial ((This | Self), _), _ ->
+      Some { T.base = T.BThis; offset = offset () }
+  | Var name, Some receiver when Int.equal (IL.compare_name name receiver) 0 ->
+      Some { T.base = T.BThis; offset = offset () }
+  | Var name, _ -> Some { T.base = T.BGlob name; offset = offset () }
+  | (VarSpecial _ | Mem _), _ -> None
+
+(* [shape] is the shape of the value whose field [lval] reads, see
+   [Shape.taints_of_missed_read]. A value whose polymorphic taints all refer
+   to the l-value read is that l-value, whatever its shape, and the read
+   extends them. *)
+let fix_poly_taint_with_field (lang : Lang.t) ~(receiver : IL.name option)
+    ~(shape : S.shape) (lval : IL.lval) (xtaint : Xtaint.t_or_sanitized) :
+    Xtaint.t_or_sanitized =
   match xtaint with
   | `Sanitized
   | `Clean
@@ -1250,10 +1286,27 @@ let fix_poly_taint_with_field lang lval xtaint =
       xtaint
   | `Tainted taints -> (
       match lval.rev_offset with
-      | o :: _ ->
+      | o :: rev_offset' ->
           let o = T.offset_of_IL lang o in
-          let taints = Shape.fix_poly_taint_with_offset ~lang [ o ] taints in
-          `Tainted taints
+          let read_lval =
+            taint_lval_of_lval lang ~receiver
+              { lval with rev_offset = rev_offset' }
+          in
+          let refer_to_read_lval =
+            Taints.fold
+              (fun (b : T.guarded_taint) (acc : bool) ->
+                acc
+                &&
+                match (b.taint.orig, read_lval) with
+                | (T.Var l | T.Shape_var (l, _)), Some read_lval ->
+                    Int.equal (T.compare_lval l read_lval) 0
+                | (T.Var _ | T.Shape_var _), None -> false
+                | (T.Src _ | T.Control), _ -> true)
+              taints true
+          in
+          if refer_to_read_lval then
+            `Tainted (Shape.fix_poly_taint_with_offset ~lang [ o ] taints)
+          else `Tainted (Shape.taints_of_missed_read ~lang ~shape [ o ] taints)
       | [] -> xtaint)
 
 (*****************************************************************************)
@@ -1623,9 +1676,9 @@ and check_tainted_lval_aux env (lval : IL.lval) :
               | None -> (`None, S.Bot)
               | Some (Cell (xtaint', shape)) -> (xtaint', shape)
             in
-            let xtaint' =
+            let xtaint', shape =
               match xtaint' with
-              | (`Clean | `Tainted _) as xtaint' -> xtaint'
+              | (`Clean | `Tainted _) as xtaint' -> (xtaint', shape)
               | `None ->
                   (* HACK(field-sensitivity): If we encounter `obj.x` and `obj` has
                    * polymorphic taint, and we know nothing specific about `obj.x`, then
@@ -1637,8 +1690,47 @@ and check_tainted_lval_aux env (lval : IL.lval) :
                    * the sink is '0.x (and not just '0). So if later we encounter `foo(obj)`
                    * where `obj.y` is tainted but `obj.x` is not tainted, we will not
                    * produce a finding.
+                   *
+                   * When `obj` is derived from an l-value, as the result of
+                   * an unknown call, and its polymorphic taints do not refer
+                   * to the l-value read, the offset is not added to a 'Var'
+                   * taint with its 'Shape_var' beside it, see
+                   * 'Shape.taints_of_missed_read'.
                    *)
-                  fix_poly_taint_with_field env.taint_inst.lang lval sub_xtaint
+                  let receiver = env.func.receiver in
+                  let xtaint' =
+                    fix_poly_taint_with_field env.taint_inst.lang ~receiver
+                      ~shape:sub_shape lval sub_xtaint
+                  in
+                  let shape =
+                    match (xtaint', shape) with
+                    | `Tainted taints, S.Bot ->
+                        let read_taints =
+                          match sub_xtaint with
+                          | `Tainted read_taints -> read_taints
+                          | `Sanitized
+                          | `Clean
+                          | `None ->
+                              Taints.empty
+                        in
+                        (* The method receiver is 'this' under another name:
+                         * a field read on it gets the shape of 'this', so a
+                         * read through a variable it is assigned to extends
+                         * the same key. *)
+                        let sub_shape =
+                          match (lval.base, receiver, sub_shape) with
+                          | Var name, Some receiver, S.Bot
+                            when Int.equal (IL.compare_name name receiver) 0
+                                 && Int.equal
+                                      (List.compare_length_with lval.rev_offset 1)
+                                      0 ->
+                              S.Arg (T.BThis, [ [] ])
+                          | _ -> sub_shape
+                        in
+                        Shape.shape_of_missed_read sub_shape ~read_taints taints
+                    | (`Sanitized | `Clean | `None | `Tainted _), _ -> shape
+                  in
+                  (xtaint', shape)
             in
             (xtaint', shape)
       in
@@ -2684,12 +2776,12 @@ let call_with_intrafile lval_opt e env args instr =
               propagate_taint_via_java_getters_and_setters_without_definition
                 { env with lval_env } e args all_args_taints
             with
-            | Some (getter_taints, _TODOshape, lval_env) ->
+            | Some (getter_taints, getter_shape, lval_env) ->
                 (* HACK: Java: If we encounter `obj.setX(arg)` we interpret it as
                  * `obj.x = arg`, if we encounter `obj.getX()` we interpret it as
                  * `obj.x`. *)
                 let call_taints = Taints.union call_taints getter_taints in
-                (call_taints, Bot, lval_env)
+                (call_taints, getter_shape, lval_env)
             | None ->
                 (* We have no taint signature and it's neither a get/set method. *)
                 if not (propagate_through_functions env) then
@@ -2704,7 +2796,7 @@ let call_with_intrafile lval_opt e env args instr =
                     (* Check if this is a method call on a callback parameter
                      * via a configured invoke method (e.g. .apply, .call, .run). *)
                     match e_obj, e.e with
-                    | `Obj (_, S.Arg _), Fetch { rev_offset = { o = Dot name; _ } :: _; _ } ->
+                    | `Obj (_, S.Arg (T.BArg _, _)), Fetch { rev_offset = { o = Dot name; _ } :: _; _ } ->
                         let invoke_methods = (Lang_config.get env.taint_inst.lang).invoke_methods in
                         List.mem (fst name.ident) invoke_methods
                     | _ -> false
@@ -2714,19 +2806,19 @@ let call_with_intrafile lval_opt e env args instr =
                         (Display_IL.string_of_exp e)
                         (S.show_shape e_shape)
                         (match e_obj with
-                        | `Obj (_, S.Arg _) -> true
+                        | `Obj (_, S.Arg (T.BArg _, _)) -> true
                         | _ -> false)
                         is_method_callback_invoke);
                   let callee_is_callback =
                     match e_shape with
-                    | S.Arg _ -> true
+                    | S.Arg (T.BArg _, _) -> true
                     | _ -> is_method_callback_invoke
                   in
                   (* Record ToSinkInCall effects for any callback arguments being passed. *)
                   let callee_shape =
-                    match e_obj with
-                    | `Obj (_, (S.Arg _ as shape)) -> shape
-                    | _ -> e_shape
+                    match (e_obj, e_shape) with
+                    | `Obj (_, (S.Arg (T.BArg _, _) as shape)), _ -> shape
+                    | (`Fun | `Obj _), _ -> e_shape
                   in
                   effects_of_call_func_arg e callee_shape args_taints
                   |> record_effects { env with lval_env };
@@ -2911,12 +3003,12 @@ let check_tainted_instr env instr : Taints.t * S.shape * Lval_env.t =
                   propagate_taint_via_java_getters_and_setters_without_definition
                     { env with lval_env } e args all_args_taints
                 with
-                | Some (getter_taints, _TODOshape, lval_env) ->
+                | Some (getter_taints, getter_shape, lval_env) ->
                     (* HACK: Java: If we encounter `obj.setX(arg)` we interpret it as
                      * `obj.x = arg`, if we encounter `obj.getX()` we interpret it as
                      * `obj.x`. *)
                     let call_taints = Taints.union call_taints getter_taints in
-                    (call_taints, Bot, lval_env)
+                    (call_taints, getter_shape, lval_env)
                 | None ->
                     (* We have no taint signature and it's neither a get/set method. *)
                     if not (propagate_through_functions env) then
@@ -2924,7 +3016,7 @@ let check_tainted_instr env instr : Taints.t * S.shape * Lval_env.t =
                     else (
                       (* Check if this is a call to a function parameter (either direct or via method) *)
                       (match e_obj with
-                      | `Obj (_obj_taints, S.Arg _) ->
+                      | `Obj (_obj_taints, S.Arg (T.BArg _, _)) ->
                           (* This is a method call on a function parameter (e.g., callback.apply in Java,
                            * callback.call in Ruby). Treat it as invoking the callback. *)
                           effects_of_call_func_arg e (match e_obj with `Obj (_, shape) -> shape | `Fun -> e_shape) args_taints
@@ -3886,6 +3978,7 @@ and (fixpoint :
       sig_params = Signature.of_IL_params fun_cfg.params;
       il_params = fun_cfg.params;
       param_sids = mk_param_sids fun_cfg.params;
+      receiver = receiver_of_params fun_cfg.params;
       best_matches;
       used_lambdas;
     }
@@ -4037,7 +4130,9 @@ and (fixpoint :
                                     Taint.Taint_set.singleton generic_taint
                                   in
                                   (* Give the parameter an Arg shape so it can be used in HOF *)
-                                  let param_shape = S.Arg (taint_arg, [ [] ]) in
+                                  let param_shape =
+                                    S.Arg (T.BArg taint_arg, [ [] ])
+                                  in
                                   let env =
                                     Lval_env.add_param_lval_shape taint_inst.lang
                                       il_lval taint_set param_shape env
@@ -4065,7 +4160,7 @@ and (fixpoint :
                                                  }
                                                in
                                                let leaf_shape =
-                                                 S.Arg (taint_arg, [ offset ])
+                                                 S.Arg (T.BArg taint_arg, [ offset ])
                                                in
                                                let leaf_taint_lval : Taint.lval
                                                    =
@@ -4134,6 +4229,10 @@ and (fixpoint :
                          Signature.of_IL_params lambda_cfg.params;
                        il_params = lambda_cfg.params;
                        param_sids = mk_param_sids lambda_cfg.params;
+                       receiver =
+                         (match receiver_of_params lambda_cfg.params with
+                         | Some receiver -> Some receiver
+                         | None -> func.receiver);
                        best_matches = lambda_best_matches;
                        used_lambdas = IL.NameSet.empty;
                      }

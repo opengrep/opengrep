@@ -42,6 +42,8 @@ type base =
   | BThis  (** The 'this' or 'self' object. *)
   | BArg of arg  (** A formal parameter in a function/method definition. *)
 
+val equal_base : base -> base -> bool
+val compare_base : base -> base -> int
 val show_base : base -> string
 
 (** Offset of an 'lval'. *)
@@ -166,9 +168,11 @@ and orig =
        * the l-value `obj.a`, and 2) looking up the taint attached to `obj.a` in
        * the environment.
        *)
-  | Shape_var of lval
+  | Shape_var of lval * offset list list
       (** A taint shape-variable stands for the taints reachable through the
-        * shape of the 'lval', see 'Taint_sig.gather_all_taints_in_shape'. *)
+        * shape of the 'lval', see 'Taint_shape.gather_reachable_taints',
+        * except those under the given offsets of 'lval', which were clean
+        * where the variable was made. *)
   | Control  (** Polymorphic taint variable, but for the "control-flow". *)
 
 and taint = { orig : orig; tokens : tainted_tokens }

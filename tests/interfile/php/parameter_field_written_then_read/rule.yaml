@@ -1,0 +1,14 @@
+rules:
+  - id: parameter-field-written-then-read
+    languages: [php]
+    severity: ERROR
+    message: >
+      A function that writes one field of its parameter and returns another
+      returns the taint of that other field of the argument only.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: $_GET[...]
+    pattern-sinks:
+      - pattern: sink(...)

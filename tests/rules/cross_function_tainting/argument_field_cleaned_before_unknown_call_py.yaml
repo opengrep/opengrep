@@ -1,0 +1,12 @@
+rules:
+  - id: argument-field-cleaned-before-unknown-call
+    mode: taint
+    languages:
+      - python
+    message: |
+      Taint of the result of an unknown call on an argument with a field written clean before the call
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)
+    severity: ERROR

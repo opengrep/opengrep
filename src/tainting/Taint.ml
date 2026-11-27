@@ -129,6 +129,9 @@ let rec show_call_trace show_thing = function
 type arg = { name : string; index : int } [@@deriving eq, ord]
 type base = BGlob of IL.name | BThis | BArg of arg [@@deriving ord]
 
+let equal_base (base1 : base) (base2 : base) : bool =
+  Int.equal (compare_base base1 base2) 0
+
 (* [Oslice n] mirrors [IL.Slice n]: the trailing-rest of a list/tuple
  * scrutinee starting at index [n]. Reading element [k] of a slice
  * resolves to the source's index [n + k]; the engine collapses
@@ -279,7 +282,11 @@ type source = {
   precondition : (taint list * R.precondition) option;
 }
 
-and orig = Src of source | Var of lval | Shape_var of lval | Control
+and orig =
+  | Src of source
+  | Var of lval
+  | Shape_var of lval * offset list list
+  | Control
 (* THINK(iago): We could group 'Var', 'Shape_var' and 'Control' into a single
  * 'Var' with a "kind" parameter. But we need to be careful about perf when
  * adding an extra level of indirection here (due to memory allocations). *)
@@ -330,7 +337,10 @@ let compare_orig orig1 orig2 =
   match (orig1, orig2) with
   | Src p, Src q -> compare_source p q
   | Var lv1, Var lv2 -> compare_lval lv1 lv2
-  | Shape_var lv1, Shape_var lv2 -> compare_lval lv1 lv2
+  | Shape_var (lv1, excluded1), Shape_var (lv2, excluded2) -> (
+      match compare_lval lv1 lv2 with
+      | 0 -> List.compare (List.compare compare_offset) excluded1 excluded2
+      | cmp -> cmp)
   | Control, Control -> 0
   (* constructor "smaller than" ... *)
   | Src _, (Var _ | Shape_var _ | Control) -> -1
@@ -397,7 +407,11 @@ and show_taint taint =
   match taint.orig with
   | Src src -> show_source src
   | Var lval -> "'" ^ show_lval lval
-  | Shape_var lval -> "'<" ^ show_lval lval ^ ">"
+  | Shape_var (lval, []) -> "'<" ^ show_lval lval ^ ">"
+  | Shape_var (lval, excluded) ->
+      "'<" ^ show_lval lval ^ " except "
+      ^ String.concat ", " (List.map show_offset_list excluded)
+      ^ ">"
   | Control -> "'<control>"
 
 (*****************************************************************************)

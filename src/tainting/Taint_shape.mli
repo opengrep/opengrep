@@ -22,9 +22,32 @@ val compose_offset :
 val fix_poly_taint_with_offset :
   ?max:int -> lang:Lang.t -> Taint.offset list -> Taint.taints -> Taint.taints
 (** Fix taints with an offset. It just attaches the offset to each polymorphic
-    taint variable (see 'Taint.Var') in the set.
+    taint variable (see 'Taint.Var') in the set, and drops a 'Shape_var' that
+    excludes the field read.
 
     FEATURE(field-sensitivity) *)
+
+val taints_of_missed_read :
+  ?max:int ->
+  lang:Lang.t ->
+  shape:shape ->
+  Taint.offset list ->
+  Taint.taints ->
+  Taint.taints
+(** The taint of a read of an offset that finds no cell in [shape], on a
+    value that carries the given taints. On 'Bot', the taints and the
+    'Shape_var' of each 'Var' taint whose l-value has none among them. On
+    another shape, each 'Var' taint with its 'Shape_var' beside it, which a
+    value derived from that l-value carries, kept as it is, and the other
+    polymorphic taints extended by the offset. No taint for a method
+    offset. *)
+
+val shape_of_missed_read :
+  shape -> read_taints:Taint.taints -> Taint.taints -> shape
+(** The shape of the value that such a read returns, given the taints of the
+    value read and the taints it carries: 'Arg' at their paths when every
+    'Var' taint refers to one base, [shape] is not 'Bot' and no taint
+    of the value read is a 'Shape_var', else 'Bot'. *)
 
 val tuple_like_obj : (Taint.taints * shape) list -> shape
 (** Constructs a 0-indexed tuple-like 'obj' from a list of pairs, taints and shape,
@@ -56,7 +79,18 @@ val gather_all_taints_in_shape : shape -> Taint.taints
 
 val gather_all_taints_in_args_taints :
   (Taint.taints * shape) IL.argument list -> Taint.taints
-(** The taints reachable through the shapes of the arguments of a call. *)
+(** The taints reachable from the arguments of a call: those in their
+    shapes, and for each 'Var' taint of an argument that no cell of its shape
+    holds, the 'Shape_var' of that l-value except the fields the shape holds
+    clean. *)
+
+val gather_reachable_taints :
+  excluded:Taint.offset list list -> Taint.taints -> shape -> Taint.taints
+(** The taints reachable from a value that carries the given taints under the
+    given shape, except those under the offsets [excluded]: those in the
+    shape with [excluded] cleaned, and the 'Shape_var' of each 'Var' taint,
+    which stands for the fields of that l-value the shape does not track,
+    except those clean in the shape or in [excluded]. *)
 
 val find_in_cell :
   ?max:int ->

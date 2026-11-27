@@ -110,12 +110,17 @@ let mk_method_property_assumptions (properties : G.expr list)
          in
          let generic_taint = Taint.{ orig = Var taint_lval; tokens = Taint_trace.Nil } in
          let taint_set = Taint.Taint_set.singleton generic_taint in
-         Taint_lval_env.add_lval lang il_lval taint_set taint_env)
+         (* The property is the l-value its taint refers to. *)
+         let property_shape =
+           Shape.Arg (taint_lval.base, [ taint_lval.offset ])
+         in
+         Taint_lval_env.add_lval_shape lang il_lval taint_set property_shape
+           taint_env)
        Taint_lval_env.empty
 
 (** Helper to add a parameter with Arg shape to the environment *)
 let add_param_to_env lang il_lval taint_set taint_arg env =
-  let param_shape = Shape.Arg (taint_arg, [ [] ]) in
+  let param_shape = Shape.Arg (BArg taint_arg, [ [] ]) in
   Taint_lval_env.add_param_lval_shape lang il_lval taint_set param_shape env
 
 (* [pattern_leaves_with_offsets] moved to [Dataflow_tainting] to avoid a
@@ -206,7 +211,9 @@ let mk_param_assumptions ~(taint_inst : TRI.t) (params : IL.param list) :
                              *   so the only way a source match at the
                              *   declaration can taint the leaf is by
                              *   consulting the rule predicate here. *)
-                            let leaf_shape = Shape.Arg (taint_arg, [ offset ]) in
+                            let leaf_shape =
+                              Shape.Arg (BArg taint_arg, [ offset ])
+                            in
                             let leaf_taint_lval : Taint.lval =
                               { base = BArg taint_arg; offset }
                             in
@@ -356,30 +363,22 @@ let extract_signature (taint_inst : TRI.t) ?(in_env : Taint_lval_env.t option)
                * avoid storing "artificial" taint. That prevented --taint-intrafile
                * from propagating taint through helper functions like `return x;`.
                * We now keep parameter/global/control taints so callers can
-               * materialize them, while still discarding purely shape-only summaries. *)
+               * materialise them, and shape variables, which a caller
+               * instantiates as the taints reachable through the shape of
+               * the actual argument, less those under its excluded offsets. *)
               let func_name = Option.fold ~none:"<anonymous>" ~some:IL.str_of_name name in
               Log.debug (fun m ->
                   m "TAINT_SIG: ToReturn effect captured for %s" func_name);
-              let filtered_data_taints =
-                return_info.data_taints
-                |> Taint.Taint_set.filter (fun (b : Taint.guarded_taint) ->
-                       match b.taint.Taint.orig with
-                       | Taint.Shape_var _ -> false (* Shape vars cannot materialize values. *)
-                       | _ -> true)
-              in
               (* Use taints_and_shape_are_relevant to check if either top-level taints
                * OR nested shape taints exist (field-sensitive taint tracking) *)
               let has_data_or_shape =
-                Taint_shape.taints_and_shape_are_relevant filtered_data_taints return_info.data_shape
+                Taint_shape.taints_and_shape_are_relevant return_info.data_taints return_info.data_shape
               in
               let has_control =
                 not (Taint.Taint_set.is_empty return_info.control_taints)
               in
               if has_data_or_shape || has_control then
-                let filtered_return_info =
-                  { return_info with data_taints = filtered_data_taints }
-                in
-                Effects.add (Effect.ToReturn filtered_return_info) acc
+                Effects.add (Effect.ToReturn return_info) acc
               else acc
            | Effect.ToLval { taints; lval = _; guards = _ } ->
                (* Keep ToLval effects - they represent legitimate data flow patterns
@@ -430,7 +429,9 @@ let mk_global_assumptions_with_sids (lang : Lang.t)
          let taint_lval : Taint.lval = { base = BGlob var_id; offset = [] } in
          let generic_taint = Taint.{ orig = Var taint_lval; tokens = Taint_trace.Nil } in
          let taint_set = Taint.Taint_set.singleton generic_taint in
-         Taint_lval_env.add_lval lang il_lval taint_set env)
+         Taint_lval_env.add_lval_shape lang il_lval taint_set
+           (Shape.Arg (taint_lval.base, [ [] ]))
+           env)
        Taint_lval_env.empty
 
 let mk_global_tracking_without_taint (lang : Lang.t)
