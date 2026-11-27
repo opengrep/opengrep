@@ -144,11 +144,12 @@ type offset =
 
 type lval = { base : base; offset : offset list }
 
-let compare_lval { base = base1; offset = offset1 }
-    { base = base2; offset = offset2 } =
-  match compare_base base1 base2 with
-  | 0 -> List.compare compare_offset offset1 offset2
-  | other -> other
+let compare_lval (lval1 : lval) (lval2 : lval) =
+  if Common.phys_equal lval1 lval2 then 0
+  else
+    match compare_base lval1.base lval2.base with
+    | 0 -> List.compare compare_offset lval1.offset lval2.offset
+    | other -> other
 
 let show_arg { name = s; index = i } = Printf.sprintf "arg(%s#%d)" s i
 
@@ -340,10 +341,11 @@ let compare_orig orig1 orig2 =
   | Shape_var _, (Var _ | Src _) -> 1
   | Control, (Shape_var _ | Var _ | Src _) -> 1
 
-let compare_taint taint1 taint2 =
+let compare_taint (taint1 : taint) (taint2 : taint) =
   (* THINK: Right now we disregard the trace because we just want to keep one
    * potential path. *)
-  compare_orig taint1.orig taint2.orig
+  if Common.phys_equal taint1.orig taint2.orig then 0
+  else compare_orig taint1.orig taint2.orig
 
 let rec show_precondition = function
   | R.PLabel str -> str
@@ -481,12 +483,11 @@ module Taint_set = struct
    * unchanged). Stability and insertion no-op checks over guard-bearing
    * sets must use this, or a fused wider guard is discarded for the
    * narrower one. *)
-  let equal_with_guards set1 set2 =
-    equal set1 set2
-    && List.for_all2
-         (fun (b1 : guarded_taint) (b2 : guarded_taint) ->
-           EG.equal b1.guard b2.guard)
-         (elements set1) (elements set2)
+  let equal_with_guards (set1 : t) (set2 : t) =
+    Taints.equal
+      (fun (b1 : guarded_taint) (b2 : guarded_taint) ->
+        EG.equal b1.guard b2.guard)
+      set1 set2
 
   (* Whether a taint of [set1] has a shorter trace than the taint of [set2]
      with the same identity. *)

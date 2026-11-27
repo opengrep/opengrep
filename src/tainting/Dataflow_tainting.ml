@@ -1222,7 +1222,6 @@ let check_orig_if_sink env ?filter_sinks orig taints shape =
    * `sink` could potentially access "tainted". So we must take into account
    * all taints reachable through its shape.
    *)
-  let taints = taints |> add_taints_from_shape shape in
   let sinks = orig_is_best_sink env orig in
   let sinks =
     match filter_sinks with
@@ -1230,6 +1229,9 @@ let check_orig_if_sink env ?filter_sinks orig taints shape =
     | Some sink_pred -> sinks |> List.filter sink_pred
   in
   let sinks = sinks |> List_.map TM.sink_of_match in
+  let taints =
+    if List.is_empty sinks then taints else taints |> add_taints_from_shape shape
+  in
   Log.debug (fun m ->
       let range_str =
         let any =
@@ -1317,7 +1319,6 @@ let handle_taint_propagators env thing taints shape =
    * TODO: To support that, we may need to introduce taint variables that we can
    *       later substitute, like we do for labels.
    *)
-  let taints = taints |> add_taints_from_shape shape in
   let lval_env = env.lval_env in
   let propagators =
     let any =
@@ -1330,6 +1331,10 @@ let handle_taint_propagators env thing taints shape =
   in
   let propagate_froms, propagate_tos =
     List.partition (fun p -> p.TM.spec.TRI.kind =*= `From) propagators
+  in
+  let taints =
+    if List.is_empty propagate_froms then taints
+    else taints |> add_taints_from_shape shape
   in
   let lval_env =
     (* `thing` is the source (the "from") of propagation, we add its taints to
