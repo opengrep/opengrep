@@ -222,6 +222,16 @@ let case_and_body_of_stab_clause (x : stab_clause_generic) : G.case_and_body =
   let stmt = G.stmt1 stmts in
   G.case_of_pat_and_stmt (pat, stmt)
 
+(* A clause of `cond`: the condition it tests and its body. *)
+let case_and_body_of_cond_clause (x : stab_clause_generic) : G.case_and_body =
+  let (args, _when), tarrow, stmts = x in
+  let condition =
+    match args with
+    | [ arg ] -> H.argument_to_expr arg
+    | _ -> G.OtherExpr (("CondClause", tarrow), List_.map (fun a -> G.Ar a) args) |> G.e
+  in
+  G.CasesAndBody ([ G.CaseEqualExpr (tarrow, condition) ], G.stmt1 stmts)
+
 let case_and_body_of_case_clause (x : stab_clause_generic) : G.case_and_body =
   let (args, when_opt), _tarrow, stmts = x in
   let pat =
@@ -575,6 +585,9 @@ and map_stmt env (v : stmt) : G.stmt =
       let xs = map_clauses env clauses in
       let cases = xs |> List_.map case_and_body_of_case_clause in
       G.Switch (tcase, Some (G.Cond e), cases) |> G.s
+  | Cond (tcond, (_tdo, clauses, _tend)) ->
+      let cases = map_clauses env clauses |> List_.map case_and_body_of_cond_clause in
+      G.Switch (tcond, None, cases) |> G.s
   | For (tfor, clauses, (tdo, body, tend)) ->
       let comp_clauses = List_.map (fun (clause : for_clause) ->
         match clause with

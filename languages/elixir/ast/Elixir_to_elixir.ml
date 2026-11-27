@@ -276,6 +276,18 @@ class ['self] visitor =
           let e = self#visit_expr env e in
           let clauses = self#visit_clauses env clauses in
           S (Case (tcase, e, (tdo, clauses, tend)))
+      (* https://hexdocs.pm/elixir/Kernel.SpecialForms.html#cond/1
+       * cond do condition -> body ... end *)
+      | ( I (Id ("cond", tcond)),
+          (_, ([], []), _),
+          Some (tdo, (Clauses clauses, []), tend) )
+        when List.for_all
+               (function
+                 | ((([ _ ], []), None), _, _) -> true
+                 | _ -> false)
+               clauses ->
+          let clauses = self#visit_clauses env clauses in
+          S (Cond (tcond, (tdo, clauses, tend)))
       (* https://hexdocs.pm/elixir/Kernel.SpecialForms.html#throw/1 *)
       | ( I (Id ("throw", tthrow)), (_, ([ arg ], []), _), None ) ->
           let arg = self#visit_expr env arg in
