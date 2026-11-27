@@ -18,6 +18,6 @@ func fieldTainted() {
 func otherFieldTainted() {
 	t := &T{inner: &I{}}
 	t.inner.b = source()
-	// todook: receiver-field-copy-read
+	// ok: receiver-field-copy-read
 	sink(t.GetA())
 }

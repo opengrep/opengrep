@@ -94,18 +94,18 @@ let taints_and_shape_are_relevant taints shape =
 
 (* TODO: This should fix shapes too. *)
 (* Deep-struct languages over large codebases explode poly-taint width
-   at the default bound; lower them (none has a test needing more). See
-   [taint_MAX_POLY_OFFSET]. *)
+   at the default bound; lower them. See [taint_MAX_POLY_OFFSET]. *)
 let max_poly_offset (lang : Lang.t) : int =
   match lang with
   (* Cap 2 measured on grafana (2026-07, 13 go rules): converges at ~4x
      the cap-1 scan time (488s vs ~120s) and removes 22 of 806 findings
-     by source/sink identity — all field-confusion FPs (at cap 1 every
+     by source/sink identity, all field-confusion FPs (at cap 1 every
      field of a depth-1-truncated struct aliases, so e.g. an int
      threshold "flows" into a filepath.Join sink). No sink location
-     gains or loses coverage. Raising the cap is a 4x-cost /
-     trace-precision tradeoff; cap 4 explodes (composition width). *)
-  | Lang.Go -> Limits_semgrep.taint_MAX_POLY_OFFSET_FLAT
+     gains or loses coverage. Cap 4 explodes (composition width).
+     Go takes cap 2: a read of a field of a field, such as [r.inner.a],
+     keeps its own key; at 1 it reads every field of [r.inner]. *)
+  | Lang.Go -> Limits_semgrep.taint_MAX_POLY_OFFSET_DEEP_STRUCT
   | _ -> Limits_semgrep.taint_MAX_POLY_OFFSET
 
 (* A repeated segment is a composition cycle only when it is the same
