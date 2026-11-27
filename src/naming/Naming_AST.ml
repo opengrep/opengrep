@@ -360,6 +360,8 @@ type env = {
   (* Rust: the constants and unit structs declared so far, to which an
      identifier pattern refers instead of binding a new variable. *)
   path_pattern_items : SIdSet.t ref;
+  (* Rust: the unit variants of each enum of the file, by enum. *)
+  enum_unit_variants : (string, ident list) Hashtbl.t;
 }
 
 let fresh_binding (env : env) : int =
@@ -418,6 +420,7 @@ let default_env (namespaces : namespaces) (lang : Lang.t) (file : string) : env
     file;
     next_binding = ref 1;
     path_pattern_items = ref SIdSet.empty;
+    enum_unit_variants = Hashtbl.create 8;
   }
 
 (*****************************************************************************)
@@ -883,6 +886,46 @@ let path_pattern_item_opt (env : env) (id : ident) : scope_info option =
   | Some ({ entname = _, sid; _ } as resolved)
     when SIdSet.mem sid !(env.path_pattern_items) ->
       Some resolved
+  | _ -> None
+
+(* Rust: an item is in scope in its whole module or block, before its
+ * declaration too ("Items", Rust Reference). The constants, unit structs
+ * and enum unit variants among [stmts], and in the modules they declare,
+ * are recorded before [stmts] are visited. *)
+let rec declare_rust_items (env : env) (lang : Lang.t) (stmts : stmt list) :
+    unit =
+  let is_const = function
+    | KeywordAttr (Const, _) -> true
+    | _ -> false
+  in
+  stmts
+  |> List.iter (fun (st : stmt) ->
+         match st.s with
+         | DefStmt ({ name = EN (Id (id, id_info)); attrs; _ }, VarDef _)
+           when List.exists is_const attrs && is_resolvable_name_ctx env lang ->
+             declare_var env lang id id_info ~explicit:true None None;
+             declare_path_pattern_item env id_info
+         | DefStmt (entity, ClassDef _) -> declare_unit_struct env lang entity
+         | DefStmt
+             ( { name = EN (Id ((enum, _), _)); _ },
+               TypeDef { tbody = OrType variants } ) ->
+             variants
+             |> List.filter_map (function
+                  | OrEnum (variant, _) -> Some variant
+                  | _ -> None)
+             |> Hashtbl.replace env.enum_unit_variants enum
+         | DefStmt (_, ModuleDef { mbody = ModuleStruct (_, items) }) ->
+             declare_rust_items env lang items
+         | _ -> ())
+
+(* Rust: the unit variants of the enum of the file that a `use` path
+ * refers to, `E`, `self::E` or `crate::E`. *)
+let rust_enum_unit_variants (env : env) (path : dotted_ident) :
+    ident list option =
+  match path with
+  | [ (enum, _) ]
+  | [ (("self" | "crate"), _); (enum, _) ] ->
+      Hashtbl.find_opt env.enum_unit_variants enum
   | _ -> None
 
 let declare_func (env : env) (lang : Lang.t)
@@ -1601,6 +1644,43 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
           set_resolved env id_info resolved;
           bind env import add_imported_scope alias resolved
       | _ -> ());
+      (* Rust: `use E::A`, `use E::{A, B}` and `use E::*` bring unit variants
+         of an enum of the file into scope, to which an identifier pattern
+         then refers. *)
+      (if Lang.equal lang Lang.Rust then
+         match x.d with
+         | ImportFrom (_, DottedName path, imported_names) -> (
+             match rust_enum_unit_variants env path with
+             | Some variants ->
+                 imported_names
+                 |> List.iter (fun ((id, alias) : ident * alias option) ->
+                        let is_variant ((v, _) : ident) = String.equal v (fst id) in
+                        let local = Option.fold ~none:id ~some:fst alias in
+                        match lookup_scope_opt local env with
+                        | Some { entname = _, sid; _ }
+                          when List.exists is_variant variants ->
+                            env.path_pattern_items :=
+                              SIdSet.add sid !(env.path_pattern_items)
+                        | _ -> ())
+             | None -> ())
+         | ImportAll (_, DottedName path, _) -> (
+             match rust_enum_unit_variants env path with
+             | Some variants ->
+                 variants
+                 |> List.iter (fun (v : ident) ->
+                        let sid =
+                          SId.of_tok ~binding:(fresh_binding env) ~file:env.file
+                            (snd v)
+                        in
+                        let canonical = dotted_to_canonical (path @ [ v ]) in
+                        let resolved =
+                          untyped_ent (ImportedEntity canonical, sid)
+                        in
+                        bind env import add_imported_scope v resolved;
+                        env.path_pattern_items :=
+                          SIdSet.add sid !(env.path_pattern_items))
+             | None -> ())
+         | _ -> ());
       super#visit_directive venv x
 
     method! visit_catch venv x =
@@ -2007,6 +2087,9 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
               with_new_block_scope env.names (fun () ->
                   self#visit_stmt venv s2))
             s2_opt
+      | Block (_, stmts, _) when Lang.equal lang Lang.Rust ->
+          declare_rust_items env lang stmts;
+          super#visit_stmt venv x
       (* But is there any point in doing that? Probably yes. *)
       (* Commented out: docker constant propagation test fails... *)
       (* | Block (_, stmts, _) when has_block_scope lang ->
@@ -2045,6 +2128,7 @@ let resolve (lang : Lang.t) (prog : program) : unit =
    *)
   let visitor = new resolve_visitor env lang
   in
+  if Lang.equal lang Lang.Rust then declare_rust_items env lang prog;
   visitor#visit_program () prog;
   ()
 [@@profiling]
