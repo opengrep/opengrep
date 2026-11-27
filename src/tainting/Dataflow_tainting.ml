@@ -203,16 +203,6 @@ let union_map_taints_and_vars env check xs =
   in
   (taints, lval_env)
 
-let gather_all_taints_in_args_taints args_taints =
-  args_taints
-  |> List.fold_left
-       (fun acc arg ->
-         match arg with
-         | Named (_, (_, shape))
-         | Unnamed (_, shape) ->
-             Shape.gather_all_taints_in_shape shape |> Taints.union acc)
-       Taints.empty
-
 let any_is_best_sanitizer env any =
   env.taint_inst.preds.is_sanitizer any
   |> List.filter (fun (m : R.taint_sanitizer TM.t) ->
@@ -1769,7 +1759,7 @@ and check_tainted_expr ?(arity = 0) env exp : Taints.t * S.shape * Lval_env.t =
         in
         let all_args_taints =
           all_args_taints
-          |> Taints.union (gather_all_taints_in_args_taints args_taints)
+          |> Taints.union (Shape.gather_all_taints_in_args_taints args_taints)
         in
         let all_args_taints =
           if env.taint_inst.options.taint_only_propagate_through_assignments
@@ -2425,7 +2415,7 @@ let call_with_intrafile lval_opt e env args instr =
   in
   let all_args_taints =
     all_args_taints
-    |> Taints.union (gather_all_taints_in_args_taints args_taints)
+    |> Taints.union (Shape.gather_all_taints_in_args_taints args_taints)
   in
   let arity = List.length args in
   let e_obj, e_taints, e_shape, lval_env =
@@ -2804,7 +2794,7 @@ let new_with_intrafile env _result_lval _ty args constructor =
   | None ->
       let all_args_taints =
         all_args_taints
-        |> Taints.union (gather_all_taints_in_args_taints args_taints)
+        |> Taints.union (Shape.gather_all_taints_in_args_taints args_taints)
       in
       let all_args_taints =
         if env.taint_inst.options.taint_only_propagate_through_assignments then
@@ -2880,7 +2870,7 @@ let check_tainted_instr env instr : Taints.t * S.shape * Lval_env.t =
           in
           let all_args_taints =
             all_args_taints
-            |> Taints.union (gather_all_taints_in_args_taints args_taints)
+            |> Taints.union (Shape.gather_all_taints_in_args_taints args_taints)
           in
           let arity = List.length args in
           let e_obj, e_taints, e_shape, lval_env =
@@ -2979,7 +2969,7 @@ let check_tainted_instr env instr : Taints.t * S.shape * Lval_env.t =
           | None ->
               let all_args_taints =
                 all_args_taints
-                |> Taints.union (gather_all_taints_in_args_taints args_taints)
+                |> Taints.union (Shape.gather_all_taints_in_args_taints args_taints)
               in
               let all_args_taints =
                 if
@@ -2996,7 +2986,7 @@ let check_tainted_instr env instr : Taints.t * S.shape * Lval_env.t =
         in
         let all_args_taints =
           all_args_taints
-          |> Taints.union (gather_all_taints_in_args_taints args_taints)
+          |> Taints.union (Shape.gather_all_taints_in_args_taints args_taints)
         in
         let all_args_taints =
           if env.taint_inst.options.taint_only_propagate_through_assignments
@@ -3010,7 +3000,7 @@ let check_tainted_instr env instr : Taints.t * S.shape * Lval_env.t =
         in
         let all_args_taints =
           all_args_taints
-          |> Taints.union (gather_all_taints_in_args_taints args_taints)
+          |> Taints.union (Shape.gather_all_taints_in_args_taints args_taints)
         in
         let all_args_taints =
           if env.taint_inst.options.taint_only_propagate_through_assignments
