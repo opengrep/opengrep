@@ -1,0 +1,15 @@
+rules:
+  - id: interface-caller-links-two-implementations
+    languages: [php]
+    severity: ERROR
+    message: >
+      A function that passes the result of one call on an interface method to
+      another call on it links the implementations, so the flow from the
+      reading implementation to the sinking one is reported.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: $_GET[...]
+    pattern-sinks:
+      - pattern: sink(...)

@@ -10,13 +10,22 @@ let mem_vertex_either (g : graph) ?(g_global : graph option) (v : vertex)
   G.mem_vertex g v ||
   (match g_global with Some sg -> G.mem_vertex sg v | None -> false)
 
-let fold_pred_either (f : vertex -> 'a -> 'a) (g : graph)
+let fold_pred_e_either (f : G.E.t -> 'a -> 'a) (g : graph)
     ?(g_global : graph option) (v : vertex) (init : 'a) : 'a =
   let acc =
-    if G.mem_vertex g v then G.fold_pred f g v init else init
+    if G.mem_vertex g v then G.fold_pred_e f g v init else init
   in
   match g_global with
-  | Some sg when G.mem_vertex sg v -> G.fold_pred f sg v acc
+  | Some sg when G.mem_vertex sg v -> G.fold_pred_e f sg v acc
+  | _ -> acc
+
+let fold_succ_e_either (f : G.E.t -> 'a -> 'a) (g : graph)
+    ?(g_global : graph option) (v : vertex) (init : 'a) : 'a =
+  let acc =
+    if G.mem_vertex g v then G.fold_succ_e f g v init else init
+  in
+  match g_global with
+  | Some sg when G.mem_vertex sg v -> G.fold_succ_e f sg v acc
   | _ -> acc
 
 let iter_succ_e_either (f : G.E.t -> unit) (g : graph)
@@ -207,8 +216,38 @@ let compute_relevant_subgraph ?(g_global : Call_graph.G.t option)
          3. It has multiple predecessors in common (bridge between groups) *)
       let is_relevant v =
         is_source_or_sink v ||
-        (let preds =
-           fold_pred_either (fun p acc -> p :: acc) graph ?g_global v []
+        (* A [Dispatch] predecessor counts towards the entry and bridge tests
+           only when [v], or an interface method that [v] dispatches to, has
+           a [Call] successor, so an interface method that nothing calls does
+           not pull its implementations and their callees into the
+           subgraph. *)
+        (let call_preds, dispatch_preds =
+           fold_pred_e_either
+             (fun (e : G.E.t) ((calls, dispatches) : vertex list * vertex list) ->
+               match (G.E.label e).Call_graph.kind with
+               | Call_graph.Call -> (G.E.src e :: calls, dispatches)
+               | Call_graph.Dispatch -> (calls, G.E.src e :: dispatches))
+             graph ?g_global v ([], [])
+         in
+         let rec has_caller (visited : VSet.t) (u : vertex) : bool =
+           fold_succ_e_either
+             (fun (e : G.E.t) (found : bool) ->
+               found
+               ||
+               match (G.E.label e).Call_graph.kind with
+               | Call_graph.Call -> true
+               | Call_graph.Dispatch ->
+                   let parent = G.E.dst e in
+                   (not (VSet.mem parent visited))
+                   && has_caller (VSet.add parent visited) parent)
+             graph ?g_global u false
+         in
+         let preds =
+           match dispatch_preds with
+           | [] -> call_preds
+           | _ :: _ when has_caller (VSet.singleton v) v ->
+               call_preds @ dispatch_preds
+           | _ :: _ -> call_preds
          in
          let is_entry = List.exists (fun pred ->
            is_source_or_sink pred ||
@@ -268,3 +307,54 @@ let compute_relevant_subgraph ?(g_global : Call_graph.G.t option)
       in
       ( induced_subgraph ?g_global graph with_impls,
         cut_sources || cut_sinks || cut_callees )
+
+(* Implementations A (source), B (sink) and D of an interface method I:
+   edges A -Dispatch-> I, B -Dispatch-> I, D -Dispatch-> I. *)
+let interface_with_three_implementations () =
+  let g = G.create () in
+  let tok = Tok.unsafe_fake_tok "" in
+  let mk (name : string) = Function_id.of_string_and_tok name tok in
+  let a = mk "A" and b = mk "B" and d = mk "D" and i = mk "I" in
+  List.iter (G.add_vertex g) [ a; b; d; i ];
+  List.iter
+    (fun (impl : vertex) ->
+      Call_graph.add_edge g ~kind:Call_graph.Dispatch ~src:impl ~dst:i
+        ~call_tok:tok)
+    [ a; b; d ];
+  (g, a, b, d, i, tok)
+
+let%test "compute_relevant_subgraph: an uncalled interface links no \
+          implementations" =
+  let g, a, b, _d, _i, _tok = interface_with_three_implementations () in
+  let sg, _cut = compute_relevant_subgraph g ~sources:[ a ] ~sinks:[ b ] in
+  Int.equal (G.nb_vertex sg) 0
+
+let%test "compute_relevant_subgraph: a caller of an interface links its \
+          implementations" =
+  let g, a, b, _d, i, tok = interface_with_three_implementations () in
+  let c = Function_id.of_string_and_tok "C" tok in
+  G.add_vertex g c;
+  Call_graph.add_edge g ~kind:Call_graph.Call ~src:i ~dst:c ~call_tok:tok;
+  let sg, _cut = compute_relevant_subgraph g ~sources:[ a ] ~sinks:[ b ] in
+  G.mem_vertex sg a && G.mem_vertex sg b && G.mem_vertex sg i
+
+(* Implementations Src (source) and Snk (sink) of a sub-interface method
+   Mid, which dispatches to the parent method Top; X calls Top:
+   edges Src -Dispatch-> Mid, Snk -Dispatch-> Mid, Mid -Dispatch-> Top and
+   Top -Call-> X. *)
+let%test "compute_relevant_subgraph: a caller of the parent interface links \
+          the implementations of a sub-interface" =
+  let g = G.create () in
+  let tok = Tok.unsafe_fake_tok "" in
+  let mk (name : string) = Function_id.of_string_and_tok name tok in
+  let src = mk "Src" and snk = mk "Snk" and mid = mk "Mid" and top = mk "Top"
+  and x = mk "X" in
+  List.iter (G.add_vertex g) [ src; snk; mid; top; x ];
+  List.iter
+    (fun ((impl : vertex), (iface : vertex)) ->
+      Call_graph.add_edge g ~kind:Call_graph.Dispatch ~src:impl ~dst:iface
+        ~call_tok:tok)
+    [ (src, mid); (snk, mid); (mid, top) ];
+  Call_graph.add_edge g ~kind:Call_graph.Call ~src:top ~dst:x ~call_tok:tok;
+  let sg, _cut = compute_relevant_subgraph g ~sources:[ src ] ~sinks:[ snk ] in
+  G.mem_vertex sg src && G.mem_vertex sg snk && G.mem_vertex sg mid
