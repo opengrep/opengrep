@@ -257,3 +257,20 @@ def hash_pattern_key_binds_nothing
     sink(a)
   end
 end
+
+# `when *[a, b]` matches if one of the elements matches.
+def splat_with_no_matching_element
+  case 3
+  when *[1, 2]
+    # ok: taint-switch-case-ruby
+    sink(taint_source())
+  end
+end
+
+def splat_with_a_matching_element
+  case 2
+  when *[1, 2]
+    # ruleid: taint-switch-case-ruby
+    sink(taint_source())
+  end
+end

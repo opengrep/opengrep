@@ -5127,6 +5127,48 @@ and switch_expr_and_case_to_exp switch_expr env (case : G.case) : stmts * exp =
    * value to compare with the scrutinee. *)
   | G.Case (_tok, (G.OtherPat (("ImplicitObjectCall", _), [ E _ ]) as pat)) ->
       pattern_match_cond env switch_expr pat
+  (* A spread among the values of a case ([when *[1, 2]] in Ruby) stands for
+   * each of its elements: the case matches if one of them does. *)
+  | G.Case
+      ( tok,
+        G.OtherPat
+          ( _,
+            [
+              E
+                {
+                  e =
+                    G.Call
+                      ( { e = G.IdSpecial (G.Spread, _); _ },
+                        ( _,
+                          [
+                            G.Arg
+                              {
+                                e =
+                                  G.Container
+                                    ((G.Array | G.List | G.Tuple), (_, elements, _));
+                                _;
+                              };
+                          ],
+                          _ ) );
+                  _;
+                };
+            ] ) ) ->
+      let ss, tests =
+        List.fold_left
+          (fun (ss, tests) (element : G.expr) ->
+            let element_ss, element = expr env element in
+            ( ss @ element_ss,
+              tests
+              @ [ case_value_test env.lang tok ~eorig:(related_tok tok) switch_expr element ] ))
+          ([], []) elements
+      in
+      let test =
+        match tests with
+        | [] -> mk_e (Literal (G.Bool (false, tok))) (related_tok tok)
+        | [ test ] -> test
+        | _ -> mk_e (Operator ((G.Or, tok), mk_unnamed_args tests)) (related_tok tok)
+      in
+      (ss, test)
   | G.Case (tok, G.OtherPat (_, [ E c ]))
   | G.CaseEqualExpr (tok, c) ->
       let c_ss, c' = expr env c in
