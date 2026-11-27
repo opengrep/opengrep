@@ -121,7 +121,7 @@ fn imported_variant_is_not_bound() {
     let e = taint_source();
     match e {
         A => {
-            // todook: taint-switch-case-rust
+            // ok: taint-switch-case-rust
             sink(A);
         }
         _ => {}
