@@ -1,0 +1,14 @@
+rules:
+  - id: sym-prop-quoted-expansion
+    languages:
+      - bash
+    message: |
+      A variable whose value is a double-quoted expansion keeps that value
+    severity: ERROR
+    options:
+      symbolic_propagation: true
+    patterns:
+      - pattern: curl "${$U}"
+      - metavariable-pattern:
+          metavariable: $U
+          pattern: '"$host"'

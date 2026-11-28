@@ -173,7 +173,7 @@ module C = struct
      (no expansion necessary), whereas ${$X} in a pattern is the expansion
      of any variable represented by the metavariable $X.
   *)
-  let expand loc = mk loc "expand"
+  let expand loc = mk loc AST_generic_helpers.shell_expand
 
   (* Concatenate two string fragments e.g.
        foo"$bar"
@@ -183,7 +183,7 @@ module C = struct
   (* Concatenate two string fragments within double-quotes e.g.
        "foo $bar"
   *)
-  let quoted_concat loc = mk loc "quoted_concat"
+  let quoted_concat loc = mk loc AST_generic_helpers.shell_quoted_concat
 
   (* Command substitution: $(...) *)
   let cmd_subst loc = mk loc "cmd_subst"
@@ -874,7 +874,16 @@ and expansion (_env : env) (x : expansion) : G.expr =
   | Simple_expansion (loc, var_name) -> expand loc (mk_var_expr var_name)
   | Complex_expansion (_open_, x, _close) -> (
       match x with
-      | Variable (loc, var, _words) -> expand loc (mk_var_expr var)
+      | Variable (loc, var, []) -> expand loc (mk_var_expr var)
+      (* '${v:-word}', '${@:2}': an operator makes the value other than that
+         of the variable. The parser keeps the words of the operator but not
+         the operator, so the words are not given. *)
+      | Variable (loc, var, _ :: _) ->
+          expand loc
+            (G.OtherExpr
+               ( (AST_generic_helpers.shell_expansion_with_operator, fst loc),
+                 [ G.E (mk_var_expr var) ] )
+            |> G.e)
       | Complex_expansion_TODO (loc, _words) -> todo_expr loc)
 
 and expand loc (var_expr : G.expr) : G.expr = call loc C.expand [ var_expr ]

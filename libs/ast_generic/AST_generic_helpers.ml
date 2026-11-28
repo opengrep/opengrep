@@ -1004,17 +1004,60 @@ let shell_command = "cmd"
 
 let shell_command_marker = shell_marker shell_command
 
+let shell_expand = "expand"
+
+let shell_quoted_concat = "quoted_concat"
+
+let shell_expand_marker = shell_marker shell_expand
+
+let shell_quoted_concat_marker = shell_marker shell_quoted_concat
+
+let shell_expansion_with_operator = "ExpansionWithOperator"
+
+let variable_of_quoted_expansion (callee : expr) (args : argument list) :
+    expr option =
+  match (callee.e, args) with
+  | ( N (Id ((marker, _), _)),
+      [
+        Arg
+          {
+            e =
+              Call
+                ( { e = N (Id ((expand, _), _)); _ },
+                  (_, [ Arg ({ e = N (Id ((variable, _), _)); _ } as value) ], _)
+                );
+            _;
+          };
+      ] )
+    when String.equal marker shell_quoted_concat_marker
+         && String.equal expand shell_expand_marker
+         && not (String.equal variable "*") ->
+      Some value
+  | _ -> None
+
 (* The words of a shell command after the first, as one list: the called
-   function receives them as its positional parameters. *)
+   function receives them as its positional parameters. A word ["$@"]
+   expands to the positional parameters of the caller, one word each, so
+   when it is the only word they are the positional parameters of the
+   callee. *)
 let positional_parameters_of_words (words : argument list) : argument option =
-  List.fold_right
-    (fun (word : argument) (acc : expr list option) ->
-      match (word, acc) with
-      | Arg word, Some words -> Some (word :: words)
-      | _ -> None)
-    words (Some [])
-  |> Option.map (fun (words : expr list) ->
-         Arg (Container (List, Tok.unsafe_fake_bracket words) |> e))
+  match words with
+  | [ (Arg { e = Call (callee, (_, args, _)); _ } as word) ]
+    when match variable_of_quoted_expansion callee args with
+         | Some { e = N (Id (("@", _), _)); _ } -> true
+         | Some _
+         | None ->
+             false ->
+      Some word
+  | _ ->
+      List.fold_right
+        (fun (word : argument) (acc : expr list option) ->
+          match (word, acc) with
+          | Arg word, Some words -> Some (word :: words)
+          | _ -> None)
+        words (Some [])
+      |> Option.map (fun (words : expr list) ->
+             Arg (Container (List, Tok.unsafe_fake_bracket words) |> e))
 
 (* The first word of a command as the callee. It keeps the marker's
    [id_info], which every rewrite of the command shares. *)

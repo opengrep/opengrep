@@ -2468,12 +2468,20 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
           call_generic env ~void tok eorig callee args)
   | G.Call (e, ((l, args_list, r) as args)) -> (
       let tok = G.fake "call" in
-      match AST_generic_helpers.call_of_shell_command e args_list with
-      | Some (callee, command_args) ->
-          call_with_callee env ~void tok eorig
-            (shell_command_callee env callee)
-            (l, command_args, r)
-      | None -> call_generic env ~void tok eorig e args)
+      match AST_generic_helpers.variable_of_quoted_expansion e args_list with
+      | Some variable ->
+          (* The value keeps the quoted word as its original expression:
+           * the symbolic value of a variable assigned the word is the word,
+           * or the value of the expanded variable when that has one. *)
+          let ss, variable_exp = expr_aux env variable in
+          (ss, { variable_exp with eorig })
+      | None -> (
+          match AST_generic_helpers.call_of_shell_command e args_list with
+          | Some (callee, command_args) ->
+              call_with_callee env ~void tok eorig
+                (shell_command_callee env callee)
+                (l, command_args, r)
+          | None -> call_generic env ~void tok eorig e args))
   | G.L lit -> ([], mk_e (Literal lit) eorig)
   | G.DotAccess ({ e = N (Id (("var", _), _)); _ }, _, FN (Id ((s, t), id_info)))
     when is_hcl env.lang ->

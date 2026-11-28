@@ -883,6 +883,16 @@ and m_expr ?(is_root = false) ?(arguments_have_changed = true) a b =
   (* alias: match on the expr inside *)
   | G.Alias (_alias, a1), _ -> m_expr a1 b
   | _, B.Alias (_alias, b1) -> m_expr a b1
+  (* equivalence: an expansion with an operator, as Bash's '${x:-d}', reads
+   * its variable, which a pattern without an operator matches *)
+  | _, B.OtherExpr ((kind, _), [ B.E b1 ])
+    when String.equal kind H.shell_expansion_with_operator
+         &&
+         match a.G.e with
+         | G.OtherExpr ((pattern_kind, _), _) ->
+             not (String.equal pattern_kind H.shell_expansion_with_operator)
+         | _ -> true ->
+      m_expr a b1
   (* equivalence: user-defined equivalence! *)
   | G.DisjExpr (a1, a2), _b -> m_expr a1 b >||> m_expr a2 b
   | G.LocalImportAll (a0, a1, a2), B.LocalImportAll (b0, b1, b2) ->
