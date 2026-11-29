@@ -1377,6 +1377,25 @@ and try_catch_else_finally env ~try_st ~catches ~opt_else ~opt_finally : stmts =
 (*****************************************************************************)
 (* Assign *)
 (*****************************************************************************)
+(* The read [tmp[key_exp]] that a destructuring pattern assigns to [target]. *)
+and index_read (tmp : name) (key_exp : exp) (target : G.expr) : exp =
+  mk_e
+    (Fetch { base = Var tmp; rev_offset = [ { o = Index key_exp; oorig = NoOrig } ] })
+    (related_exp target)
+
+(* The element of the destructured value [rhs_exp] at [key], which [read]
+   reads: null when [rhs_exp] is a PHP keyed array literal without that key. *)
+and destructured_element env (tok : Tok.t) (rhs_exp : exp) (key : G.expr)
+    (read : exp) : exp =
+  match rhs_exp.eorig with
+  | SameAs (array : G.expr)
+    when AST_modifications.php_keyed_array_lacks_key env.lang array key ->
+      mk_e (Literal (G.Null tok)) read.eorig
+  | SameAs _
+  | Related _
+  | NoOrig ->
+      read
+
 and assign env ~g_expr lhs tok rhs_exp : stmts * exp =
   let eorig = SameAs g_expr in
   match lhs.G.e with
@@ -1395,6 +1414,77 @@ and assign env ~g_expr lhs tok rhs_exp : stmts * exp =
           let fixme_lval = fresh_lval env ~str:"_FIXME" tok in
           let instr = mk_s (Instr (mk_i (Assign (fixme_lval, rhs_exp)) eorig)) in
           ([instr], fixme_exp kind any_generic (related_exp g_expr)))
+  | G.Container ((G.Array | G.List), (_, elems, _))
+    when AST_modifications.is_php_keyed_array env.lang elems ->
+      (* PHP keyed destructure [k1 => p1, ..., kN => pN] = RHS, or
+       * list(k1 => p1, ...) = RHS ---->
+       *   tmp = RHS; p1 = tmp[k1]; ...; pN = tmp[kN] *)
+      let aux_ss, tmp, tmp_lval = aux_var env tok rhs_exp in
+      let entries_ss =
+        AST_modifications.php_keyed_array_entries elems
+        |> List.concat_map (fun ((key, target) : G.expr * G.expr) ->
+               let key_ss, key_exp = expr env key in
+               let target_ss, _ =
+                 assign env ~g_expr:target target tok
+                   (destructured_element env tok rhs_exp key
+                      (index_read tmp key_exp target))
+               in
+               key_ss @ target_ss)
+      in
+      (aux_ss @ entries_ss, mk_e (Fetch tmp_lval) (related_exp lhs))
+  | G.Container ((G.Array | G.List), (_, elems, _))
+    when AST_modifications.php_positional_pattern_has_keyed env.lang elems ->
+      (* PHP positional destructure [p0, p1, ...] = RHS with a keyed pattern
+       * inside ----> tmp = RHS; p0 = tmp[0]; p1 = tmp[1]; ..., so that the
+       * keyed pattern reads its keys; an empty slot assigns nothing. *)
+      let aux_ss, tmp, tmp_lval = aux_var env tok rhs_exp in
+      let elems_ss =
+        elems
+        |> List.mapi (fun (i : int) (target : G.expr) ->
+               if AST_modifications.is_php_pattern_hole target then []
+               else
+                 let index_exp =
+                   mk_e (Literal (G.Int (Parsed_int.of_int i))) NoOrig
+                 in
+                 fst
+                   (assign env ~g_expr:target target tok
+                      (destructured_element env tok rhs_exp
+                         (G.L (G.Int (Parsed_int.of_int i)) |> G.e)
+                         (index_read tmp index_exp target))))
+        |> List.concat
+      in
+      (aux_ss @ elems_ss, mk_e (Fetch tmp_lval) (related_exp lhs))
+  | G.Container ((G.Array | G.List), (_, elems, _))
+    when AST_modifications.is_php_pattern_with_computed_key env.lang elems ->
+      (* PHP keyed destructure with a computed key [k1 => p1, ...] = RHS
+       * ----> tmp = RHS; p1 = tmp[0][1]; ...: an array literal with such a
+       * key keeps its pairs in order, so each pattern reads the value of
+       * the pair at its position, and a keyed pattern in it reads its
+       * keys. *)
+      let aux_ss, tmp, tmp_lval = aux_var env tok rhs_exp in
+      let int_exp (n : int) : exp =
+        mk_e (Literal (G.Int (Parsed_int.of_int n))) NoOrig
+      in
+      let elems_ss =
+        AST_modifications.php_keyed_array_entries elems
+        |> List.mapi (fun (i : int) ((_key, target) : G.expr * G.expr) ->
+               let value_of_pair =
+                 mk_e
+                   (Fetch
+                      {
+                        base = Var tmp;
+                        rev_offset =
+                          [
+                            { o = Index (int_exp 1); oorig = NoOrig };
+                            { o = Index (int_exp i); oorig = NoOrig };
+                          ];
+                      })
+                   (related_exp target)
+               in
+               fst (assign env ~g_expr:target target tok value_of_pair))
+        |> List.concat
+      in
+      (aux_ss @ elems_ss, mk_e (Fetch tmp_lval) (related_exp lhs))
   | G.Container ((G.Tuple | G.List | G.Array), _) -> (
       (* Body destructure [a, b, ...rest] = RHS shares its lowering
        * with parameter destructure: convert the LHS into a [PatList] and
@@ -2625,6 +2715,10 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
       let vs = List.map snd results in
       (ss, mk_e (Composite (CList, (l, vs, r))) eorig)
   | G.Container (G.Dict, xs) ->
+      let ss, e = dict env xs g_expr in
+      (ss, e)
+  | G.Container (G.Array, ((_, elems, _) as xs))
+    when AST_modifications.is_php_keyed_array env.lang elems ->
       let ss, e = dict env xs g_expr in
       (ss, e)
   | G.Container (kind, xs) ->

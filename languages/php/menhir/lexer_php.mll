@@ -670,22 +670,7 @@ rule st_in_scripting state = parse
           (* more? cf original lexer *)
           let s = tok lexbuf in
           let ii = tokinfo lexbuf in
-          (* separators carry no value, so drop them before reading the
-           * number. A leading '0' then means base 8, as in '017' = 15; the
-           * 0x, 0b and 0o forms name their base in the prefix instead.
-           * coupling: the {LNUM} action in Zend's zend_language_scanner.l
-           *)
-          let digits = String.concat "" (String.split_on_char '_' s) in
-          let is_c_octal =
-            String.length digits > 1
-            && Char.equal digits.[0] '0'
-            && match digits.[1] with
-               | 'x' | 'X' | 'b' | 'B' | 'o' | 'O' -> false
-               | _ -> true
-          in
-          T_LNUMBER
-            (if is_c_octal then Parsed_int.parse_c_octal (digits, ii)
-             else Parsed_int.parse (digits, ii))
+          T_LNUMBER (Ast_php.parsed_int_of_literal (s, ii))
         }
     | DNUM | EXPONENT_DNUM
         { T_DNUMBER(float_of_string_opt ( tok lexbuf), tokinfo lexbuf) }

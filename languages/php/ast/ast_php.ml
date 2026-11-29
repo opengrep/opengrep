@@ -527,6 +527,23 @@ let builtin_prefix = "!builtin!"
 let builtin (x : string) : string = builtin_prefix ^ x
 let is_builtin (s : string) : bool = String.starts_with ~prefix:builtin_prefix s
 
+(* The value of an integer literal. Separators carry no value, so they are
+ * dropped before reading the number. A leading '0' then means base 8, as in
+ * '017' = 15; the 0x, 0b and 0o forms carry their base in the prefix instead.
+ * coupling: the {LNUM} action in Zend's zend_language_scanner.l *)
+let parsed_int_of_literal ((s, tok) : string * Tok.t) : Parsed_int.t =
+  let digits = String.concat "" (String.split_on_char '_' s) in
+  let is_c_octal =
+    String.length digits > 1
+    && Char.equal digits.[0] '0'
+    &&
+    match digits.[1] with
+    | 'x' | 'X' | 'b' | 'B' | 'o' | 'O' -> false
+    | _ -> true
+  in
+  if is_c_octal then Parsed_int.parse_c_octal (digits, tok)
+  else Parsed_int.parse (digits, tok)
+
 (* for 'self'/'parent', 'static', 'lambda', 'namespace', root namespace '\',
  * 'class' as in C::class
  * TODO: transform in IdSpecial!

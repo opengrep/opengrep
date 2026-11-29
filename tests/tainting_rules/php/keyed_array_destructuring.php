@@ -1,0 +1,81 @@
+<?php
+
+function destructured_key_of_tainted_value() {
+  ['a' => $x, 'b' => $y] = ['a' => source(), 'b' => 'fixed'];
+  // ruleid: test-keyed-array-destructuring
+  sink($x);
+}
+
+function destructured_key_of_clean_value() {
+  ['a' => $x, 'b' => $y] = ['a' => source(), 'b' => 'fixed'];
+  // ok: test-keyed-array-destructuring
+  sink($y);
+}
+
+function list_destructured_key_of_tainted_value() {
+  list('a' => $x, 'b' => $y) = ['a' => source(), 'b' => 'fixed'];
+  // ruleid: test-keyed-array-destructuring
+  sink($x);
+}
+
+function list_destructured_key_of_clean_value() {
+  list('a' => $x, 'b' => $y) = ['a' => source(), 'b' => 'fixed'];
+  // ok: test-keyed-array-destructuring
+  sink($y);
+}
+
+function keyed_pattern_inside_positional_destructuring() {
+  [['a' => $x, 'b' => $y]] = [['a' => 'fixed', 'b' => source()]];
+  // ok: test-keyed-array-destructuring
+  sink($x);
+}
+
+function keyed_pattern_inside_positional_destructuring_tainted() {
+  [['a' => $x, 'b' => $y]] = [['a' => 'fixed', 'b' => source()]];
+  // ruleid: test-keyed-array-destructuring
+  sink($y);
+}
+
+function positional_destructuring_of_missing_index() {
+  [$x, ['k' => $y]] = [5 => 'fixed', 6 => ['k' => source()]];
+  // ok: test-keyed-array-destructuring
+  sink($y);
+}
+
+function keyed_destructuring_of_missing_key() {
+  ['a' => $x, 'z' => $y] = ['a' => 'fixed', 'b' => source()];
+  // ok: test-keyed-array-destructuring
+  sink($y);
+}
+
+function computed_outer_key_with_a_keyed_pattern_inside($k) {
+  [$k => $x, 'bar' => ['k' => $y]] = [$k => source(), 'bar' => ['k' => 'fixed']];
+  // ok: test-keyed-array-destructuring
+  sink($y);
+}
+
+function computed_outer_key_with_a_tainted_keyed_pattern_inside($k) {
+  [$k => $x, 'bar' => ['k' => $y]] = [$k => 'fixed', 'bar' => ['k' => source()]];
+  // ruleid: test-keyed-array-destructuring
+  sink($y);
+}
+
+function computed_key_pattern_reads_a_record_at_the_literal_key($k) {
+  $rhs = ['foo' => source(), 'bar' => 'fixed'];
+  [$k => $a, 'foo' => $x] = $rhs;
+  // ruleid: test-keyed-array-destructuring
+  sink($x);
+}
+
+function computed_key_pattern_reads_the_pair_at_its_position($k) {
+  $rhs = ['foo' => 'fixed', 'bar' => source()];
+  [$k => $a, 'foo' => $x] = $rhs;
+  // todook: test-keyed-array-destructuring
+  sink($x);
+}
+
+function computed_key_pattern_on_pairs_in_another_order($k) {
+  [$k => $a, 'foo' => $x] = ['foo' => source(), $k => 'fixed'];
+  // todoruleid: test-keyed-array-destructuring
+  sink($x);
+}
