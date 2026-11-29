@@ -1609,6 +1609,33 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
         (_, arg0 :: args, _) )
     when not void || env.lang =*= Lang.Ruby || env.lang =*= Lang.Crystal ->
       expr_lazy_op env op tok arg0 args eorig
+  | G.Call (callee, (_, [ G.Arg e ], _))
+    when AST_modifications.is_php_error_suppression env.lang callee ->
+      (* The value keeps '@e' as its original expression, which symbolic
+       * propagation reads: so does the instruction that computes it when
+       * [e] is a call, whose value is that of the temporary it assigns. *)
+      let ss, operand_exp = expr_aux env ~void e in
+      let ss =
+        match (operand_exp.e, List.rev ss) with
+        | ( Fetch { base = Var result; rev_offset = [] },
+            {
+              s =
+                Instr
+                  ({
+                     i =
+                       Call
+                         ( Some { base = Var assigned; rev_offset = [] },
+                           _,
+                           _ );
+                     _;
+                   } as instr);
+            }
+            :: earlier )
+          when Int.equal (IL.compare_name result assigned) 0 ->
+            List.rev ({ s = Instr { instr with iorig = eorig } } :: earlier)
+        | _ -> ss
+      in
+      (ss, { operand_exp with eorig })
   | G.Call ({ e = G.IdSpecial (G.Op op, tok); _ }, args) -> (
       match op with
       | G.Elvis when env.lang =*= Lang.Kotlin || env.lang =*= Lang.Csharp -> (

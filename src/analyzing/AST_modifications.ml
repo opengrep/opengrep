@@ -23,6 +23,15 @@ let is_lua_array_table (lang : Lang.t) (entries : G.expr list) : bool =
          | _ -> false)
        entries
 
+(** PHP: Whether [callee] is the builtin that the PHP front ends make of the
+    error-suppression operator, [@e], whose value is the value of [e]. *)
+let is_php_error_suppression (lang : Lang.t) (callee : G.expr) : bool =
+  Lang.equal lang Lang.Php
+  &&
+  match callee.G.e with
+  | G.N (G.Id ((name, _), _)) -> String.equal name (Ast_php.builtin "at")
+  | _ -> false
+
 (** Lua: Extract values from array-like table entries.
     Converts Assign(NextArrayIndex, value) entries to just the values. *)
 let extract_lua_array_values (entries : G.expr list) : G.expr list =

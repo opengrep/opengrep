@@ -1,0 +1,10 @@
+rules:
+  - id: sym-prop-error-suppression
+    languages:
+      - php
+    message: |
+      A variable assigned an expression with error suppression keeps that expression as its value
+    severity: ERROR
+    options:
+      symbolic_propagation: true
+    pattern: foo(@stat(...))
