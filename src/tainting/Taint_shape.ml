@@ -681,7 +681,7 @@ and unify_obj ~lang obj1 obj2 =
 (* Object shapes *)
 (*********************************************************)
 
-let add_field_to_obj_check_invariant obj offset taints shape =
+let field_cell (taints : Taints.t) (shape : shape) : cell =
   match (Xtaint.of_taints taints, shape) with
   | `None, Bot ->
       (* Literal record/tuple construction observed this field with no
@@ -695,8 +695,11 @@ let add_field_to_obj_check_invariant obj offset taints shape =
        * [Xtaint.union `Clean (`Tainted _) = `Tainted _]. The cell
        * [(`Clean, Bot)] satisfies INVARIANT(cell).1 (xtaint ≠ None)
        * and INVARIANT(cell).2 (Clean ⇒ shape = Bot). *)
-      Fields.add offset (Cell (`Clean, Bot)) obj
-  | xtaint, shape -> Fields.add offset (Cell (xtaint, shape)) obj
+      Cell (`Clean, Bot)
+  | xtaint, shape -> Cell (xtaint, shape)
+
+let add_field_to_obj_check_invariant obj offset taints shape =
+  Fields.add offset (field_cell taints shape) obj
 
 let tuple_like_obj taints_and_shapes : shape =
   let _index, obj =
@@ -731,7 +734,23 @@ let record_or_dict_like_obj ~lang taints_and_shapes : shape =
                  | Literal (Atom (_, (s, _))) -> Ostr s
                  | __else__ -> T.Oany
                in
-               add_field_to_obj_check_invariant obj offset taints shape
+               (match offset with
+               | T.Oany ->
+                   (* The entry may write any key: as a write through
+                    * 'Oany' does, it joins the cell of every key written
+                    * before it. *)
+                   let entry = field_cell taints shape in
+                   obj
+                   |> Fields.map (fun (cell : cell) ->
+                          unify_cell ~lang cell entry)
+                   |> Fields.update T.Oany (function
+                        | Some (cell : cell) -> Some cell
+                        | None -> Some entry)
+               | T.Ofld _
+               | T.Oint _
+               | T.Ostr _
+               | T.Oslice _ ->
+                   add_field_to_obj_check_invariant obj offset taints shape)
            | `Spread shape -> (
                match shape with
                | Obj obj' -> unify_obj ~lang obj obj'

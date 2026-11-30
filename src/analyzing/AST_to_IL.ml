@@ -1380,27 +1380,29 @@ and try_catch_else_finally env ~try_st ~catches ~opt_else ~opt_finally : stmts =
 (*****************************************************************************)
 (* Assign *)
 (*****************************************************************************)
-(* The read [tmp[key_exp]] that a destructuring pattern assigns to [target]. *)
+(* The read [rhs_var[key_exp]] that a destructuring pattern assigns to
+   [target]. *)
 and index_read (rhs_var : name) (key_exp : exp) (target : G.expr) : exp =
   mk_e
     (Fetch
        { base = Var rhs_var; rev_offset = [ { o = Index key_exp; oorig = NoOrig } ] })
     (related_exp target)
 
-(* The element at [key] of the destructured value, which [read] reads: null
-   when that value is the PHP keyed array literal [rhs_literal] and has no
-   such key. *)
-and destructured_element env (tok : Tok.t) (rhs_literal : G.expr option)
-    (key : G.expr) (read : exp) : exp =
-  match rhs_literal with
-  | Some (array : G.expr)
-    when AST_modifications.php_keyed_array_lacks_key env.lang array key ->
-      mk_e (Literal (G.Null tok)) read.eorig
-  | Some _
-  | None ->
-      read
+(* The key of an element of a PHP array literal or pattern. A literal that
+   'AST_modifications.php_field_key' rejects is held in a variable: the
+   key is then not that literal, whose value PHP casts or unescapes. *)
+and php_array_key env (key : G.expr) : stmts * exp =
+  let key_ss, key_exp = expr env key in
+  if AST_modifications.is_php_literal_key_without_field env.lang key then
+    let aux_ss, _, key_lval =
+      aux_var ~force:true env
+        (AST_generic_helpers.first_info_of_any (G.E key))
+        key_exp
+    in
+    (key_ss @ aux_ss, mk_e (Fetch key_lval) (related_exp key))
+  else (key_ss, key_exp)
 
-(* The assignment of [element] to [target]. A PHP pattern that reads by key
+(* The assignment of [element] to [target]. A PHP pattern that has a key
    takes [element_literal], the expression of the literal that [element] is
    an element of, when there is one: the origin of [element] is [target]. *)
 and assign_destructured_element env (tok : Tok.t)
@@ -1414,33 +1416,45 @@ and assign_destructured_element env (tok : Tok.t)
            ~rhs_literal:element_literal)
   | _ -> fst (assign env ~g_expr:target target tok element)
 
-(* The PHP destructuring [lhs = rhs_exp] of a pattern [elems] that reads by
+(* The PHP destructuring [lhs = rhs_exp] of a pattern [elems] that has a
    key, 'AST_modifications.is_php_pattern_with_key'. [rhs_literal] is the
-   expression of [rhs_exp] when it is known. *)
+   expression of [rhs_exp] when it is known. An element reads null at a key
+   that a keyed array literal lacks. *)
 and php_destructure env (lhs : G.expr) (elems : G.expr list) (tok : Tok.t)
     (rhs_exp : exp) ~(rhs_literal : G.expr option) : stmts * exp =
   let aux_ss, rhs_var, rhs_lval = aux_var env tok rhs_exp in
+  let literal_values =
+    Option.bind rhs_literal
+      (AST_modifications.php_keyed_array_values env.lang)
+  in
   let assign_element_at_key (key : G.expr) (key_exp : exp) (target : G.expr)
       : stmts =
-    assign_destructured_element env tok target
-      ~element_literal:
-        (Option.bind rhs_literal (fun (array : G.expr) ->
-             Option.join
-               (AST_modifications.php_keyed_array_value_at env.lang array key)))
-      (destructured_element env tok rhs_literal key
-         (index_read rhs_var key_exp target))
+    let read = index_read rhs_var key_exp target in
+    match (literal_values, AST_modifications.php_field_key key) with
+    | Some values, Some (field_key : [ `Int of int | `Str of string ]) -> (
+        match
+          AST_modifications.Php_field_key_map.find_opt field_key values
+        with
+        | Some (value : G.expr) ->
+            assign_destructured_element env tok target
+              ~element_literal:(Some value) read
+        | None ->
+            assign_destructured_element env tok target ~element_literal:None
+              (mk_e (Literal (G.Null tok)) read.eorig))
+    | Some _, None
+    | None, (Some _ | None) ->
+        assign_destructured_element env tok target ~element_literal:None read
   in
   let elems_ss =
-    if AST_modifications.is_php_keyed_array env.lang elems then
+    if AST_modifications.is_php_array_of_pairs env.lang elems then
       (* PHP keyed destructure [k1 => p1, ..., kN => pN] = RHS, or
        * list(k1 => p1, ...) = RHS ---->
        *   tmp = RHS; p1 = tmp[k1]; ...; pN = tmp[kN] *)
       AST_modifications.php_keyed_array_entries elems
       |> List.concat_map (fun ((key, target) : G.expr * G.expr) ->
-             let key_ss, key_exp = expr env key in
+             let key_ss, key_exp = php_array_key env key in
              key_ss @ assign_element_at_key key key_exp target)
-    else if AST_modifications.php_positional_pattern_has_keyed env.lang elems
-    then
+    else
       (* PHP positional destructure [p0, p1, ...] = RHS with a keyed pattern
        * inside ----> tmp = RHS; p0 = tmp[0]; p1 = tmp[1]; ..., so that the
        * keyed pattern reads its keys; an empty slot assigns nothing. *)
@@ -1451,43 +1465,6 @@ and php_destructure env (lhs : G.expr) (elems : G.expr list) (tok : Tok.t)
                assign_element_at_key
                  (G.L (G.Int (Parsed_int.of_int i)) |> G.e)
                  (int_literal_exp i) target)
-      |> List.concat
-    else
-      (* PHP keyed destructure with a computed key [k1 => p1, ...] = RHS
-       * ----> tmp = RHS; p1 = tmp[0][1]; ...: an array literal with such a
-       * key keeps its pairs in order, so each pattern reads the value of
-       * the pair at its position, and a keyed pattern in it reads its
-       * keys. A pattern at a literal key reads tmp[k], as in a keyed
-       * destructure, unless RHS is such a literal. *)
-      let value_literal_of_pair (i : int) : G.expr option =
-        Option.bind rhs_literal (fun (array : G.expr) ->
-            AST_modifications.php_pair_array_value_at env.lang array i)
-      in
-      let rhs_keeps_pairs = Option.is_some (value_literal_of_pair 0) in
-      AST_modifications.php_keyed_array_entries elems
-      |> List.mapi (fun (i : int) ((key, target) : G.expr * G.expr) ->
-             if
-               Option.is_some (AST_modifications.php_field_key key)
-               && not rhs_keeps_pairs
-             then
-               let key_ss, key_exp = expr env key in
-               key_ss @ assign_element_at_key key key_exp target
-             else
-               let value_of_pair =
-                 mk_e
-                   (Fetch
-                      {
-                        base = Var rhs_var;
-                        rev_offset =
-                          [
-                            { o = Index (int_literal_exp 1); oorig = NoOrig };
-                            { o = Index (int_literal_exp i); oorig = NoOrig };
-                          ];
-                      })
-                   (related_exp target)
-               in
-               assign_destructured_element env tok target
-                 ~element_literal:(value_literal_of_pair i) value_of_pair)
       |> List.concat
   in
   (aux_ss @ elems_ss, mk_e (Fetch rhs_lval) (related_exp lhs))
@@ -2752,7 +2729,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
       let ss, e = dict env xs g_expr in
       (ss, e)
   | G.Container (G.Array, ((_, elems, _) as xs))
-    when AST_modifications.is_php_keyed_array env.lang elems ->
+    when AST_modifications.is_php_array_of_pairs env.lang elems ->
       let ss, e = dict env xs g_expr in
       (ss, e)
   | G.Container (kind, xs) ->
@@ -3805,7 +3782,7 @@ and dict env (_, orig_entries, _) orig : stmts * exp =
     with
     | Some ke -> (ss_v, Entry (ke, ve))
     | None ->
-        let ss_k, ke = expr env korig in
+        let ss_k, ke = php_array_key env korig in
         (ss_k @ ss_v, Entry (ke, ve))
   in
   let results =

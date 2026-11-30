@@ -77,13 +77,13 @@ function computed_key_pattern_reads_a_record_at_the_clean_literal_key($k) {
 function computed_key_pattern_on_pairs_held_in_a_variable($k) {
   $rhs = [$k => source(), 'foo' => 'fixed'];
   [$k => $a, 'foo' => $x] = $rhs;
-  // todook: test-keyed-array-destructuring
+  // ok: test-keyed-array-destructuring
   sink($x);
 }
 
 function computed_key_pattern_on_pairs_in_another_order($k) {
   [$k => $a, 'foo' => $x] = ['foo' => source(), $k => 'fixed'];
-  // todoruleid: test-keyed-array-destructuring
+  // ruleid: test-keyed-array-destructuring
   sink($x);
 }
 
@@ -107,6 +107,20 @@ function computed_key_pattern_inside_a_computed_key_pattern($k, $j) {
 
 function computed_key_pattern_inside_a_computed_key_pattern_clean($k, $j) {
   [$k => [$j => $b, 'foo' => $x], 'bar' => $c] = [$k => [$j => source(), 'foo' => 'fixed'], 'bar' => 'fixed'];
+  // ok: test-keyed-array-destructuring
+  sink($x);
+}
+
+function computed_key_pattern_on_nested_pairs_held_in_a_variable($k, $j) {
+  $rhs = [$k => [$j => 'fixed', 'foo' => source()]];
+  [$k => [$j => $a, 'foo' => $x]] = $rhs;
+  // ruleid: test-keyed-array-destructuring
+  sink($x);
+}
+
+function computed_key_pattern_on_nested_pairs_held_in_a_variable_clean($k, $j) {
+  $rhs = [$k => [$j => source(), 'foo' => 'fixed']];
+  [$k => [$j => $a, 'foo' => $x]] = $rhs;
   // ok: test-keyed-array-destructuring
   sink($x);
 }

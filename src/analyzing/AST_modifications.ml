@@ -50,7 +50,7 @@ let php_key_value_pair (elem : G.expr) : (G.expr * G.expr) option =
     without an escape sequence that PHP does not cast to an integer: the front
     end keeps the text of a string, so an escaped key's value is not its text,
     and a computed, constant, boolean, null or float key can equal another key
-    of the literal at run time, so such a literal stays positional. *)
+    of the literal at run time. *)
 let rec is_php_keyed_array (lang : Lang.t) (elems : G.expr list) : bool =
   Lang.equal lang Lang.Php
   && (not (List_.null elems))
@@ -78,61 +78,54 @@ and php_field_key (key : G.expr) : [ `Int of int | `Str of string ] option =
 let php_keyed_array_entries (elems : G.expr list) : (G.expr * G.expr) list =
   List.filter_map php_key_value_pair elems
 
-(* PHP: The value at [key], a key as [php_field_key] accepts it, of the
-   keyed array literal [array], which is that of its last element with that
-   key; no result when [array] is not such a literal. *)
-let php_keyed_array_value_at (lang : Lang.t) (array : G.expr) (key : G.expr)
-    : G.expr option option =
-  match (array.G.e, php_field_key key) with
-  | ( G.Container (G.Array, (_, elems, _)),
-      Some (key_value : [ `Int of int | `Str of string ]) )
-    when is_php_keyed_array lang elems ->
+module Php_field_key_map = Map.Make (struct
+  type t = [ `Int of int | `Str of string ]
+
+  let compare (a : t) (b : t) : int =
+    match (a, b) with
+    | `Int i, `Int j -> Int.compare i j
+    | `Str s, `Str t -> String.compare s t
+    | `Int _, `Str _ -> -1
+    | `Str _, `Int _ -> 1
+end)
+
+(* PHP: The value at each key of [array] when it is a keyed array literal:
+   that of the last element with the key. *)
+let php_keyed_array_values (lang : Lang.t) (array : G.expr) :
+    G.expr Php_field_key_map.t option =
+  match array.G.e with
+  | G.Container (G.Array, (_, elems, _)) when is_php_keyed_array lang elems ->
       Some
         (php_keyed_array_entries elems
-        |> List.rev
-        |> List.find_map (fun ((element_key : G.expr), (value : G.expr)) ->
-               match (php_field_key element_key, key_value) with
-               | Some (`Int i), `Int j when Int.equal i j -> Some value
-               | Some (`Str s), `Str t when String.equal s t -> Some value
-               | (Some (`Int _ | `Str _) | None), (`Int _ | `Str _) -> None))
+        |> List.fold_left
+             (fun (values : G.expr Php_field_key_map.t)
+                  ((key : G.expr), (value : G.expr)) ->
+               match php_field_key key with
+               | Some (field_key : [ `Int of int | `Str of string ]) ->
+                   Php_field_key_map.add field_key value values
+               | None -> values)
+             Php_field_key_map.empty)
   | _ -> None
-
-(** PHP: Whether [array] is a keyed array literal with no element at [key],
-    a key as [php_field_key] accepts it: the value of the literal at [key]
-    is null. *)
-let php_keyed_array_lacks_key (lang : Lang.t) (array : G.expr) (key : G.expr) :
-    bool =
-  match php_keyed_array_value_at lang array key with
-  | Some None -> true
-  | Some (Some (_ : G.expr))
-  | None ->
-      false
 
 let is_php_key_value_pair (elem : G.expr) : bool =
   Option.is_some (php_key_value_pair elem)
 
-(** PHP: Check if a destructuring pattern [[k1 => p1, ...]] is keyed but
-    not a keyed array literal, as when a key is computed: the value of such
-    a key is not known, so the pattern cannot read the destructured value at
-    it. *)
-let is_php_pattern_with_computed_key (lang : Lang.t) (elems : G.expr list) :
-    bool =
+(* PHP: Whether every element of an array literal or of a destructuring
+   pattern is a pair: the array is the dict of its pairs, written in
+   order. *)
+let is_php_array_of_pairs (lang : Lang.t) (elems : G.expr list) : bool =
   Lang.equal lang Lang.Php
   && (not (List_.null elems))
   && List.for_all is_php_key_value_pair elems
-  && not (is_php_keyed_array lang elems)
 
-(* PHP: The value of the pair at position [i] of [array], when it is an
-   array literal with a computed key, which keeps its pairs in order. *)
-let php_pair_array_value_at (lang : Lang.t) (array : G.expr) (i : int) :
-    G.expr option =
-  match array.G.e with
-  | G.Container (G.Array, (_, elems, _))
-    when is_php_pattern_with_computed_key lang elems ->
-      Option.map
-        (fun ((_ : G.expr), (value : G.expr)) -> value)
-        (Option.bind (List.nth_opt elems i) php_key_value_pair)
-  | _ -> None
+(* PHP: Whether [key] is a literal that [php_field_key] rejects: its value
+   as a key is not the value of the literal. *)
+let is_php_literal_key_without_field (lang : Lang.t) (key : G.expr) : bool =
+  Lang.equal lang Lang.Php
+  &&
+  match key.G.e with
+  | G.L _ -> Option.is_none (php_field_key key)
+  | _ -> false
 
 (** PHP: Check if a positional destructuring pattern [[p0, p1, ...]] or
     [list(p0, p1, ...)], whose elements carry no key, has a keyed pattern
@@ -145,17 +138,16 @@ let rec php_positional_pattern_has_keyed (lang : Lang.t) (elems : G.expr list)
        (fun (elem : G.expr) ->
          match elem.G.e with
          | G.Container ((G.Array | G.List), (_, inner, _)) ->
-             is_php_keyed_array lang inner
+             is_php_array_of_pairs lang inner
              || php_positional_pattern_has_keyed lang inner
          | _ -> false)
        elems
 
-(* PHP: Whether a destructuring pattern reads an element by its key, at
-   any depth. *)
+(* PHP: Whether a destructuring pattern has an element with a key, at any
+   depth: such an element reads the destructured value at its key. *)
 let is_php_pattern_with_key (lang : Lang.t) (elems : G.expr list) : bool =
-  is_php_keyed_array lang elems
+  is_php_array_of_pairs lang elems
   || php_positional_pattern_has_keyed lang elems
-  || is_php_pattern_with_computed_key lang elems
 
 (** PHP: Whether a destructuring element is an empty slot, as in [[, $y]]. *)
 let is_php_pattern_hole (elem : G.expr) : bool =
