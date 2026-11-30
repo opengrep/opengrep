@@ -372,7 +372,7 @@ let taints_of_missed_read ?(max : int option) ~(lang : Lang.t) ~(shape : shape)
         fix_poly_taint_with_offset ?max ~lang offset taints
       else
         let var_lvals = var_lvals_of_taints taints in
-        let is_derived (b : T.guarded_taint) : bool =
+        let has_counterpart (b : T.guarded_taint) : bool =
           match b.taint.orig with
           | T.Var lval -> Lval_set.mem lval shape_var_lvals
           | T.Shape_var (lval, _) -> Lval_set.mem lval var_lvals
@@ -380,16 +380,29 @@ let taints_of_missed_read ?(max : int option) ~(lang : Lang.t) ~(shape : shape)
           | T.Control ->
               false
         in
-        let derived = Taints.filter is_derived taints in
+        let paired = Taints.filter has_counterpart taints in
         taints
-        |> Taints.filter (fun (b : T.guarded_taint) -> not (is_derived b))
+        |> Taints.filter (fun (b : T.guarded_taint) -> not (has_counterpart b))
         |> fix_poly_taint_with_offset ?max ~lang offset
-        |> Taints.union derived
+        |> Taints.union paired
   | Bot
   | Obj _
   | Arg _
   | Fun _ ->
       fix_poly_taint_with_offset ?max ~lang offset taints
+
+(* Whether a value that carries [taints] is derived from an l-value, as the
+ * result of an unknown call on it: it carries a 'Shape_var'. *)
+let is_derived (taints : Taints.t) : bool =
+  Taints.exists
+    (fun (b : T.guarded_taint) ->
+      match b.taint.orig with
+      | T.Shape_var _ -> true
+      | T.Var _
+      | T.Src _
+      | T.Control ->
+          false)
+    taints
 
 (* The shape of the value that a read finds no cell for in [shape], on a
  * value that carries [read_taints], carrying [taints], the result of
@@ -399,18 +412,7 @@ let taints_of_missed_read ?(max : int option) ~(lang : Lang.t) ~(shape : shape)
  * 'Arg (base, paths)'; otherwise it records nothing, 'Bot'. *)
 let shape_of_missed_read (shape : shape) ~(read_taints : Taints.t)
     (taints : Taints.t) : shape =
-  let is_derived =
-    Taints.exists
-      (fun (b : T.guarded_taint) ->
-        match b.taint.orig with
-        | T.Shape_var _ -> true
-        | T.Var _
-        | T.Src _
-        | T.Control ->
-            false)
-      read_taints
-  in
-  let shape = if is_derived then Bot else shape in
+  let shape = if is_derived read_taints then Bot else shape in
   let base_paths =
     Taints.fold
       (fun (b : T.guarded_taint) (acc : (T.base * T.offset list) list option) ->

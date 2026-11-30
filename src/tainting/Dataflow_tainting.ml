@@ -1244,8 +1244,8 @@ let check_orig_if_sink env ?filter_sinks orig taints shape =
 
 (* Whether a value that carries [xtaint] is 'this': it carries the taint of
    'this' itself, as the signature extractor assumes of a method receiver and
-   as a copy of the receiver does, and no 'Shape_var', which a value derived
-   from 'this' carries. *)
+   as a copy of the receiver does, and is not derived from it,
+   'Shape.is_derived'. *)
 let is_this (xtaint : Xtaint.t_or_sanitized) : bool =
   match xtaint with
   | `Tainted taints ->
@@ -1259,15 +1259,7 @@ let is_this (xtaint : Xtaint.t_or_sanitized) : bool =
           | T.Control ->
               false)
         taints
-      && Taints.for_all
-           (fun (b : T.guarded_taint) ->
-             match b.taint.orig with
-             | T.Shape_var _ -> false
-             | T.Var _
-             | T.Src _
-             | T.Control ->
-                 true)
-           taints
+      && not (Shape.is_derived taints)
   | `Sanitized
   | `Clean
   | `None ->

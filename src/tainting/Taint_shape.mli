@@ -42,6 +42,10 @@ val taints_of_missed_read :
     polymorphic taints extended by the offset. No taint for a method
     offset. *)
 
+val is_derived : Taint.taints -> bool
+(** Whether a value that carries the taints is derived from an l-value, as
+    the result of an unknown call on it: it carries a 'Shape_var'. *)
+
 val shape_of_missed_read :
   shape -> read_taints:Taint.taints -> Taint.taints -> shape
 (** The shape of the value that such a read returns, given the taints of the
