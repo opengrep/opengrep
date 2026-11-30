@@ -308,6 +308,10 @@ let compute_relevant_subgraph ?(g_global : Call_graph.G.t option)
       ( induced_subgraph ?g_global graph with_impls,
         cut_sources || cut_sinks || cut_callees )
 
+(*****************************************************************************)
+(* Tests of compute_relevant_subgraph *)
+(*****************************************************************************)
+
 (* Implementations A (source), B (sink) and D of an interface method I:
    edges A -Dispatch-> I, B -Dispatch-> I, D -Dispatch-> I. *)
 let interface_with_three_implementations () =
