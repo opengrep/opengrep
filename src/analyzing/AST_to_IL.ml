@@ -1081,10 +1081,7 @@ and pm_split_rest env pats =
 and pm_slot_of scrutinee i =
   match scrutinee.e with
   | Fetch lval ->
-      let idx_kind = Literal (G.Int (Parsed_int.of_int i)) in
-      let off =
-        { o = Index { e = idx_kind; eorig = NoOrig }; oorig = NoOrig }
-      in
+      let off = { o = Index (int_literal_exp i); oorig = NoOrig } in
       Some
         (mk_e
            (Fetch { lval with rev_offset = off :: lval.rev_offset })
@@ -1394,7 +1391,7 @@ and index_read (rhs_var : name) (key_exp : exp) (target : G.expr) : exp =
    its receiver can be an object that receives the offset as written. *)
 and php_key_literal env (key : G.expr) : exp option =
   AST_modifications.php_key_value env.lang key
-  |> Option.map (fun (value : [ `Int of int | `Str of string ]) ->
+  |> Option.map (fun (value : AST_modifications.php_key) ->
          let literal =
            match value with
            | `Int n -> G.Int (Parsed_int.of_int n)
@@ -1451,7 +1448,7 @@ and php_destructure env (lhs : G.expr) (elems : G.expr list) (tok : Tok.t)
       : stmts =
     let read = index_read rhs_var key_exp target in
     match (literal_values, AST_modifications.php_field_key key) with
-    | Some values, Some (field_key : [ `Int of int | `Str of string ]) -> (
+    | Some values, Some (field_key : AST_modifications.php_key) -> (
         match
           AST_modifications.Php_field_key_map.find_opt field_key values
         with

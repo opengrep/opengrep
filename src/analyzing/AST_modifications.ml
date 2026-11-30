@@ -36,6 +36,9 @@ let is_php_integer_string (s : string) : bool =
   | Some (n : int64) -> String.equal (Int64.to_string n) s
   | None -> false
 
+(* PHP: A key of an array, as PHP casts it. *)
+type php_key = [ `Int of int | `Str of string ]
+
 (* PHP: The key and the value of an element of an array literal or a
    destructuring pattern that is a pair ('G.keyval'). *)
 let php_key_value_pair (elem : G.expr) : (G.expr * G.expr) option =
@@ -64,8 +67,8 @@ let rec is_php_keyed_array (lang : Lang.t) (elems : G.expr list) : bool =
 (* The value of a key of a keyed array literal, as [is_php_keyed_array]
    accepts it. PHP casts an integer string, a boolean and a float to an
    integer, and null to the empty string. *)
-and php_field_key (key : G.expr) : [ `Int of int | `Str of string ] option =
-  let native_int (n : int64) : [ `Int of int | `Str of string ] option =
+and php_field_key (key : G.expr) : php_key option =
+  let native_int (n : int64) : php_key option =
     if
       Int64.compare n (Int64.of_int min_int) >= 0
       && Int64.compare n (Int64.of_int max_int) <= 0
@@ -89,7 +92,7 @@ let php_keyed_array_entries (elems : G.expr list) : (G.expr * G.expr) list =
   List.filter_map php_key_value_pair elems
 
 module Php_field_key_map = Map.Make (struct
-  type t = [ `Int of int | `Str of string ]
+  type t = php_key
 
   let compare (a : t) (b : t) : int =
     match (a, b) with
@@ -111,7 +114,7 @@ let php_keyed_array_values (lang : Lang.t) (array : G.expr) :
              (fun (values : G.expr Php_field_key_map.t)
                   ((key : G.expr), (value : G.expr)) ->
                match php_field_key key with
-               | Some (field_key : [ `Int of int | `Str of string ]) ->
+               | Some (field_key : php_key) ->
                    Php_field_key_map.add field_key value values
                | None -> values)
              Php_field_key_map.empty)
@@ -130,7 +133,7 @@ let is_php_array_of_pairs (lang : Lang.t) (elems : G.expr list) : bool =
 
 (* PHP: The value of [key] as a key, when [php_field_key] gives it. *)
 let php_key_value (lang : Lang.t) (key : G.expr) :
-    [ `Int of int | `Str of string ] option =
+    php_key option =
   if Lang.equal lang Lang.Php then php_field_key key else None
 
 (* PHP: Whether [key] is a literal that [php_field_key] rejects: its value
