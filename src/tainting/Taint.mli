@@ -96,6 +96,9 @@ type lval = {
  * See 'orig' and 'result' / 'signature' for more details.
  *)
 
+val this_lval_of_IL : Lang.t -> IL.lval -> lval
+(** The l-value at the offsets of an IL l-value on 'this'. *)
+
 val lval_of_arg : arg -> lval
 
 type source = {
@@ -254,6 +257,8 @@ module Taint_set : sig
   val bind : t -> (guarded_taint -> t) -> t
   val iter : (guarded_taint -> unit) -> t -> unit
   val fold : (guarded_taint -> 'a -> 'a) -> t -> 'a -> 'a
+  val exists : (guarded_taint -> bool) -> t -> bool
+  val for_all : (guarded_taint -> bool) -> t -> bool
   val filter : (guarded_taint -> bool) -> t -> t
   val of_list : guarded_taint list -> t
   val to_seq : t -> guarded_taint Seq.t

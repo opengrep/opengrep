@@ -1050,6 +1050,28 @@ let substitute_free_fetches (param_refs : (IL.name * int) list)
  * itself applied later. Free [BArg]s that match the outer function's
  * parameters are substituted; free [BArg]s that match neither are kept
  * verbatim (they name a yet-deeper enclosing scope). *)
+(* The shape of 'Arg (base, offsets)' at a call: the shapes that [inst_var]
+   gives its paths, unified. A path that it does not resolve stays an 'Arg',
+   after [unresolved]. *)
+let instantiate_arg_shape ~(lang : Lang.t) (inst_var : inst_var)
+    (base : T.base) (offsets : T.offset list list)
+    ~(unresolved : T.lval -> unit) : shape =
+  let resolve_offset (off : T.offset list) : shape =
+    let lval = { T.base; offset = off } in
+    match inst_var.inst_lval lval with
+    | Some (_taints, shape) -> shape
+    | None ->
+        unresolved lval;
+        Arg (base, [ off ])
+  in
+  match offsets with
+  | [] -> Bot
+  | first :: rest ->
+      List.fold_left
+        (fun (acc : shape) (off : T.offset list) ->
+          Shape.unify_shape ~lang acc (resolve_offset off))
+        (resolve_offset first) rest
+
 let rec substitute_in_sig ~lang (inst_var : inst_var) (inst_trace : inst_trace)
     (sig_ : Signature.t) : Signature.t =
   (* A [Taint.arg] is bound in [sig_] iff its (name, index) names a slot
@@ -1151,19 +1173,8 @@ let rec substitute_in_sig ~lang (inst_var : inst_var) (inst_trace : inst_trace)
     | Arg ((T.BArg arg as base), offsets) when bound_in_sig arg ->
         Arg (base, offsets)
     | Arg (base, offsets) ->
-        let resolve_offset (off : T.offset list) : shape =
-          let lval = { T.base; offset = off } in
-          match inst_var.inst_lval lval with
-          | Some (_taints, shape) -> shape
-          | None -> Arg (base, [ off ])
-        in
-        (match offsets with
-        | [] -> Bot
-        | first :: rest ->
-            List.fold_left
-              (fun acc off ->
-                Shape.unify_shape ~lang acc (resolve_offset off))
-              (resolve_offset first) rest)
+        instantiate_arg_shape ~lang inst_var base offsets
+          ~unresolved:(fun (_ : T.lval) -> ())
     | Fun inner_sig ->
         Fun (substitute_in_sig ~lang inst_var inst_trace inner_sig)
   and walk_xtaint xtaint shape =
@@ -1295,27 +1306,14 @@ let instantiate_shape ~lang inst_var inst_trace shape =
         (* For each alternative offset, resolve to the caller's actual
          * shape; unify the results so the dispatcher sees every
          * possible callback. *)
-        let resolve_offset (off : T.offset list) : shape =
-          let lval = { T.base; offset = off } in
-          match inst_var.inst_lval lval with
-          | Some (_taints, shape) -> shape
-          | None ->
-              Log.warn (fun m ->
-                  m "Could not instantiate arg shape: %s"
-                    (T.show_lval lval));
-              Arg (base, [ off ])
-        in
-        (match offsets with
-        | [] ->
+        if List_.null offsets then
+          Log.warn (fun m ->
+              m "Could not instantiate arg shape: %s (no offsets recorded)"
+                (T.show_base base));
+        instantiate_arg_shape ~lang inst_var base offsets
+          ~unresolved:(fun (lval : T.lval) ->
             Log.warn (fun m ->
-                m "Could not instantiate arg shape: %s (no offsets recorded)"
-                  (T.show_base base));
-            Bot
-        | first :: rest ->
-            List.fold_left
-              (fun acc off ->
-                Shape.unify_shape ~lang acc (resolve_offset off))
-              (resolve_offset first) rest)
+                m "Could not instantiate arg shape: %s" (T.show_lval lval)))
     | Fun inner_sig ->
         (* A [Fun] shape's signature may reference parameters of the
          * outer function being applied (lambdas can close over their

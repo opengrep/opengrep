@@ -95,18 +95,10 @@ let mk_method_property_assumptions (properties : G.expr list)
            match il_lval.base with
            | VarSpecial (This, _)
            | VarSpecial (Self, _) ->
-               let taint_offsets =
-                 Taint.offset_of_rev_IL_offset lang
-                   ~rev_offset:il_lval.rev_offset
-               in
-               Taint.{ base = BThis; offset = taint_offsets }
+               Taint.this_lval_of_IL lang il_lval
            | _ ->
                (* Fallback for other cases *)
-               let taint_offsets =
-                 Taint.offset_of_rev_IL_offset lang
-                   ~rev_offset:il_lval.rev_offset
-               in
-               Taint.{ base = BThis; offset = taint_offsets }
+               Taint.this_lval_of_IL lang il_lval
          in
          let generic_taint = Taint.{ orig = Var taint_lval; tokens = Taint_trace.Nil } in
          let taint_set = Taint.Taint_set.singleton generic_taint in

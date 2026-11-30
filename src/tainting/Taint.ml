@@ -220,6 +220,12 @@ match o.o with
 let offset_of_rev_IL_offset lang ~rev_offset =
   List.rev_map (offset_of_IL lang) rev_offset
 
+let this_lval_of_IL (lang : Lang.t) (lval : IL.lval) : lval =
+  {
+    base = BThis;
+    offset = offset_of_rev_IL_offset lang ~rev_offset:lval.rev_offset;
+  }
+
 let rev_IL_offset_of_offset offset =
   let os =
     offset
@@ -676,6 +682,8 @@ module Taint_set = struct
   let bind set f = Taints.fold (fun _ b acc -> union (f b) acc) set empty
   let iter f set = Taints.iter (fun _ b -> f b) set
   let fold f set acc = Taints.fold (fun _ b acc -> f b acc) set acc
+  let exists f set = Taints.exists (fun _ b -> f b) set
+  let for_all f set = Taints.for_all (fun _ b -> f b) set
   let filter f set = Taints.filter (fun _ b -> f b) set
 
   (* Strip per-taint guards: yields the bare taint identities. Used at

@@ -1261,16 +1261,26 @@ let check_orig_if_sink env ?filter_sinks orig taints shape =
    field of 'this' or 'self', of the method receiver [receiver] and of a
    variable, as the signature extractor assumes them; a parameter has an
    'Arg' shape instead. *)
+let is_receiver ~(receiver : IL.name option) (base : IL.base) : bool =
+  match (base, receiver) with
+  | Var name, Some receiver -> Int.equal (IL.compare_name name receiver) 0
+  | (Var _ | VarSpecial _ | Mem _), (Some _ | None) -> false
+
 let taint_lval_of_lval (lang : Lang.t) ~(receiver : IL.name option)
     (lval : IL.lval) : T.lval option =
-  let offset () = T.offset_of_rev_IL_offset lang ~rev_offset:lval.rev_offset in
-  match (lval.base, receiver) with
-  | VarSpecial ((This | Self), _), _ ->
-      Some { T.base = T.BThis; offset = offset () }
-  | Var name, Some receiver when Int.equal (IL.compare_name name receiver) 0 ->
-      Some { T.base = T.BThis; offset = offset () }
-  | Var name, _ -> Some { T.base = T.BGlob name; offset = offset () }
-  | (VarSpecial _ | Mem _), _ -> None
+  match lval.base with
+  | VarSpecial ((This | Self), _) -> Some (T.this_lval_of_IL lang lval)
+  | Var _ when is_receiver ~receiver lval.base ->
+      Some (T.this_lval_of_IL lang lval)
+  | Var name ->
+      Some
+        {
+          T.base = T.BGlob name;
+          offset = T.offset_of_rev_IL_offset lang ~rev_offset:lval.rev_offset;
+        }
+  | VarSpecial _
+  | Mem _ ->
+      None
 
 (* [shape] is the shape of the value whose field [lval] reads, see
    [Shape.taints_of_missed_read]. A value whose polymorphic taints all refer
@@ -1293,16 +1303,14 @@ let fix_poly_taint_with_field (lang : Lang.t) ~(receiver : IL.name option)
               { lval with rev_offset = rev_offset' }
           in
           let refer_to_read_lval =
-            Taints.fold
-              (fun (b : T.guarded_taint) (acc : bool) ->
-                acc
-                &&
+            Taints.for_all
+              (fun (b : T.guarded_taint) ->
                 match (b.taint.orig, read_lval) with
                 | (T.Var l | T.Shape_var (l, _)), Some read_lval ->
                     Int.equal (T.compare_lval l read_lval) 0
                 | (T.Var _ | T.Shape_var _), None -> false
                 | (T.Src _ | T.Control), _ -> true)
-              taints true
+              taints
           in
           if refer_to_read_lval then
             `Tainted (Shape.fix_poly_taint_with_offset ~lang [ o ] taints)
@@ -1718,9 +1726,9 @@ and check_tainted_lval_aux env (lval : IL.lval) :
                          * read through a variable it is assigned to extends
                          * the same key. *)
                         let sub_shape =
-                          match (lval.base, receiver, sub_shape) with
-                          | Var name, Some receiver, S.Bot
-                            when Int.equal (IL.compare_name name receiver) 0
+                          match sub_shape with
+                          | S.Bot
+                            when is_receiver ~receiver lval.base
                                  && Int.equal
                                       (List.compare_length_with lval.rev_offset 1)
                                       0 ->
@@ -2909,11 +2917,7 @@ let check_tainted_instr env instr : Taints.t * S.shape * Lval_env.t =
            | VarSpecial (Self, _)
            | VarSpecial (This, _)
              when not (Taints.is_empty taints) ->
-               let offset =
-                 T.offset_of_rev_IL_offset env.taint_inst.lang
-                   ~rev_offset:lval.rev_offset
-               in
-               let taint_lval = { T.base = T.BThis; offset } in
+               let taint_lval = T.this_lval_of_IL env.taint_inst.lang lval in
                let effects =
                  [
                    Effect.ToLval
