@@ -1828,6 +1828,16 @@ let rec instantiate_function_signature ~(lang : Lang.t)
              m "INST_SIG:   arg[%d]: taints=%d shape=%s" i
                (Taints.cardinal taints) (show_shape shape)));
   let err_ctx () = Display_IL.string_of_exp callee in
+  let find_actual_of_param (type a) (actuals : a IL.argument list)
+      ~(combine_rest_args : a list -> (string * a) list -> a) :
+      Taint.arg -> a option =
+    find_pos_in_actual_args ~err_ctx actuals taint_sig.params
+      ~rest_leaves_trailing_args:(rest_leaves_trailing_args lang)
+      ~named_argument_binds:(Lang_config.named_argument_binds lang)
+      ~rest_collects_unbound_named_args:
+        (Lang_config.rest_collects_unbound_named_arguments lang)
+      ~combine_rest_args
+  in
   (* Resolves a parameter slot of [taint_sig] (the function being applied)
    * to the [IL.exp] actual at that position. [None] when we have no
    * concrete args for this call (e.g. signature extraction of an
@@ -1837,21 +1847,12 @@ let rec instantiate_function_signature ~(lang : Lang.t)
     match args with
     | None -> fun _ -> None
     | Some args ->
-        find_pos_in_actual_args ~err_ctx args taint_sig.params
-          ~rest_leaves_trailing_args:(rest_leaves_trailing_args lang)
-          ~named_argument_binds:(Lang_config.named_argument_binds lang)
-          ~rest_collects_unbound_named_args:
-            (Lang_config.rest_collects_unbound_named_arguments lang)
-          ~combine_rest_args:combine_rest_args_exp
+        find_actual_of_param args ~combine_rest_args:combine_rest_args_exp
   in
   (* The taint and shape of the actual that binds a parameter slot of
    * [taint_sig], under the same binding as [resolve_arg]. *)
   let actual_taints_of_param : Taint.arg -> (Taints.t * shape) option =
-    find_pos_in_actual_args ~err_ctx args_taints taint_sig.params
-      ~rest_leaves_trailing_args:(rest_leaves_trailing_args lang)
-      ~named_argument_binds:(Lang_config.named_argument_binds lang)
-      ~rest_collects_unbound_named_args:
-        (Lang_config.rest_collects_unbound_named_arguments lang)
+    find_actual_of_param args_taints
       ~combine_rest_args:combine_rest_args_taint
   in
   (* One call instantiates the same signature l-value for many effects; the
@@ -1915,11 +1916,7 @@ let rec instantiate_function_signature ~(lang : Lang.t)
                  | IL.Named (id, _) -> IL.Named (id, Some i))
         in
         let find =
-          find_pos_in_actual_args indexed taint_sig.params
-            ~rest_leaves_trailing_args:(rest_leaves_trailing_args lang)
-            ~named_argument_binds:(Lang_config.named_argument_binds lang)
-            ~rest_collects_unbound_named_args:
-              (Lang_config.rest_collects_unbound_named_arguments lang)
+          find_actual_of_param indexed
             ~combine_rest_args:(fun
                 (positional : int option list)
                 (named : (string * int option) list)

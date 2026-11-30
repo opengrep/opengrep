@@ -102,7 +102,8 @@ let max_poly_offset (lang : Lang.t) : int =
      by source/sink identity, all field-confusion FPs (at cap 1 every
      field of a depth-1-truncated struct aliases, so e.g. an int
      threshold "flows" into a filepath.Join sink). No sink location
-     gains or loses coverage. Cap 4 explodes (composition width).
+     gains or loses coverage. Raising the cap is a 4x-cost /
+     trace-precision tradeoff; cap 4 explodes (composition width).
      Go takes cap 2: a read of a field of a field, such as [r.inner.a],
      keeps its own key; at 1 it reads every field of [r.inner]. *)
   | Lang.Go -> Limits_semgrep.taint_MAX_POLY_OFFSET_DEEP_STRUCT
@@ -170,7 +171,6 @@ let is_method_offset (o : T.offset) : bool =
   | T.Oany ->
       false
 
-(* Whether the field [o] is one of the offsets [excluded]. *)
 let is_excluded (o : T.offset) (excluded : T.offset list list) : bool =
   List.exists
     (function
@@ -304,29 +304,40 @@ module Lval_set = Set.Make (struct
   let compare = T.compare_lval
 end)
 
-(* The l-values of the 'Var' taints in [taints]. *)
-let var_lvals_of_taints (taints : Taints.t) : Lval_set.t =
+let lvals_of_taints (lval_of_orig : T.orig -> T.lval option)
+    (taints : Taints.t) : Lval_set.t =
   Taints.fold
     (fun (b : T.guarded_taint) (acc : Lval_set.t) ->
-      match b.taint.orig with
-      | T.Var lval -> Lval_set.add lval acc
-      | T.Shape_var _
-      | T.Src _
-      | T.Control ->
-          acc)
+      match lval_of_orig b.taint.orig with
+      | Some (lval : T.lval) -> Lval_set.add lval acc
+      | None -> acc)
     taints Lval_set.empty
 
-(* The l-values of the 'Shape_var' taints in [taints]. *)
-let shape_var_lvals_of_taints (taints : Taints.t) : Lval_set.t =
-  Taints.fold
-    (fun (b : T.guarded_taint) (acc : Lval_set.t) ->
-      match b.taint.orig with
-      | T.Shape_var (lval, _) -> Lval_set.add lval acc
-      | T.Var _
-      | T.Src _
-      | T.Control ->
-          acc)
-    taints Lval_set.empty
+let var_lvals_of_taints : Taints.t -> Lval_set.t =
+  lvals_of_taints (function
+    | T.Var lval -> Some lval
+    | T.Shape_var _
+    | T.Src _
+    | T.Control ->
+        None)
+
+let shape_var_lvals_of_taints : Taints.t -> Lval_set.t =
+  lvals_of_taints (function
+    | T.Shape_var (lval, _) -> Some lval
+    | T.Var _
+    | T.Src _
+    | T.Control ->
+        None)
+
+let var_taints_outside (lvals : Lval_set.t) (taints : Taints.t) : Taints.t =
+  taints
+  |> Taints.filter (fun (b : T.guarded_taint) ->
+         match b.taint.orig with
+         | T.Var lval -> not (Lval_set.mem lval lvals)
+         | T.Shape_var _
+         | T.Src _
+         | T.Control ->
+             false)
 
 (* The taint of a read of [offset] that finds no cell for it in [shape], on a
  * value that carries [taints]. A value with shape 'Bot' records nothing of
@@ -343,16 +354,8 @@ let taints_of_missed_read ?(max : int option) ~(lang : Lang.t) ~(shape : shape)
   let is_method_read = List.exists is_method_offset offset in
   match shape with
   | Bot when not is_method_read ->
-      let shape_var_lvals = shape_var_lvals_of_taints taints in
       let vars_without_shape_var =
-        taints
-        |> Taints.filter (fun (b : T.guarded_taint) ->
-               match b.taint.orig with
-               | T.Var lval -> not (Lval_set.mem lval shape_var_lvals)
-               | T.Shape_var _
-               | T.Src _
-               | T.Control ->
-                   false)
+        var_taints_outside (shape_var_lvals_of_taints taints) taints
       in
       Taints.union taints
         (shape_vars_of_vars ~excluded:[] vars_without_shape_var)
@@ -1381,16 +1384,8 @@ let gather_all_taints_in_args_taints
               * l-value the argument is: the value the call returns is
               * derived from it, and its 'Shape_var' stands for the fields
               * of that l-value except those clean in [shape]. *)
-             let cell_var_lvals = var_lvals_of_taints shape_taints in
              let own_vars =
-               taints
-               |> Taints.filter (fun (b : T.guarded_taint) ->
-                      match b.taint.orig with
-                      | T.Var lval -> not (Lval_set.mem lval cell_var_lvals)
-                      | T.Shape_var _
-                      | T.Src _
-                      | T.Control ->
-                          false)
+               var_taints_outside (var_lvals_of_taints shape_taints) taints
              in
              if Taints.is_empty own_vars then Taints.union shape_taints acc
              else

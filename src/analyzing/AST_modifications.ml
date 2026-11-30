@@ -36,6 +36,13 @@ let is_php_integer_string (s : string) : bool =
   | Some (n : int64) -> String.equal (Int64.to_string n) s
   | None -> false
 
+(* PHP: The key and the value of an element of an array literal or a
+   destructuring pattern that is a pair ('G.keyval'). *)
+let php_key_value_pair (elem : G.expr) : (G.expr * G.expr) option =
+  match elem.G.e with
+  | G.Container (G.Tuple, (_, [ key; value ], _)) -> Some (key, value)
+  | _ -> None
+
 (** PHP: Check if an Array container is a keyed array literal [['k' => v]]
     whose keys are its own record fields. The PHP front end keeps the array
     form and represents each [k => v] element as a pair ('G.keyval'). Every
@@ -49,10 +56,10 @@ let rec is_php_keyed_array (lang : Lang.t) (elems : G.expr list) : bool =
   && (not (List_.null elems))
   && List.for_all
        (fun (elem : G.expr) ->
-         match elem.G.e with
-         | G.Container (G.Tuple, (_, [ key; _ ], _)) ->
+         match php_key_value_pair elem with
+         | Some ((key : G.expr), (_ : G.expr)) ->
              Option.is_some (php_field_key key)
-         | _ -> false)
+         | None -> false)
        elems
 
 (* The value of a key of a keyed array literal, as [is_php_keyed_array]
@@ -68,13 +75,8 @@ and php_field_key (key : G.expr) : [ `Int of int | `Str of string ] option =
       Some (`Str s)
   | _ -> None
 
-(** PHP: The key and value of each element of a keyed array literal. *)
 let php_keyed_array_entries (elems : G.expr list) : (G.expr * G.expr) list =
-  elems
-  |> List.filter_map (fun (elem : G.expr) ->
-         match elem.G.e with
-         | G.Container (G.Tuple, (_, [ key; value ], _)) -> Some (key, value)
-         | _ -> None)
+  List.filter_map php_key_value_pair elems
 
 (** PHP: Whether [array] is a keyed array literal with no element at [key],
     a key as [php_field_key] accepts it: the value of the literal at [key]
@@ -95,12 +97,8 @@ let php_keyed_array_lacks_key (lang : Lang.t) (array : G.expr) (key : G.expr) :
            (php_keyed_array_entries elems))
   | _ -> false
 
-(* PHP: Whether an element of an array literal or a destructuring pattern
-   is a key and a value ('G.keyval'). *)
 let is_php_key_value_pair (elem : G.expr) : bool =
-  match elem.G.e with
-  | G.Container (G.Tuple, (_, [ _; _ ], _)) -> true
-  | _ -> false
+  Option.is_some (php_key_value_pair elem)
 
 (** PHP: Check if a destructuring pattern [[k1 => p1, ...]] is keyed but
     not a keyed array literal, as when a key is computed: the value of such

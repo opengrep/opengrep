@@ -67,8 +67,15 @@ function computed_key_pattern_reads_a_record_at_the_literal_key($k) {
   sink($x);
 }
 
-function computed_key_pattern_reads_the_pair_at_its_position($k) {
+function computed_key_pattern_reads_a_record_at_the_clean_literal_key($k) {
   $rhs = ['foo' => 'fixed', 'bar' => source()];
+  [$k => $a, 'foo' => $x] = $rhs;
+  // ok: test-keyed-array-destructuring
+  sink($x);
+}
+
+function computed_key_pattern_on_pairs_held_in_a_variable($k) {
+  $rhs = [$k => source(), 'foo' => 'fixed'];
   [$k => $a, 'foo' => $x] = $rhs;
   // todook: test-keyed-array-destructuring
   sink($x);
