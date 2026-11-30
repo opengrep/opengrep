@@ -20,18 +20,13 @@ let fold_e_either
   | Some sg when G.mem_vertex sg v -> fold_e f sg v acc
   | _ -> acc
 
-let iter_succ_e_either (f : G.E.t -> unit) (g : graph)
-    ?(g_global : graph option) (v : vertex) : unit =
-  if G.mem_vertex g v then G.iter_succ_e f g v;
+(* [iter_e] is 'G.iter_succ_e' or 'G.iter_pred_e'. *)
+let iter_e_either (iter_e : (G.E.t -> unit) -> graph -> vertex -> unit)
+    (f : G.E.t -> unit) (g : graph) ?(g_global : graph option) (v : vertex)
+    : unit =
+  if G.mem_vertex g v then iter_e f g v;
   match g_global with
-  | Some sg when G.mem_vertex sg v -> G.iter_succ_e f sg v
-  | _ -> ()
-
-let iter_pred_e_either (f : G.E.t -> unit) (g : graph)
-    ?(g_global : graph option) (v : vertex) : unit =
-  if G.mem_vertex g v then G.iter_pred_e f g v;
-  match g_global with
-  | Some sg when G.mem_vertex sg v -> G.iter_pred_e f sg v
+  | Some sg when G.mem_vertex sg v -> iter_e f sg v
   | _ -> ()
 
 (* Depth-limited BFS; only [Call] edges charge the budget ([Dispatch] is
@@ -120,7 +115,7 @@ let%test "bfs_vertices: reaches a vertex via a cheaper 0-cost dispatch path" =
   Call_graph.add_edge g ~kind:Call_graph.Dispatch ~src:s ~dst:a ~call_tok:tok;
   Call_graph.add_edge g ~kind:Call_graph.Dispatch ~src:a ~dst:w ~call_tok:tok;
   Call_graph.add_edge g ~kind:Call_graph.Call ~src:w ~dst:x ~call_tok:tok;
-  let reached, _cut = bfs_vertices iter_succ_e_either G.E.dst g [ s ] 1 in
+  let reached, _cut = bfs_vertices (iter_e_either G.iter_succ_e) G.E.dst g [ s ] 1 in
   VSet.mem x reached
 
 let induced_subgraph ?(g_global : graph option) (g : graph)
@@ -166,10 +161,10 @@ let compute_seeded_subgraph ?(g_global : Call_graph.G.t option)
          first, since they are what can carry taint in or out, then their
          callees, so the helpers a companion routes through are present too. *)
       let callers, cut_callers =
-        bfs_vertices ?g_global iter_succ_e_either G.E.dst graph seeds max_depth
+        bfs_vertices ?g_global (iter_e_either G.iter_succ_e) G.E.dst graph seeds max_depth
       in
       let with_callees, cut_callees =
-        bfs_vertices ?g_global iter_pred_e_either G.E.src graph
+        bfs_vertices ?g_global (iter_e_either G.iter_pred_e) G.E.src graph
           (VSet.elements callers) max_depth
       in
       (induced_subgraph ?g_global graph with_callees, cut_callers || cut_callees)
@@ -198,11 +193,11 @@ let compute_relevant_subgraph ?(g_global : Call_graph.G.t option)
 
       (* Edges are callee -> caller; the two successor-BFSes intersect at common ancestors of sources and sinks. *)
       let from_sources, cut_sources =
-        bfs_vertices ?g_global iter_succ_e_either G.E.dst
+        bfs_vertices ?g_global (iter_e_either G.iter_succ_e) G.E.dst
           graph sources max_depth
       in
       let from_sinks, cut_sinks =
-        bfs_vertices ?g_global iter_succ_e_either G.E.dst
+        bfs_vertices ?g_global (iter_e_either G.iter_succ_e) G.E.dst
           graph sinks max_depth
       in
       let common = VSet.inter from_sources from_sinks in
@@ -258,7 +253,7 @@ let compute_relevant_subgraph ?(g_global : Call_graph.G.t option)
       let relevant = VSet.filter is_relevant common in
 
       let callee_vertices, cut_callees =
-        bfs_vertices ?g_global iter_pred_e_either G.E.src
+        bfs_vertices ?g_global (iter_e_either G.iter_pred_e) G.E.src
           graph (VSet.elements relevant) max_depth
       in
 
