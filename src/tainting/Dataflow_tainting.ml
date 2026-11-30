@@ -1257,15 +1257,15 @@ let check_orig_if_sink env ?filter_sinks orig taints shape =
   let effects = effects_of_tainted_sinks env taints sinks in
   record_effects env effects
 
-(* The polymorphic l-value that the assumed taint of [lval] refers to, for a
-   field of 'this' or 'self', of the method receiver [receiver] and of a
-   variable, as the signature extractor assumes them; a parameter has an
-   'Arg' shape instead. *)
 let is_receiver ~(receiver : IL.name option) (base : IL.base) : bool =
   match (base, receiver) with
   | Var name, Some receiver -> Int.equal (IL.compare_name name receiver) 0
   | (Var _ | VarSpecial _ | Mem _), (Some _ | None) -> false
 
+(* The polymorphic l-value that the assumed taint of [lval] refers to, for a
+   field of 'this' or 'self', of the method receiver [receiver] and of a
+   variable, as the signature extractor assumes them; a parameter has an
+   'Arg' shape instead. *)
 let taint_lval_of_lval (lang : Lang.t) ~(receiver : IL.name option)
     (lval : IL.lval) : T.lval option =
   match lval.base with

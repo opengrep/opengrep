@@ -91,15 +91,7 @@ let mk_method_property_assumptions (properties : G.expr list)
          (* Use AST_to_IL to convert the expression to an IL lval *)
          let il_lval = AST_to_IL.lval lang prop_expr in
          (* Convert to Taint lval - these are this.x/self.y so use BThis base *)
-         let taint_lval =
-           match il_lval.base with
-           | VarSpecial (This, _)
-           | VarSpecial (Self, _) ->
-               Taint.this_lval_of_IL lang il_lval
-           | _ ->
-               (* Fallback for other cases *)
-               Taint.this_lval_of_IL lang il_lval
-         in
+         let taint_lval = Taint.this_lval_of_IL lang il_lval in
          let generic_taint = Taint.{ orig = Var taint_lval; tokens = Taint_trace.Nil } in
          let taint_set = Taint.Taint_set.singleton generic_taint in
          (* The property is the l-value its taint refers to. *)

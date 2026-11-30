@@ -1043,13 +1043,6 @@ let substitute_free_fetches (param_refs : (IL.name * int) list)
   in
   walk cond
 
-(* Substitute the parameters of the function being applied (carried by
- * [inst_var]) into the effects of a nested [Signature.t] that appears
- * inside a [Fun] shape. Bound [BArg]s — those referring to [sig_]'s own
- * parameters — are kept verbatim and will be resolved when [sig_] is
- * itself applied later. Free [BArg]s that match the outer function's
- * parameters are substituted; free [BArg]s that match neither are kept
- * verbatim (they name a yet-deeper enclosing scope). *)
 (* The shape of 'Arg (base, offsets)' at a call: the shapes that [inst_var]
    gives its paths, unified. A path that it does not resolve stays an 'Arg',
    after [unresolved]. *)
@@ -1072,6 +1065,13 @@ let instantiate_arg_shape ~(lang : Lang.t) (inst_var : inst_var)
           Shape.unify_shape ~lang acc (resolve_offset off))
         (resolve_offset first) rest
 
+(* Substitute the parameters of the function being applied (carried by
+ * [inst_var]) into the effects of a nested [Signature.t] that appears
+ * inside a [Fun] shape. Bound [BArg]s — those referring to [sig_]'s own
+ * parameters — are kept verbatim and will be resolved when [sig_] is
+ * itself applied later. Free [BArg]s that match the outer function's
+ * parameters are substituted; free [BArg]s that match neither are kept
+ * verbatim (they name a yet-deeper enclosing scope). *)
 let rec substitute_in_sig ~lang (inst_var : inst_var) (inst_trace : inst_trace)
     (sig_ : Signature.t) : Signature.t =
   (* A [Taint.arg] is bound in [sig_] iff its (name, index) names a slot

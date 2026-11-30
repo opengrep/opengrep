@@ -172,20 +172,27 @@ let is_method_offset (o : T.offset) : bool =
       false
 
 let is_excluded (o : T.offset) (excluded : T.offset list list) : bool =
-  List.exists
-    (function
-      | [ o' ] -> Int.equal (T.compare_offset o o') 0
-      | _ -> false)
-    excluded
+  match excluded with
+  | [] -> false
+  | _ :: _ ->
+      List.exists
+        (function
+          | [ o' ] -> Int.equal (T.compare_offset o o') 0
+          | _ -> false)
+        excluded
 
 (* The offsets of [excluded] under the field [o], relative to it. *)
 let excluded_under (o : T.offset) (excluded : T.offset list list) :
     T.offset list list =
-  excluded
-  |> List.filter_map (function
-       | o' :: (_ :: _ as rest) when Int.equal (T.compare_offset o o') 0 ->
-           Some rest
-       | _ -> None)
+  match excluded with
+  | [] -> []
+  | _ :: _ ->
+      excluded
+      |> List.filter_map (function
+           | o' :: (_ :: _ as rest) when Int.equal (T.compare_offset o o') 0
+             ->
+               Some rest
+           | _ -> None)
 
 let fix_poly_taint_with_offset ?(max : int option) ~(lang : Lang.t) offset
     taints =
@@ -836,20 +843,14 @@ and gather_taints_in_shape_acc ~(excluded : T.offset list list) acc = function
       acc
 
 and gather_taints_in_obj_acc ~(excluded : T.offset list list) acc obj =
-  match excluded with
-  | [] ->
-      Fields.fold
-        (fun _ o_cell acc -> gather_taints_in_cell_acc ~excluded:[] acc o_cell)
-        obj acc
-  | _ :: _ ->
-      Fields.fold
-        (fun (o : T.offset) o_cell acc ->
-          if is_excluded o excluded then acc
-          else
-            gather_taints_in_cell_acc
-              ~excluded:(excluded_under o excluded)
-              acc o_cell)
-        obj acc
+  Fields.fold
+    (fun (o : T.offset) o_cell acc ->
+      if is_excluded o excluded then acc
+      else
+        gather_taints_in_cell_acc
+          ~excluded:(excluded_under o excluded)
+          acc o_cell)
+    obj acc
 
 let gather_all_taints_in_cell =
   gather_taints_in_cell_acc ~excluded:[] Taints.empty
