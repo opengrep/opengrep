@@ -46,11 +46,10 @@ let php_key_value_pair (elem : G.expr) : (G.expr * G.expr) option =
 (** PHP: Check if an Array container is a keyed array literal [['k' => v]]
     whose keys are its own record fields. The PHP front end keeps the array
     form and represents each [k => v] element as a pair ('G.keyval'). Every
-    key must be an integer literal in the native range, or a string literal
-    without an escape sequence that PHP does not cast to an integer: the front
-    end keeps the text of a string, so an escaped key's value is not its text,
-    and a computed, constant, boolean, null or float key can equal another key
-    of the literal at run time. *)
+    key must be a literal whose value as a key [php_field_key] gives: the
+    front end keeps the text of a string, so an escaped key's value is not its
+    text, and a computed or constant key can equal another key of the literal
+    at run time. *)
 let rec is_php_keyed_array (lang : Lang.t) (elems : G.expr list) : bool =
   Lang.equal lang Lang.Php
   && (not (List_.null elems))
@@ -63,16 +62,27 @@ let rec is_php_keyed_array (lang : Lang.t) (elems : G.expr list) : bool =
        elems
 
 (* The value of a key of a keyed array literal, as [is_php_keyed_array]
-   accepts it. *)
+   accepts it. PHP casts an integer string, a boolean and a float to an
+   integer, and null to the empty string. *)
 and php_field_key (key : G.expr) : [ `Int of int | `Str of string ] option =
+  let native_int (n : int64) : [ `Int of int | `Str of string ] option =
+    if
+      Int64.compare n (Int64.of_int min_int) >= 0
+      && Int64.compare n (Int64.of_int max_int) <= 0
+    then Some (`Int (Int64.to_int n))
+    else None
+  in
   match key.G.e with
-  | G.L (G.Int (Some (n : int64), _))
-    when Int64.compare n (Int64.of_int min_int) >= 0
-         && Int64.compare n (Int64.of_int max_int) <= 0 ->
-      Some (`Int (Int64.to_int n))
-  | G.L (G.String (_, (s, _), _))
-    when (not (String.contains s '\\')) && not (is_php_integer_string s) ->
-      Some (`Str s)
+  | G.L (G.Int (Some (n : int64), _)) -> native_int n
+  | G.L (G.String (_, (s, _), _)) when not (String.contains s '\\') ->
+      if is_php_integer_string s then
+        Option.bind (Int64.of_string_opt s) native_int
+      else Some (`Str s)
+  | G.L (G.Bool (b, _)) -> Some (`Int (Bool.to_int b))
+  | G.L (G.Null _) -> Some (`Str "")
+  | G.L (G.Float (Some (f : float), _))
+    when Float.is_finite f && Float.abs f < Float.of_int max_int ->
+      Some (`Int (Float.to_int f))
   | _ -> None
 
 let php_keyed_array_entries (elems : G.expr list) : (G.expr * G.expr) list =
@@ -117,6 +127,11 @@ let is_php_array_of_pairs (lang : Lang.t) (elems : G.expr list) : bool =
   Lang.equal lang Lang.Php
   && (not (List_.null elems))
   && List.for_all is_php_key_value_pair elems
+
+(* PHP: The value of [key] as a key, when [php_field_key] gives it. *)
+let php_key_value (lang : Lang.t) (key : G.expr) :
+    [ `Int of int | `Str of string ] option =
+  if Lang.equal lang Lang.Php then php_field_key key else None
 
 (* PHP: Whether [key] is a literal that [php_field_key] rejects: its value
    as a key is not the value of the literal. *)

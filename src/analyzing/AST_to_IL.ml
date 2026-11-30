@@ -549,7 +549,11 @@ let rec lval env eorig : stmts * lval =
   | G.ArrayAccess (e1orig, (_, e2orig, _)) ->
       let tok = G.fake "[]" in
       let ss_lv, lv1 = nested_lval env tok e1orig in
-      let ss_e2, e2 = expr env e2orig in
+      let ss_e2, e2 =
+        match php_key_literal env e2orig with
+        | Some (key_exp : exp) -> ([], key_exp)
+        | None -> expr env e2orig
+      in
       let offset' = { o = Index e2; oorig = SameAs eorig } in
       (ss_lv @ ss_e2, { lv1 with rev_offset = offset' :: lv1.rev_offset })
   (* PHP's array-append shorthand '$x[] = e', treated as an assignment to the
@@ -1388,19 +1392,37 @@ and index_read (rhs_var : name) (key_exp : exp) (target : G.expr) : exp =
        { base = Var rhs_var; rev_offset = [ { o = Index key_exp; oorig = NoOrig } ] })
     (related_exp target)
 
-(* The key of an element of a PHP array literal or pattern. A literal that
-   'AST_modifications.php_field_key' rejects is held in a variable: the
-   key is then not that literal, whose value PHP casts or unescapes. *)
-and php_array_key env (key : G.expr) : stmts * exp =
-  let key_ss, key_exp = expr env key in
-  if AST_modifications.is_php_literal_key_without_field env.lang key then
-    let aux_ss, _, key_lval =
-      aux_var ~force:true env
-        (AST_generic_helpers.first_info_of_any (G.E key))
-        key_exp
-    in
-    (key_ss @ aux_ss, mk_e (Fetch key_lval) (related_exp key))
-  else (key_ss, key_exp)
+(* The literal that a PHP key is, when 'AST_modifications.php_field_key'
+   gives its value: PHP casts the key ['1'] to the integer 1. *)
+and php_key_literal env (key : G.expr) : exp option =
+  AST_modifications.php_key_value env.lang key
+  |> Option.map (fun (value : [ `Int of int | `Str of string ]) ->
+         let literal =
+           match value with
+           | `Int n -> G.Int (Parsed_int.of_int n)
+           | `Str s ->
+               G.String
+                 (Tok.unsafe_fake_bracket
+                    (s, AST_generic_helpers.first_info_of_any (G.E key)))
+         in
+         mk_e (Literal literal) (SameAs key))
+
+(* The key of an element of an array literal or of a PHP pattern. A PHP
+   literal that 'AST_modifications.php_field_key' rejects is held in a
+   variable: the key is then not that literal, whose value PHP unescapes. *)
+and array_key env (key : G.expr) : stmts * exp =
+  match php_key_literal env key with
+  | Some (key_exp : exp) -> ([], key_exp)
+  | None ->
+      let key_ss, key_exp = expr env key in
+      if AST_modifications.is_php_literal_key_without_field env.lang key then
+        let aux_ss, _, key_lval =
+          aux_var ~force:true env
+            (AST_generic_helpers.first_info_of_any (G.E key))
+            key_exp
+        in
+        (key_ss @ aux_ss, mk_e (Fetch key_lval) (related_exp key))
+      else (key_ss, key_exp)
 
 (* The assignment of [element] to [target]. A PHP pattern that has a key
    takes [element_literal], the expression of the literal that [element] is
@@ -1452,7 +1474,7 @@ and php_destructure env (lhs : G.expr) (elems : G.expr list) (tok : Tok.t)
        *   tmp = RHS; p1 = tmp[k1]; ...; pN = tmp[kN] *)
       AST_modifications.php_keyed_array_entries elems
       |> List.concat_map (fun ((key, target) : G.expr * G.expr) ->
-             let key_ss, key_exp = php_array_key env key in
+             let key_ss, key_exp = array_key env key in
              key_ss @ assign_element_at_key key key_exp target)
     else
       (* PHP positional destructure [p0, p1, ...] = RHS with a keyed pattern
@@ -3782,7 +3804,7 @@ and dict env (_, orig_entries, _) orig : stmts * exp =
     with
     | Some ke -> (ss_v, Entry (ke, ve))
     | None ->
-        let ss_k, ke = php_array_key env korig in
+        let ss_k, ke = array_key env korig in
         (ss_k @ ss_v, Entry (ke, ve))
   in
   let results =

@@ -715,30 +715,70 @@ let tuple_like_obj taints_and_shapes : shape =
   (* See INVARIANT(cell) *)
   if Fields.is_empty obj then Bot else Obj obj
 
+(* The offset of an entry of a dict literal at the key [e]: the value of a
+   literal, or of a variable or an attribute that constant propagation gives
+   one; 'Oany' for another key. *)
+let offset_of_entry_key (e : IL.exp) : T.offset =
+  let offset_of_literal (literal : G.literal) : T.offset =
+    match literal with
+    | G.Int pi -> (
+        match Parsed_int.to_int_opt pi with
+        | None -> T.Oany
+        | Some i -> T.Oint i)
+    | G.String (_, (s, _), _) -> Ostr s
+    | G.Atom (_, (s, _)) -> Ostr s
+    | __else__ -> T.Oany
+  in
+  match e.IL.e with
+  | Literal literal -> offset_of_literal literal
+  | Fetch { base = Var (name : IL.name); rev_offset = [] }
+  | Fetch { rev_offset = { o = Dot (name : IL.name); _ } :: _; _ } -> (
+      match !(name.id_info.id_svalue) with
+      | Some (G.Lit literal) -> offset_of_literal literal
+      | Some (G.Cst _ | G.Sym _ | G.NotCst)
+      | None ->
+          T.Oany)
+  | __else__ -> T.Oany
+
+(* The variable that the key of an entry at 'Oany' is: two entries at one
+   variable write one key. *)
+let variable_of_unknown_key (e : IL.exp) : IL.name option =
+  match (offset_of_entry_key e, e.IL.e) with
+  | T.Oany, Fetch { base = Var (name : IL.name); rev_offset = [] } -> Some name
+  | __else__ -> None
+
+(* A dict literal is the dict of its entries written in order. An entry at
+   an unknown key, 'Oany', joins the cell of every key written before it, as
+   a write through 'Oany' does, unless a later entry is at the same
+   variable: that one overwrites it. *)
 let record_or_dict_like_obj ~lang taints_and_shapes : shape =
+  let _later_variables, entries =
+    List.fold_right
+      (fun field ((later : IL.NameSet.t), entries) ->
+        match field with
+        | `Entry ((e : IL.exp), _, _) -> (
+            match variable_of_unknown_key e with
+            | Some (name : IL.name) when IL.NameSet.mem name later ->
+                (later, entries)
+            | Some (name : IL.name) ->
+                (IL.NameSet.add name later, field :: entries)
+            | None -> (later, field :: entries))
+        | `Field _
+        | `Spread _ ->
+            (later, field :: entries))
+      taints_and_shapes
+      (IL.NameSet.empty, [])
+  in
   let obj =
-    taints_and_shapes
+    entries
     |> List.fold_left
          (fun obj field ->
            match field with
            | `Field (name, taints, shape) ->
                add_field_to_obj_check_invariant obj (T.Ofld name) taints shape
-           | `Entry (e, taints, shape) ->
-               let offset =
-                 match e.IL.e with
-                 | Literal (Int pi) -> (
-                     match Parsed_int.to_int_opt pi with
-                     | None -> T.Oany
-                     | Some i -> T.Oint i)
-                 | Literal (String (_, (s, _), _)) -> Ostr s
-                 | Literal (Atom (_, (s, _))) -> Ostr s
-                 | __else__ -> T.Oany
-               in
-               (match offset with
+           | `Entry (e, taints, shape) -> (
+               match offset_of_entry_key e with
                | T.Oany ->
-                   (* The entry may write any key: as a write through
-                    * 'Oany' does, it joins the cell of every key written
-                    * before it. *)
                    let entry = field_cell taints shape in
                    obj
                    |> Fields.map (fun (cell : cell) ->
@@ -746,10 +786,7 @@ let record_or_dict_like_obj ~lang taints_and_shapes : shape =
                    |> Fields.update T.Oany (function
                         | Some (cell : cell) -> Some cell
                         | None -> Some entry)
-               | T.Ofld _
-               | T.Oint _
-               | T.Ostr _
-               | T.Oslice _ ->
+               | (T.Ofld _ | T.Oint _ | T.Ostr _ | T.Oslice _) as offset ->
                    add_field_to_obj_check_invariant obj offset taints shape)
            | `Spread shape -> (
                match shape with
