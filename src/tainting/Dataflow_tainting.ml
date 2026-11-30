@@ -94,9 +94,6 @@ type func = {
   param_sids : G.SId.t list;
       (** [sid]s of [il_params], precomputed for the call-effect
           [ToLval] consumer's bound-vs-free check. *)
-  receiver : IL.name option;
-      (** The method receiver, 'this' under another name: that of the method
-          analysed, or of the method that encloses a lambda. *)
   best_matches : TM.Best_matches.t;
       (** Best matches for the taint sources/etc, see 'Taint_spec_match'. *)
   used_lambdas : IL.NameSet.t;
@@ -377,18 +374,6 @@ let mk_param_sids (params : IL.param list) : G.SId.t list =
     (fun p ->
       Option.map (fun (n : IL.name) -> n.IL.sid) (IL_helpers.pname_of_param p))
     params
-
-let receiver_of_params (params : IL.param list) : IL.name option =
-  params
-  |> List.find_map (function
-       | IL.ParamReceiver { pname; _ } -> Some pname
-       | IL.Param _
-       | IL.ParamRest _
-       | IL.ParamKwd _
-       | IL.ParamContext _
-       | IL.ParamPattern _
-       | IL.ParamFixme ->
-           None)
 
 let unify_mvars_sets env mvars1 mvars2 =
   let xs =
@@ -1257,21 +1242,43 @@ let check_orig_if_sink env ?filter_sinks orig taints shape =
   let effects = effects_of_tainted_sinks env taints sinks in
   record_effects env effects
 
-let is_receiver ~(receiver : IL.name option) (base : IL.base) : bool =
-  match (base, receiver) with
-  | Var name, Some receiver -> Int.equal (IL.compare_name name receiver) 0
-  | (Var _ | VarSpecial _ | Mem _), (Some _ | None) -> false
+(* Whether a value that carries [xtaint] is 'this': it carries the taint of
+   'this' itself, as the signature extractor assumes of a method receiver and
+   as a copy of the receiver does, and no 'Shape_var', which a value derived
+   from 'this' carries. *)
+let is_this (xtaint : Xtaint.t_or_sanitized) : bool =
+  match xtaint with
+  | `Tainted taints ->
+      Taints.exists
+        (fun (b : T.guarded_taint) ->
+          match b.taint.orig with
+          | T.Var { base = T.BThis; offset = [] } -> true
+          | T.Var _
+          | T.Shape_var _
+          | T.Src _
+          | T.Control ->
+              false)
+        taints
+      && Taints.for_all
+           (fun (b : T.guarded_taint) ->
+             match b.taint.orig with
+             | T.Shape_var _ -> false
+             | T.Var _
+             | T.Src _
+             | T.Control ->
+                 true)
+           taints
+  | `Sanitized
+  | `Clean
+  | `None ->
+      false
 
 (* The polymorphic l-value that the assumed taint of [lval] refers to, for a
-   field of 'this' or 'self', of the method receiver [receiver] and of a
-   variable, as the signature extractor assumes them; a parameter has an
-   'Arg' shape instead. *)
-let taint_lval_of_lval (lang : Lang.t) ~(receiver : IL.name option)
-    (lval : IL.lval) : T.lval option =
+   field of 'this' or 'self' and of a variable, as the signature extractor
+   assumes them; a parameter has an 'Arg' shape instead. *)
+let taint_lval_of_lval (lang : Lang.t) (lval : IL.lval) : T.lval option =
   match lval.base with
   | VarSpecial ((This | Self), _) -> Some (T.this_lval_of_IL lang lval)
-  | Var _ when is_receiver ~receiver lval.base ->
-      Some (T.this_lval_of_IL lang lval)
   | Var name ->
       Some
         {
@@ -1286,9 +1293,9 @@ let taint_lval_of_lval (lang : Lang.t) ~(receiver : IL.name option)
    [Shape.taints_of_missed_read]. A value whose polymorphic taints all refer
    to the l-value read is that l-value, whatever its shape, and the read
    extends them. *)
-let fix_poly_taint_with_field (lang : Lang.t) ~(receiver : IL.name option)
-    ~(shape : S.shape) (lval : IL.lval) (xtaint : Xtaint.t_or_sanitized) :
-    Xtaint.t_or_sanitized =
+let fix_poly_taint_with_field (lang : Lang.t) ~(shape : S.shape)
+    (lval : IL.lval) (xtaint : Xtaint.t_or_sanitized) : Xtaint.t_or_sanitized
+    =
   match xtaint with
   | `Sanitized
   | `Clean
@@ -1299,8 +1306,9 @@ let fix_poly_taint_with_field (lang : Lang.t) ~(receiver : IL.name option)
       | o :: rev_offset' ->
           let o = T.offset_of_IL lang o in
           let read_lval =
-            taint_lval_of_lval lang ~receiver
-              { lval with rev_offset = rev_offset' }
+            if List_.null rev_offset' && is_this xtaint then
+              Some { T.base = T.BThis; offset = [] }
+            else taint_lval_of_lval lang { lval with rev_offset = rev_offset' }
           in
           let refer_to_read_lval =
             Taints.for_all
@@ -1705,9 +1713,8 @@ and check_tainted_lval_aux env (lval : IL.lval) :
                    * taint with its 'Shape_var' beside it, see
                    * 'Shape.taints_of_missed_read'.
                    *)
-                  let receiver = env.func.receiver in
                   let xtaint' =
-                    fix_poly_taint_with_field env.taint_inst.lang ~receiver
+                    fix_poly_taint_with_field env.taint_inst.lang
                       ~shape:sub_shape lval sub_xtaint
                   in
                   let shape =
@@ -1721,14 +1728,13 @@ and check_tainted_lval_aux env (lval : IL.lval) :
                           | `None ->
                               Taints.empty
                         in
-                        (* The method receiver is 'this' under another name:
-                         * a field read on it gets the shape of 'this', so a
-                         * read through a variable it is assigned to extends
-                         * the same key. *)
+                        (* A field read on 'this' under another name gets the
+                         * shape of 'this', so a read through a variable it
+                         * is assigned to extends the same key. *)
                         let sub_shape =
                           match sub_shape with
                           | S.Bot
-                            when is_receiver ~receiver lval.base
+                            when is_this sub_xtaint
                                  && Int.equal
                                       (List.compare_length_with lval.rev_offset 1)
                                       0 ->
@@ -3982,7 +3988,6 @@ and (fixpoint :
       sig_params = Signature.of_IL_params fun_cfg.params;
       il_params = fun_cfg.params;
       param_sids = mk_param_sids fun_cfg.params;
-      receiver = receiver_of_params fun_cfg.params;
       best_matches;
       used_lambdas;
     }
@@ -4233,10 +4238,6 @@ and (fixpoint :
                          Signature.of_IL_params lambda_cfg.params;
                        il_params = lambda_cfg.params;
                        param_sids = mk_param_sids lambda_cfg.params;
-                       receiver =
-                         (match receiver_of_params lambda_cfg.params with
-                         | Some receiver -> Some receiver
-                         | None -> func.receiver);
                        best_matches = lambda_best_matches;
                        used_lambdas = IL.NameSet.empty;
                      }

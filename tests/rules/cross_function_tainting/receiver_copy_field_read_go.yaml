@@ -1,0 +1,12 @@
+rules:
+  - id: receiver-copy-field-read
+    mode: taint
+    languages:
+      - go
+    message: |
+      Taint of a field read on a copy of the receiver
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)
+    severity: ERROR
