@@ -86,3 +86,27 @@ function computed_key_pattern_on_pairs_in_another_order($k) {
   // todoruleid: test-keyed-array-destructuring
   sink($x);
 }
+
+function computed_key_pattern_inside_a_keyed_pattern($j) {
+  ['a' => [$j => $b, 'foo' => $x]] = ['a' => [$j => 'fixed', 'foo' => source()]];
+  // ruleid: test-keyed-array-destructuring
+  sink($x);
+}
+
+function computed_key_pattern_inside_a_keyed_pattern_clean($j) {
+  ['a' => [$j => $b, 'foo' => $x]] = ['a' => [$j => source(), 'foo' => 'fixed']];
+  // ok: test-keyed-array-destructuring
+  sink($x);
+}
+
+function computed_key_pattern_inside_a_computed_key_pattern($k, $j) {
+  [$k => [$j => $b, 'foo' => $x], 'bar' => $c] = [$k => [$j => 'fixed', 'foo' => source()], 'bar' => 'fixed'];
+  // ruleid: test-keyed-array-destructuring
+  sink($x);
+}
+
+function computed_key_pattern_inside_a_computed_key_pattern_clean($k, $j) {
+  [$k => [$j => $b, 'foo' => $x], 'bar' => $c] = [$k => [$j => source(), 'foo' => 'fixed'], 'bar' => 'fixed'];
+  // ok: test-keyed-array-destructuring
+  sink($x);
+}

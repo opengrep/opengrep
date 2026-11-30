@@ -1,0 +1,12 @@
+rules:
+  - id: closure-returns-receiver-field
+    mode: taint
+    languages:
+      - go
+    message: |
+      Taint of a receiver field that a closure returns
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)
+    severity: ERROR
