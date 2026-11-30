@@ -549,11 +549,7 @@ let rec lval env eorig : stmts * lval =
   | G.ArrayAccess (e1orig, (_, e2orig, _)) ->
       let tok = G.fake "[]" in
       let ss_lv, lv1 = nested_lval env tok e1orig in
-      let ss_e2, e2 =
-        match php_key_literal env e2orig with
-        | Some (key_exp : exp) -> ([], key_exp)
-        | None -> expr env e2orig
-      in
+      let ss_e2, e2 = expr env e2orig in
       let offset' = { o = Index e2; oorig = SameAs eorig } in
       (ss_lv @ ss_e2, { lv1 with rev_offset = offset' :: lv1.rev_offset })
   (* PHP's array-append shorthand '$x[] = e', treated as an assignment to the
@@ -1392,8 +1388,10 @@ and index_read (rhs_var : name) (key_exp : exp) (target : G.expr) : exp =
        { base = Var rhs_var; rev_offset = [ { o = Index key_exp; oorig = NoOrig } ] })
     (related_exp target)
 
-(* The literal that a PHP key is, when 'AST_modifications.php_field_key'
-   gives its value: PHP casts the key ['1'] to the integer 1. *)
+(* The literal that a key of a PHP array literal or pattern is, when
+   'AST_modifications.php_field_key' gives its value: PHP casts the key
+   ['1'] of an array to the integer 1. An index expression keeps its key:
+   its receiver can be an object that receives the offset as written. *)
 and php_key_literal env (key : G.expr) : exp option =
   AST_modifications.php_key_value env.lang key
   |> Option.map (fun (value : [ `Int of int | `Str of string ]) ->
