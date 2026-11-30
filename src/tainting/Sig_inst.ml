@@ -1786,7 +1786,7 @@ module Sig_lval_tbl = Hashtbl.Make (struct
       | T.BArg { name; index } -> Hashtbl.hash (name, index)
     in
     List.fold_left
-      (fun (h : int) (o : T.offset) -> (h * 31) + hash_offset o)
+      (fun (h : int) (o : T.offset) -> Hashtbl.seeded_hash h (hash_offset o))
       hash_base l.offset
 end)
 
