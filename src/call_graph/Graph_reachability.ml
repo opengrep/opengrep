@@ -10,22 +10,14 @@ let mem_vertex_either (g : graph) ?(g_global : graph option) (v : vertex)
   G.mem_vertex g v ||
   (match g_global with Some sg -> G.mem_vertex sg v | None -> false)
 
-let fold_pred_e_either (f : G.E.t -> 'a -> 'a) (g : graph)
-    ?(g_global : graph option) (v : vertex) (init : 'a) : 'a =
-  let acc =
-    if G.mem_vertex g v then G.fold_pred_e f g v init else init
-  in
+(* [fold_e] is 'G.fold_pred_e' or 'G.fold_succ_e'. *)
+let fold_e_either
+    (fold_e : (G.E.t -> 'a -> 'a) -> graph -> vertex -> 'a -> 'a)
+    (f : G.E.t -> 'a -> 'a) (g : graph) ?(g_global : graph option)
+    (v : vertex) (init : 'a) : 'a =
+  let acc = if G.mem_vertex g v then fold_e f g v init else init in
   match g_global with
-  | Some sg when G.mem_vertex sg v -> G.fold_pred_e f sg v acc
-  | _ -> acc
-
-let fold_succ_e_either (f : G.E.t -> 'a -> 'a) (g : graph)
-    ?(g_global : graph option) (v : vertex) (init : 'a) : 'a =
-  let acc =
-    if G.mem_vertex g v then G.fold_succ_e f g v init else init
-  in
-  match g_global with
-  | Some sg when G.mem_vertex sg v -> G.fold_succ_e f sg v acc
+  | Some sg when G.mem_vertex sg v -> fold_e f sg v acc
   | _ -> acc
 
 let iter_succ_e_either (f : G.E.t -> unit) (g : graph)
@@ -107,6 +99,9 @@ let bfs_vertices ?(g_global : graph option)
   in
   (!visited, cut)
 
+let test_vertex (name : string) : vertex =
+  Function_id.of_string_and_tok name (Tok.unsafe_fake_tok "")
+
 let%test "bfs_vertices: reaches a vertex via a cheaper 0-cost dispatch path" =
   (* Edges (kind): S -Call-> W, S -Dispatch-> A, A -Dispatch-> W, W -Call-> X.
      Only [Call] edges charge the budget, so the true cost of X is
@@ -116,8 +111,10 @@ let%test "bfs_vertices: reaches a vertex via a cheaper 0-cost dispatch path" =
      prunes W->X at the budget, wrongly dropping X. *)
   let g = G.create () in
   let tok = Tok.unsafe_fake_tok "" in
-  let mk name = Function_id.of_string_and_tok name tok in
-  let s = mk "S" and w = mk "W" and a = mk "A" and x = mk "X" in
+  let s = test_vertex "S"
+  and w = test_vertex "W"
+  and a = test_vertex "A"
+  and x = test_vertex "X" in
   List.iter (G.add_vertex g) [ s; w; a; x ];
   Call_graph.add_edge g ~kind:Call_graph.Call ~src:s ~dst:w ~call_tok:tok;
   Call_graph.add_edge g ~kind:Call_graph.Dispatch ~src:s ~dst:a ~call_tok:tok;
@@ -222,7 +219,7 @@ let compute_relevant_subgraph ?(g_global : Call_graph.G.t option)
            not pull its implementations and their callees into the
            subgraph. *)
         (let call_preds, dispatch_preds =
-           fold_pred_e_either
+           fold_e_either G.fold_pred_e
              (fun (e : G.E.t) ((calls, dispatches) : vertex list * vertex list) ->
                match (G.E.label e).Call_graph.kind with
                | Call_graph.Call -> (G.E.src e :: calls, dispatches)
@@ -230,7 +227,7 @@ let compute_relevant_subgraph ?(g_global : Call_graph.G.t option)
              graph ?g_global v ([], [])
          in
          let rec has_caller (visited : VSet.t) (u : vertex) : bool =
-           fold_succ_e_either
+           fold_e_either G.fold_succ_e
              (fun (e : G.E.t) (found : bool) ->
                found
                ||
@@ -317,8 +314,10 @@ let compute_relevant_subgraph ?(g_global : Call_graph.G.t option)
 let interface_with_three_implementations () =
   let g = G.create () in
   let tok = Tok.unsafe_fake_tok "" in
-  let mk (name : string) = Function_id.of_string_and_tok name tok in
-  let a = mk "A" and b = mk "B" and d = mk "D" and i = mk "I" in
+  let a = test_vertex "A"
+  and b = test_vertex "B"
+  and d = test_vertex "D"
+  and i = test_vertex "I" in
   List.iter (G.add_vertex g) [ a; b; d; i ];
   List.iter
     (fun (impl : vertex) ->
@@ -350,9 +349,11 @@ let%test "compute_relevant_subgraph: a caller of the parent interface links \
           the implementations of a sub-interface" =
   let g = G.create () in
   let tok = Tok.unsafe_fake_tok "" in
-  let mk (name : string) = Function_id.of_string_and_tok name tok in
-  let src = mk "Src" and snk = mk "Snk" and mid = mk "Mid" and top = mk "Top"
-  and x = mk "X" in
+  let src = test_vertex "Src"
+  and snk = test_vertex "Snk"
+  and mid = test_vertex "Mid"
+  and top = test_vertex "Top"
+  and x = test_vertex "X" in
   List.iter (G.add_vertex g) [ src; snk; mid; top; x ];
   List.iter
     (fun ((impl : vertex), (iface : vertex)) ->
