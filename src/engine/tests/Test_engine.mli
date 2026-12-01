@@ -14,12 +14,6 @@ val make_tests :
   Fpath.t list ->
   Testo.t list
 
-(* For Pro tests *)
-val collect_tests :
-  ?get_xlang:(Fpath.t -> Rule.rules -> Xlang.t) ->
-  Fpath.t list (* roots *) ->
-  (Fpath.t (* rule file *) * Fpath.t (* target file *) * Xlang.t) list
-
 (* helpers used in Test_subcommand.ml
  * TODO? Move in Rule_tests.mli?
  *)
