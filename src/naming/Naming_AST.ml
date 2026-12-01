@@ -229,26 +229,28 @@ let find_in_scope_where (ns : namespace_hash) (s : string)
     (p : scope_info -> bool) (xs : scope) : scope_info option =
   find_entry s p (entries_of ns xs)
 
+(* The binding of [s] in the first namespace of [group] that has one in [xs],
+   with that namespace. *)
 let find_in_scope (group : namespace_hash list) (s : string) (xs : scope) :
-    scope_info option =
+    (namespace_hash * scope_info) option =
+  let find (ns : namespace_hash) : (namespace_hash * scope_info) option =
+    find_in_scope_where ns s (fun _ -> true) xs
+    |> Option.map (fun (res : scope_info) -> (ns, res))
+  in
   match group with
-  | [ ns ] -> find_in_scope_where ns s (fun _ -> true) xs
-  | _ ->
-      List.find_map
-        (fun (ns : namespace_hash) ->
-          find_in_scope_where ns s (fun _ -> true) xs)
-        group
+  | [ ns ] -> find ns
+  | _ -> List.find_map find group
 
 let rec lookup_group ~(class_attr : bool) (group : namespace_hash list)
-    (s : string) (xxs : scope list) : scope_info option =
+    (s : string) (xxs : scope list) : (namespace_hash * scope_info) option =
   match xxs with
   | [] -> None
   | xs :: xxs -> (
       match find_in_scope group s xs with
       | None -> lookup_group ~class_attr group s xxs
-      | Some res when class_attr -> (
+      | Some ((_, res) as found) when class_attr -> (
           match res.entname with
-          | EnclosedVar, _ -> Some res
+          | EnclosedVar, _ -> Some found
           (* If we are looking for a class attribute, and we encounter something
            * else, e.g. a 'Parameter', then we should keep looking. This happens
            * e.g. in this situation:
@@ -262,10 +264,10 @@ let rec lookup_group ~(class_attr : bool) (group : namespace_hash list)
            *     }
            *)
           | __else__ -> lookup_group ~class_attr group s xxs)
-      | Some res -> Some res)
+      | Some found -> Some found)
 
 let lookup_groups ~(class_attr : bool) (groups : namespace_hash list list)
-    (s : string) (xxs : scope list) : scope_info option =
+    (s : string) (xxs : scope list) : (namespace_hash * scope_info) option =
   List.find_map
     (fun (group : namespace_hash list) -> lookup_group ~class_attr group s xxs)
     groups
@@ -273,7 +275,7 @@ let lookup_groups ~(class_attr : bool) (groups : namespace_hash list list)
 (* see also lookup_scope_opt below taking as a parameter the environment *)
 let lookup (ns : namespace_hash) (s : string) (xxs : scope list) :
     scope_info option =
-  lookup_group ~class_attr:false [ ns ] s xxs
+  lookup_group ~class_attr:false [ ns ] s xxs |> Option.map snd
 
 (* for Python, PHP *)
 let lookup_global_scope (ns : namespace_hash) ((s, _) : ident)
@@ -330,6 +332,30 @@ type namespaces = {
   class_in_scope_in_its_definition : bool;
   attribute_in_type_parameter_scope :
     Lang_namespaces.definition_kind -> attribute -> bool;
+  type_namespaces : namespace_hash list;
+  imports_bind_modules : bool;
+  (* whether an expression can refer to a name in a type namespace *)
+  expressions_refer_to_types : bool;
+  (* whether a class, and an import, binds its name as a value, in the
+     namespace of variables *)
+  classes_bind_values : bool;
+  imports_bind_values : bool;
+}
+
+(* The names that the bindings of a file bind, read before resolution: a name
+   that the file binds as a value is not marked as a type or a module, as
+   the value may be in scope where the name is used. *)
+type file_bindings = {
+  (* the names bound as values: variables, fields, properties, constants,
+     parameters, functions and, where a class binds a value, classes *)
+  value_names : Common.SSet.t;
+  (* for each name that imports bind, whether each of these imports binds a
+     module *)
+  import_names : bool list Common.SMap.t;
+  (* a wildcard import that may bind values binds names not known here: a
+     static one, as Java's [import static p.C.*], or one of a language whose
+     imports bind values *)
+  value_wildcard_import : bool;
 }
 
 type env = {
@@ -360,6 +386,7 @@ type env = {
   (* Rust: the constants and unit structs declared so far, to which an
      identifier pattern refers instead of binding a new variable. *)
   path_pattern_items : SIdSet.t ref;
+  file_bindings : file_bindings;
 }
 
 let fresh_binding (env : env) : int =
@@ -381,8 +408,10 @@ let namespaces_of ((module N) : (module Lang_namespaces.NAMESPACES)) :
   and qualifier = groups Qualifier
   and name = groups Name
   and base_class = groups Base_class in
+  let variables = N.namespace_hash N.variables in
+  let type_namespaces = List_.map N.namespace_hash N.type_namespaces in
   {
-    variables = N.namespace_hash N.variables;
+    variables;
     of_definition =
       (fun (kind : Lang_namespaces.definition_kind) ->
         List_.map N.namespace_hash (N.of_definition kind));
@@ -398,10 +427,25 @@ let namespaces_of ((module N) : (module Lang_namespaces.NAMESPACES)) :
     class_rebinds_import = N.class_rebinds_import;
     class_in_scope_in_its_definition = N.class_in_scope_in_its_definition;
     attribute_in_type_parameter_scope = N.attribute_in_type_parameter_scope;
+    type_namespaces;
+    imports_bind_modules = N.imports_bind_modules;
+    expressions_refer_to_types =
+      List.exists
+        (List.exists (fun (ns : namespace_hash) ->
+             List.exists (Int.equal ns) type_namespaces))
+        expression;
+    classes_bind_values =
+      List.exists
+        (fun (ns : namespace_hash) -> Int.equal ns variables)
+        (List_.map N.namespace_hash (N.of_definition Class));
+    imports_bind_values =
+      List.exists
+        (fun (ns : namespace_hash) -> Int.equal ns variables)
+        (List_.map N.namespace_hash (N.of_definition Import));
   }
 
-let default_env (namespaces : namespaces) (lang : Lang.t) (file : string) : env
-    =
+let default_env (namespaces : namespaces) (lang : Lang.t) (file : string)
+    (file_bindings : file_bindings) : env =
   {
     ctx = ref [ AtToplevel ];
     names = default_scopes ();
@@ -418,6 +462,7 @@ let default_env (namespaces : namespaces) (lang : Lang.t) (file : string) : env
     file;
     next_binding = ref 1;
     path_pattern_items = ref SIdSet.empty;
+    file_bindings;
   }
 
 (*****************************************************************************)
@@ -472,9 +517,10 @@ let bind (env : env) (kind : Lang_namespaces.definition_kind)
     (namespace_of env kind)
 
 (* accessors *)
-let lookup_position_opt ~(class_attr : bool)
+(* The binding of a use at [position], with the namespace it is found in. *)
+let lookup_position_in_namespace_opt ~(class_attr : bool)
     (position : Lang_namespaces.use_position) ((s, _) : ident) (env : env) :
-    scope_info option =
+    (namespace_hash * scope_info) option =
   let scopes = env.names in
 
   let actual_scopes =
@@ -507,6 +553,49 @@ let lookup_position_opt ~(class_attr : bool)
   in
   lookup_groups ~class_attr (env.namespaces.searched_by position) s
     actual_scopes
+
+let lookup_position_opt ~(class_attr : bool)
+    (position : Lang_namespaces.use_position) (id : ident) (env : env) :
+    scope_info option =
+  lookup_position_in_namespace_opt ~class_attr position id env
+  |> Option.map snd
+
+(* Whether a use of [s] found in [ns] refers to a type: [ns] holds types
+   only, and neither a value [s] of the file nor a wildcard import that may
+   bind values may hide the type, as a field that a class inherits or a
+   static import brings in does (JLS 6.4.2, C# 12.8.4). *)
+let refers_to_type (env : env) (ns : namespace_hash) (s : string) : bool =
+  List.exists (Int.equal ns) env.namespaces.type_namespaces
+  && (not env.file_bindings.value_wildcard_import)
+  && not (Common.SSet.mem s env.file_bindings.value_names)
+
+(* Whether a use of [s], unresolved or resolved to a module, refers to the
+   module that an import binds: the import is the only binding of [s] in
+   the file, and no wildcard import may bind [s]. *)
+let refers_to_module (env : env) (s : string) : bool =
+  env.namespaces.imports_bind_modules
+  && (not env.file_bindings.value_wildcard_import)
+  && (not (Common.SSet.mem s env.file_bindings.value_names))
+  &&
+  match Common.SMap.find_opt s env.file_bindings.import_names with
+  | Some [ binds_module ] -> binds_module
+  | Some _
+  | None ->
+      false
+
+let set_type_or_module (id_info : id_info) : unit =
+  id_info.id_flags := IdFlags.set_type_or_module !(id_info.id_flags)
+
+(* The names of a dotted name [p.q.r] whose first name is not resolved. *)
+let unresolved_dotted_name (e : expr) : string list option =
+  let rec names_before (rest : string list) (e : expr) : string list option =
+    match e.e with
+    | N (Id ((s, _), id_info)) when Option.is_none !(id_info.id_resolved) ->
+        Some (s :: rest)
+    | DotAccess (e1, _, FN (Id ((s, _), _))) -> names_before (s :: rest) e1
+    | _ -> None
+  in
+  names_before [] e
 
 let lookup_scope_opt ?(class_attr = false) (id : ident) (env : env) :
     scope_info option =
@@ -1820,13 +1909,26 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
             && is_resolvable_name_ctx env lang
           in
           let resolved =
-            if implicit_declaration then lookup_for_implicit_assign_opt id env
-            else lookup_scope_opt id env
+            if implicit_declaration then
+              lookup_for_implicit_assign_opt id env
+              |> Option.map (fun (res : scope_info) -> (variables env, res))
+            else
+              lookup_position_in_namespace_opt ~class_attr:false Expression id
+                env
           in
           (match resolved with
-          | Some resolved ->
+          | Some (ns, resolved) ->
               (* name resolution *)
-              set_resolved env id_info resolved
+              set_resolved env id_info resolved;
+              let s, _ = id in
+              if
+                (not !(env.in_lvalue))
+                && (refers_to_type env ns s
+                   ||
+                   match resolved.entname with
+                   | ImportedModule _, _ -> refers_to_module env s
+                   | _ -> false)
+              then set_type_or_module id_info
           | None ->
               if implicit_declaration then
                 (* first use of a variable can be a VarDef in some languages *)
@@ -1838,7 +1940,8 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
                  * currently tagged
                  *)
                 let s, tok = id in
-                if is_implicit_param s then ()
+                if refers_to_module env s then set_type_or_module id_info
+                else if is_implicit_param s then ()
                 else
                   error tok (spf "could not find '%s' in environment" s));
           recurse := false
@@ -1871,7 +1974,30 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
            * on the bare name; the project index resolves a method bare name
            * by receiver type. *)
           (match fname with
-           | FN (Id (id, id_info)) -> type_field_from_scope env id id_info
+           | FN (Id (id, id_info)) ->
+               type_field_from_scope env id id_info;
+               (* A qualified name [p.q.C] whose first name is not in scope
+                  and that equals the canonical name of an imported type
+                  [C] refers to that type. [C] is looked up as an expression,
+                  so that a static import of a member [C], which binds a
+                  variable first, is not taken for a type. *)
+               (match
+                  if env.namespaces.expressions_refer_to_types then
+                    unresolved_dotted_name e1
+                  else None
+                with
+                | None -> ()
+                | Some (qualifier : string list) -> (
+                    match
+                      lookup_position_in_namespace_opt ~class_attr:false
+                        Expression id env
+                    with
+                    | Some (ns, { entname = ImportedEntity canonical, _; _ })
+                      when refers_to_type env ns (fst id)
+                           && List.equal String.equal canonical
+                                (qualifier @ [ fst id ]) ->
+                        set_type_or_module id_info
+                    | _ -> ()))
            | FN (IdQualified _)
            | FDynamic _ ->
                self#visit_field_name venv fname);
@@ -2030,6 +2156,148 @@ let namespaces_of_lang (lang : Lang.t) : (module Lang_namespaces.NAMESPACES) =
       (module Namespaces_python)
   | _ -> (module Lang_namespaces.Single_without_type_bindings)
 
+(* The names an assignment to [e] binds: [x], and the names of [x, y]. *)
+let rec assigned_names (e : expr) : string list =
+  match e.e with
+  | N (Id ((s, _), _)) -> [ s ]
+  | Container (_, (_, elements, _)) -> List.concat_map assigned_names elements
+  | Call ({ e = IdSpecial (Spread, _); _ }, (_, [ Arg target ], _)) ->
+      assigned_names target
+  | _ -> []
+
+(* The names in an expression that stands for a pattern, as a Python [case]
+   pattern does: each of them may be a capture. *)
+let pattern_expr_names (e : expr) : string list =
+  let names = ref [] in
+  let visitor =
+    object
+      inherit [_] AST_generic.iter_no_id_info as super
+
+      method! visit_expr () (e : expr) =
+        (match e.e with
+        | N (Id ((s, _), _)) -> names := s :: !names
+        | _ -> ());
+        super#visit_expr () e
+    end
+  in
+  visitor#visit_expr () e;
+  !names
+
+class ['self] file_bindings_visitor (namespaces : namespaces) =
+  object (self : 'self)
+    inherit [_] AST_generic.iter_no_id_info as super
+
+    method private add_value (bindings : file_bindings ref) (s : string) =
+      bindings :=
+        {
+          !bindings with
+          value_names = Common.SSet.add s !bindings.value_names;
+        }
+
+    method private add_import (bindings : file_bindings ref) (s : string)
+        (binds_module : bool) =
+      bindings :=
+        {
+          !bindings with
+          import_names =
+            Common.SMap.update s
+              (fun (imports : bool list option) ->
+                Some (binds_module :: Option.value imports ~default:[]))
+              !bindings.import_names;
+        }
+
+    method! visit_definition (bindings : file_bindings ref)
+        ((entity, def) as x : definition) =
+      (match (entity.name, def) with
+      | EN (Id ((s, _), _)), (ClassDef _ | TypeDef _) ->
+          if namespaces.classes_bind_values then self#add_value bindings s
+      | EN (Id ((s, _), _)), _ -> self#add_value bindings s
+      | _ -> ());
+      super#visit_definition bindings x
+
+    method! visit_for_var_or_expr (bindings : file_bindings ref)
+        (init : for_var_or_expr) =
+      (match init with
+      | ForInitVar ({ name = EN (Id ((s, _), _)); _ }, _) ->
+          self#add_value bindings s
+      | ForInitVar _
+      | ForInitExpr _ ->
+          ());
+      super#visit_for_var_or_expr bindings init
+
+    method! visit_parameter_classic (bindings : file_bindings ref)
+        (param : parameter_classic) =
+      Option.iter
+        (fun ((s, _) : ident) -> self#add_value bindings s)
+        param.pname;
+      super#visit_parameter_classic bindings param
+
+    method! visit_pattern (bindings : file_bindings ref) (pat : pattern) =
+      (match pat with
+      | PatId ((s, _), _)
+      | PatAs (_, ((s, _), _)) ->
+          self#add_value bindings s
+      | OtherPat (("ExprToPattern", _), [ E e ]) ->
+          List.iter (self#add_value bindings) (pattern_expr_names e)
+      | _ -> ());
+      super#visit_pattern bindings pat
+
+    method! visit_expr (bindings : file_bindings ref) (e : expr) =
+      (match e.e with
+      | Assign (lhs, _, _)
+      | AssignOp (lhs, _, _) ->
+          List.iter (self#add_value bindings) (assigned_names lhs)
+      | _ -> ());
+      super#visit_expr bindings e
+
+    method! visit_directive (bindings : file_bindings ref) (d : directive) =
+      (match d.d with
+      | ImportAs (_, DottedName ((s, _) :: _), None)
+      | ImportAs (_, DottedName _, Some ((s, _), _)) ->
+          self#add_import bindings s true
+      | ImportAs (_, FileName _, Some ((s, _), _)) ->
+          self#add_import bindings s false
+      | ImportFrom (_, _, imported_names) ->
+          List.iter
+            (fun (((name, _) : ident), (alias : alias option)) ->
+              let s =
+                match alias with
+                | Some ((alias_name, _), _) -> alias_name
+                | None -> name
+              in
+              self#add_import bindings s false)
+            imported_names
+      | ImportAll _
+        when namespaces.imports_bind_values
+             || List.exists
+                  (function
+                    | KeywordAttr (Static, _) -> true
+                    | _ -> false)
+                  d.d_attrs ->
+          bindings := { !bindings with value_wildcard_import = true }
+      | _ -> ());
+      super#visit_directive bindings d
+  end
+
+let no_file_bindings : file_bindings =
+  {
+    value_names = Common.SSet.empty;
+    import_names = Common.SMap.empty;
+    value_wildcard_import = false;
+  }
+
+(* The bindings of the file, read only where a name may be marked as a type
+   or a module. *)
+let file_bindings_of_program (namespaces : namespaces) (prog : program) :
+    file_bindings =
+  if namespaces.expressions_refer_to_types || namespaces.imports_bind_modules
+  then (
+    let bindings = ref no_file_bindings in
+    (new file_bindings_visitor namespaces)#visit_program
+      bindings prog;
+    !bindings)
+  else no_file_bindings
+
 let resolve (lang : Lang.t) (prog : program) : unit =
   (* The real file of the program, read off its first real token; used to
      stamp every resolved-name sid with its genuine source path. *)
@@ -2038,7 +2306,10 @@ let resolve (lang : Lang.t) (prog : program) : unit =
     | Some (loc, _) -> Fpath.to_string (Fpath.normalize loc.Tok.pos.file)
     | None -> ""
   in
-  let env = default_env (namespaces_of (namespaces_of_lang lang)) lang file in
+  let namespaces = namespaces_of (namespaces_of_lang lang) in
+  let env =
+    default_env namespaces lang file (file_bindings_of_program namespaces prog)
+  in
 
   (* coupling: we do similar things in Constant_propagation.ml so if you
    * add a feature here, you might want to add a similar thing over there too.

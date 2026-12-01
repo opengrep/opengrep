@@ -66,6 +66,15 @@ val is_path_pattern : t -> bool
 
 val set_path_pattern : t -> t
 
+val is_type_or_module : t -> bool
+(** Flag 'is_type_or_module' marks a use of a name that refers to a type or
+    to a module, a namespace of definitions, not to an object: as [Paths] in
+    Java's [Paths.get(s)], found in a namespace that holds types only, or
+    [requests] in Python's [requests.get(url)], bound by [import requests]
+    and by no other binding of the file. Set by Naming_AST. *)
+
+val set_type_or_module : t -> t
+
 val union : t -> t -> t
 (** Union two sets of flags. *)
 

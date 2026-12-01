@@ -48,6 +48,8 @@ let searched_by : Lang_namespaces.use_position -> t list list = function
 
 let class_rebinds_import = Lang_namespaces.Every_scope
 let class_in_scope_in_its_definition = true
+let type_namespaces : t list = [ Type ]
+let imports_bind_modules = false
 
 (* an annotation is a modifier, which the scope of the type parameters of its
    declaration excludes, while the scope of a method's type parameters covers
