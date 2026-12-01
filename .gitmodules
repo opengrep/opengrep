@@ -80,7 +80,7 @@ url = https://github.com/opengrep/semgrep-elixir.git
 
 [submodule "OSS/languages/swift/tree-sitter/semgrep-swift"]
 path = languages/swift/tree-sitter/semgrep-swift
-url = https://github.com/opengrep/semgrep-swift.git
+url = https://github.com/streichsbaer/semgrep-swift.git
 
 [submodule "OSS/languages/julia/tree-sitter/semgrep-julia"]
 path = languages/julia/tree-sitter/semgrep-julia
