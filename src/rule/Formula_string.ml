@@ -79,7 +79,6 @@ let rec subrules (e : G.expr) : string =
   | G.Container (G.Dict, (_, fields, _)) ->
       fields_of_dict fields |> List.map (fun (_, value) -> subrules value) |> join
   | G.Container (G.Array, (_, xs, _)) -> xs |> List.map subrules |> join
-  | G.Alias (_, e) -> subrules e
   | _ -> raise Not_a_string
 
 let of_rule (rule : G.expr) : string =

@@ -965,7 +965,6 @@ let parse_generic_ast ?(error_recovery = false) ?rewrite_rule_ids
                         yaml_error_at_expr rules
                           "expected a list of rules following `rules:`")
               in
-              let/ () = check_that_dict_is_empty root_dict in
               Ok rules
           (* the top level of a rule file is a mapping holding `rules:`; a
              sequence or a scalar at the top level is not a rule file *)
@@ -1013,7 +1012,11 @@ let parse_generic_ast ?(error_recovery = false) ?rewrite_rule_ids
  *)
 let parse_yaml_rule_file ~is_target (file : Fpath.t) =
   let str = UFile.read_file file in
-  try Ok (Yaml_to_generic.parse_yaml_file ~is_target file str) with
+  try
+    Ok
+      (Yaml_to_generic.parse_yaml_file ~is_target file str
+      |> Yaml_to_generic.resolve_aliases)
+  with
   | Parsing_error.Other_error (s, t) ->
       Error (Rule_error.mk_error (InvalidYaml (s, t)))
 

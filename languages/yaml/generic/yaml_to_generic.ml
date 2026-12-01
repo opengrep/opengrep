@@ -645,6 +645,19 @@ let parse_yaml_file ~is_target (file : Fpath.t) str =
   let xs = parse env in
   List_.map G.exprstmt xs
 
+let resolve_aliases (program : G.program) : G.program =
+  let mapper =
+    object (self)
+      inherit [_] AST_generic.map as super
+
+      method! visit_expr env expr =
+        match expr.G.e with
+        | G.Alias (_anchor, aliased) -> self#visit_expr env aliased
+        | _ -> super#visit_expr env expr
+    end
+  in
+  mapper#visit_program () program
+
 (* The entry points for yaml-language parsing *)
 
 let any str =

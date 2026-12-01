@@ -17,3 +17,8 @@ val parse_yaml_file :
   Fpath.t (* origin *) ->
   string (* file content *) ->
   AST_generic.program
+
+(* Replaces every alias with the node of its anchor. A rule file is YAML
+ * data, where an alias is its anchored node; a target keeps G.Alias so
+ * that patterns can match it. *)
+val resolve_aliases : AST_generic.program -> AST_generic.program

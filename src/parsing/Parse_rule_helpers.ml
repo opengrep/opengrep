@@ -200,7 +200,6 @@ let generic_to_json rule_id (key : key) ast : (J.t, Rule_error.t) Result.t =
                xs)
         in
         Ok (J.Object xs)
-    | G.Alias (_alias, e) -> aux e
     | _ ->
         Log.err (fun m -> m "Unexpected yaml: %s" (G.show_expr_kind x.G.e));
         let t = AST_generic_helpers.first_info_of_any (G.E x) in
