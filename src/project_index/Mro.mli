@@ -24,7 +24,7 @@ val resolve_parent_by_scope :
    (the source for the diagnostic inherited-method entry rows), plus the
    override pairs [(child_method, ancestor_decl)] where a child's own
    method shadows a BODY-LESS ancestor declaration (abstract method) of
-   the same arity — the source for nominal override dispatch edges. *)
+   the same arity, the source for nominal override dispatch edges. *)
 val inherit_into_type_state :
   lang:Lang.t ->
   cfg:Index_lang_rules.t ->
@@ -37,3 +37,14 @@ val inherit_into_type_state :
   Type_state.t * class_fun_info list
   * (Graph_from_AST.func_info * Graph_from_AST.func_info) list
   * (Names.Class_qn.t * Names.Class_qn.t list) list
+
+(* The resolved direct parents of each class of [class_infos], as
+   [(class, parent, position)], resolved as [inherit_into_type_state]
+   resolves them. *)
+val direct_parents :
+  cfg:Index_lang_rules.t ->
+  reexport_map:(Names.Module_qn.t, Names.Module_qn.t) Hashtbl.t ->
+  dunder_all:(string, unit) Hashtbl.t Common.SMap.t ->
+  file_infos:file_info list ->
+  class_infos:class_info list ->
+  (Function_id.t * Function_id.t * Index_lang_rules.parent_position) list

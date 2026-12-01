@@ -1,0 +1,16 @@
+--- begin input files ---
+a.py
+--- end input files ---
+id,kind,name,file,line,col,byte
+0,function,<top_level>,a.py,1,0,0
+1,function,_tmp_lambda,a.py,5,8,45
+2,function,f,a.py,4,4,32
+3,function,known,a.py,1,4,4
+4,module,a,a.py,,,
+source,target,kind,file,line,col,byte
+1,3,call,a.py,5,18,55
+2,1,contains,,,,
+2,3,call,a.py,5,18,55
+4,0,contains,,,,
+4,2,contains,,,,
+4,3,contains,,,,

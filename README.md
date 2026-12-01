@@ -79,6 +79,37 @@ together in the directory you install them to.
 - [Intrafile Tainting Tutorial](https://github.com/opengrep/opengrep/wiki/Intrafile-tainting-tutorial)
 - [Higher-Order Functions Tutorial](https://github.com/opengrep/opengrep/wiki/Higher-order-functions-tutorial)
 
+## Call graphs
+
+`opengrep show dump-interfile-graph <LANG> <PROJECT_ROOT>` builds the call
+graph of a project, and `opengrep show dump-intrafile-graph [<LANG>] <FILE>`
+the call graph of a file. With `--format`, they export it in a standard graph
+format: `dot`, `graphml`, `networkx` (node-link JSON) or `csv`.
+`--output PATH` writes it to a file (a directory for `csv`, which writes
+`nodes.csv` and `edges.csv`) instead of the standard output.
+`dump-interfile-graph` indexes only the files under `--include PATH`, and
+none under `--exclude PATH`, both paths under the project root and
+repeatable.
+
+```
+opengrep show dump-interfile-graph python . --format graphml --output callgraph.graphml
+opengrep show dump-interfile-graph php . --exclude vendor --exclude tests --format csv --output out/
+```
+
+Each function is a node, with its name and the file, line, column and byte
+offset of its definition; each call is a `call` edge from caller to callee,
+with its call site, and a `dispatch` edge goes from a method to an
+implementation of it. The interfile export also
+carries the structure of the project: modules and classes; `contains` edges
+from each module, class or function to the definitions directly inside it;
+`inherits` edges to the direct parents of a class and
+`superclass_constraint` edges from a Dart mixin to the classes of its `on`
+clause; `imports` edges to the module, class or function an import binds,
+through the re-exports of the project, or to an `external` node; and the
+calls the graph does not resolve, each from its innermost caller. See
+[the interfile documentation](docs/interfile/05-cli-and-tools.md) for the
+formats and the tools that read them.
+
 ## Community
 
 - [X / Twitter](https://x.com/opengrep)

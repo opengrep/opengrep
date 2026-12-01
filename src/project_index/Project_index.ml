@@ -238,14 +238,23 @@ let timed (name : string) (f : unit -> 'a) : 'a =
       m "[interfile timing] project index: %s: %.2fs" name secs);
   res
 
+let indexed_classes ~(cfg : Index_lang_rules.t)
+    (class_infos : class_info list) : class_info list =
+  List.filter
+    (fun (ci : class_info) ->
+      not (cfg.Index_lang_rules.is_stub_file ci.ci_file))
+    class_infos
+
 let build_project_call_graph (caps : < Cap.fork >)
     ~(cfg : Index_lang_rules.t) ~(lang : Lang.t)
     ~(ncores : int) ~(entries : entry list)
     ?(class_infos = [])
     ?(reexport_map = Hashtbl.create 0)
     ~(go_packages : Scope_go.package_index)
+    ~(record_structure : bool)
     (file_infos : file_info list)
-    : Call_graph.G.t * class_fun_info list * Core_error.t list =
+    : Call_graph.G.t * class_fun_info list * unresolved_call list
+      * (Function_id.t * Range.t) list * Core_error.t list =
   let skip_anon (opt_ent : G.entity option) =
     not cfg.Index_lang_rules.include_anonymous_funcs && Option.is_none opt_ent
   in
@@ -255,12 +264,7 @@ let build_project_call_graph (caps : < Cap.fork >)
         not (cfg.Index_lang_rules.is_stub_file entry.file))
       entries
   in
-  let indexed_classes =
-    List.filter
-      (fun (ci : class_info) ->
-        not (cfg.Index_lang_rules.is_stub_file ci.ci_file))
-      class_infos
-  in
+  let indexed_classes = indexed_classes ~cfg class_infos in
   let indexed_files =
     List.filter
       (fun (fi : file_info) ->
@@ -890,6 +894,7 @@ let build_project_call_graph (caps : < Cap.fork >)
           Type_augment.stamp_var_types_from_bodies ~uses_new_keyword
             ~type_state ~slice_element_of_field ast);
       value_alias_index;
+      record_structure;
     }
   in
   (* per-file wall time of the edge walk, across domains, for the slowest
@@ -975,14 +980,28 @@ let build_project_call_graph (caps : < Cap.fork >)
   let t_merge_start = Unix.gettimeofday () in
   let n_emitted =
     List.fold_left
-      (fun n -> function Ok edges -> n + List.length edges | Error _ -> n)
+      (fun n -> function
+         | Ok ({ edges; _ } : Pipeline.file_edges) -> n + List.length edges
+         | Error _ -> n)
       0 per_file_edges
+  in
+  let unresolved : unresolved_call list =
+    List.concat_map (function
+      | Ok ({ unresolved; _ } : Pipeline.file_edges) -> unresolved
+      | Error _ -> [])
+      per_file_edges
+  in
+  let function_bodies : (Function_id.t * Range.t) list =
+    List.concat_map (function
+      | Ok ({ function_bodies; _ } : Pipeline.file_edges) -> function_bodies
+      | Error _ -> [])
+      per_file_edges
   in
   let phase2_failures =
     timed (Printf.sprintf "call graph: add call edges (%d emitted)" n_emitted)
     @@ fun () ->
     List.filter_map (function
-      | Ok edges ->
+      | Ok ({ edges; _ } : Pipeline.file_edges) ->
         List.iter (fun (src, dst, call_tok) ->
           Call_graph.add_edge graph ~src ~dst ~call_tok)
           edges;
@@ -1109,18 +1128,37 @@ let build_project_call_graph (caps : < Cap.fork >)
       m "[interfile timing] project index: call graph: edge merge (add edges, \
          dispatch/override/overload): %.2fs"
         (Unix.gettimeofday () -. t_merge_start));
-  (graph, inherited_by_class, phase1_failures @ phase2_failures)
+  (graph, inherited_by_class, unresolved, function_bodies,
+   phase1_failures @ phase2_failures)
 
 let project_root_abs_of (project_root : Fpath.t) : Fpath.t =
   fst (Fpath_.absolutify ~cwd:(Fpath.v (Sys.getcwd ())) project_root)
+
+(* One run of the index: [scanned] and [skipped] count the files parsed and
+   the files that failed to parse; [skipped_tokens] holds the skipped tokens
+   of each partially parsed file; [unresolved] and [function_bodies] are
+   empty unless the run records the structure of the project. *)
+type index_run = {
+  entries : entry list;
+  graph : Call_graph.G.t;
+  scanned : int;
+  skipped : int;
+  files : file_info list;
+  skipped_tokens : (Fpath.t * Tok.location list) list;
+  failures : Core_error.t list;
+  classes : class_info list;
+  reexport_map : (Names.Module_qn.t, Names.Module_qn.t) Hashtbl.t;
+  unresolved : unresolved_call list;
+  function_bodies : (Function_id.t * Range.t) list;
+}
 
 let run_pipeline (caps : < Cap.fork >)
     ?(targeting_conf : Find_targets.conf =
                 Discover.projidx_default_targeting_conf)
     ~(lang : Lang.t) ~(project_root : Fpath.t) ~(ncores : int)
-    ~(includes : string list) ~(excludes : string list) ()
-  : entry list * Call_graph.G.t * int * int * file_info list
-    * (Fpath.t * Tok.location list) list * Core_error.t list =
+    ~(includes : string list) ~(excludes : string list)
+    ~(record_structure : bool) ()
+  : index_run =
   let cfg = Index_lang_rules.for_lang lang in
   (* Absolutize paths: interface dispatch's [family_key] needs consistent
      directory prefixes. *)
@@ -1259,10 +1297,11 @@ let run_pipeline (caps : < Cap.fork >)
   Log.debug (fun m -> m "Wrapper synthesis: %d dunders emitted"
     (List.length synth_from_wrappers));
   let entries_pre_mro = all_entries @ synth_from_wrappers in
-  let graph, inherited_by_class, worker_failures =
+  let graph, inherited_by_class, unresolved, function_bodies, worker_failures =
     timed "call graph (edges + fixpoint)" @@ fun () ->
     build_project_call_graph caps ~cfg ~lang ~ncores ~entries:entries_pre_mro
-      ~class_infos:all_classes ~reexport_map ~go_packages all_files
+      ~class_infos:all_classes ~reexport_map ~go_packages ~record_structure
+      all_files
   in
   (* Inherited-method entry rows, derived from the same C3 linearisation
      callee resolution reads, so the diagnostic dump matches what resolution
@@ -1293,8 +1332,10 @@ let run_pipeline (caps : < Cap.fork >)
   let final_entries = entries_pre_mro @ inherited in
   Log.info (fun m -> m "Call graph: %d vertices, %d edges"
     (Call_graph.G.nb_vertex graph) (Call_graph.G.nb_edges graph));
-  (final_entries, graph, scanned, skipped, all_files, all_skipped_tokens,
-   parse_failures @ worker_failures)
+  { entries = final_entries; graph; scanned; skipped; files = all_files;
+    skipped_tokens = all_skipped_tokens;
+    failures = parse_failures @ worker_failures; classes = all_classes;
+    reexport_map; unresolved; function_bodies }
 
 let collect (caps : < Cap.fork >)
     ?(targeting_conf : Find_targets.conf =
@@ -1302,12 +1343,11 @@ let collect (caps : < Cap.fork >)
     ~(lang : Lang.t) ~(project_root : Fpath.t) ~(ncores : int)
     ~(includes : string list) ~(excludes : string list) ()
   : entry list * Call_graph.G.t * int * int =
-  let (entries, graph, scanned, skipped, _all_files, _skipped_tokens,
-       _failures) =
+  let (run : index_run) =
     run_pipeline caps ~targeting_conf ~lang ~project_root ~ncores
-      ~includes ~excludes ()
+      ~includes ~excludes ~record_structure:false ()
   in
-  (entries, graph, scanned, skipped)
+  (run.entries, run.graph, run.scanned, run.skipped)
 
 let collect_resolved (caps : < Cap.fork >)
     ?(targeting_conf : Find_targets.conf =
@@ -1320,20 +1360,57 @@ let collect_resolved (caps : < Cap.fork >)
   let absnorm (file : Fpath.t) : string =
     fst (Fpath_.absolutify ~cwd:project_root_abs file) |> Fpath.to_string
   in
-  let (_entries, graph, _scanned, _skipped, all_files, all_skipped_tokens,
-       failures) =
+  let (run : index_run) =
     run_pipeline caps ~targeting_conf ~lang ~project_root:project_root_abs
-      ~ncores ~includes ~excludes ()
+      ~ncores ~includes ~excludes ~record_structure:false ()
   in
-  let tbl = Hashtbl.create (List.length all_files) in
+  let tbl = Hashtbl.create (List.length run.files) in
   List.iter (fun (fi : file_info) ->
     Hashtbl.replace tbl (absnorm fi.fi_file) fi.fi_ast)
-    all_files;
-  let skipped_tokens_tbl = Hashtbl.create (List.length all_skipped_tokens) in
+    run.files;
+  let skipped_tokens_tbl = Hashtbl.create (List.length run.skipped_tokens) in
   List.iter (fun ((file : Fpath.t), (locs : Tok.location list)) ->
     Hashtbl.replace skipped_tokens_tbl (absnorm file) locs)
-    all_skipped_tokens;
-  (graph, tbl, skipped_tokens_tbl, failures)
+    run.skipped_tokens;
+  (run.graph, tbl, skipped_tokens_tbl, run.failures)
+
+type structure = {
+  graph : Call_graph.G.t;
+  entries : entry list;
+  classes : class_info list;
+  files : file_info list;
+  reexport_map : (Names.Module_qn.t, Names.Module_qn.t) Hashtbl.t;
+  parents :
+    (Function_id.t * Function_id.t * Index_lang_rules.parent_position) list;
+  unresolved : unresolved_call list;
+  function_bodies : (Function_id.t * Range.t) list;
+  failures : Core_error.t list;
+}
+
+let collect_structure (caps : < Cap.fork >)
+    ?(targeting_conf : Find_targets.conf =
+                Discover.projidx_default_targeting_conf)
+    ~(lang : Lang.t) ~(project_root : Fpath.t) ~(ncores : int)
+    ~(includes : string list) ~(excludes : string list) ()
+  : structure =
+  let cfg = Index_lang_rules.for_lang lang in
+  let (run : index_run) =
+    run_pipeline caps ~targeting_conf ~lang
+      ~project_root:(project_root_abs_of project_root) ~ncores ~includes
+      ~excludes ~record_structure:true ()
+  in
+  let parents =
+    if cfg.Index_lang_rules.walks_inheritance then
+      Mro.direct_parents ~cfg ~reexport_map:run.reexport_map
+        ~dunder_all:(Reexports.build_dunder_all ~file_infos:run.files)
+        ~file_infos:run.files
+        ~class_infos:(indexed_classes ~cfg run.classes)
+    else []
+  in
+  { graph = run.graph; entries = run.entries; classes = run.classes;
+    files = run.files; reexport_map = run.reexport_map; parents;
+    unresolved = run.unresolved; function_bodies = run.function_bodies;
+    failures = run.failures }
 
 let resolve_ast_for_file (caps : < Cap.fork >)
     ?(targeting_conf : Find_targets.conf =

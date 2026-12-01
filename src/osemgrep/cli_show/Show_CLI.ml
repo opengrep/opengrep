@@ -52,11 +52,22 @@ and show_kind =
   | DumpRuleV2 of Fpath.t
   | DumpPatternsOfRule of Fpath.t
   (* 'semgrep show dump-intrafile-graph' *)
-  | DumpIntrafileGraph of Fpath.t * Lang.t
+  | DumpIntrafileGraph of Fpath.t * Lang.t * graph_dump
   (* 'semgrep show dump-taint-signatures' *)
   | DumpTaintSignatures of Fpath.t * Fpath.t (* rule_file * target_file *)
   (* 'semgrep show dump-interfile-graph' *)
-  | DumpInterfileGraph of Fpath.t * Lang.t (* project root *)
+  | DumpInterfileGraph of Fpath.t * Lang.t * graph_dump (* project root *)
+
+(* --format and --output of the graph dumps: without [format],
+   dump-interfile-graph prints its text dump and dump-intrafile-graph the
+   dot export *)
+and graph_dump = {
+  format : Graph_export.format option;
+  output : Fpath.t option;
+  (* the files of the project that dump-interfile-graph indexes *)
+  includes : string list;
+  excludes : string list;
+}
 [@@deriving show]
 
 (*************************************************************************)
@@ -75,6 +86,51 @@ let o_html : bool Term.t =
   let info = Arg.info [ "html" ] ~doc:{|Output results as an HTML page.|} in
   Arg.value (Arg.flag info)
 
+let o_format : Graph_export.format option Term.t =
+  let info =
+    Arg.info [ "format" ] ~docv:"FORMAT"
+      ~doc:
+        (spf
+           {|Format of dump-intrafile-graph and dump-interfile-graph: one of %s.
+Without it, dump-interfile-graph prints its text dump and
+dump-intrafile-graph the dot export.|}
+           (String.concat ", " (List.map fst Graph_export.formats)))
+  in
+  Arg.value (Arg.opt (Arg.some (Arg.enum Graph_export.formats)) None info)
+
+let o_output : Fpath.t option Term.t =
+  let info =
+    Arg.info [ "o"; "output" ] ~docv:"PATH"
+      ~doc:
+        {|File to write a graph dump to, instead of the standard output; a
+directory for the csv format, which writes nodes.csv and edges.csv.|}
+  in
+  let path =
+    Arg.conv'
+      ( (fun (s : string) ->
+          Result.map_error (fun (`Msg (msg : string)) -> msg) (Fpath.of_string s)),
+        Fpath.pp )
+  in
+  Arg.value (Arg.opt (Arg.some path) None info)
+
+let o_include : string list Term.t =
+  let info =
+    Arg.info [ "include" ] ~docv:"PATH"
+      ~doc:
+        {|Index only the files under this path of the project root
+(dump-interfile-graph; repeatable).|}
+  in
+  Arg.value (Arg.opt_all Arg.string [] info)
+
+let o_exclude : string list Term.t =
+  let info =
+    Arg.info [ "exclude" ] ~docv:"PATH"
+      ~doc:
+        {|Do not index the files under this path of the project root
+(dump-interfile-graph; repeatable).|}
+  in
+  Arg.value (Arg.opt_all Arg.string [] info)
+
  (* ------------------------------------------------------------------ *)
 (* Positional arguments *)
 (* ------------------------------------------------------------------ *)
@@ -91,7 +147,11 @@ let o_args : string list Term.t =
 let cmdline_term : conf Term.t =
   (* !The parameters must be in alphabetic orders to match the order
    * of the corresponding '$ o_xx $' further below! *)
-  let combine args common json html =
+  let combine (args : string list) (common : CLI_common.conf)
+      (excludes : string list) (format : Graph_export.format option)
+      (html : bool) (includes : string list) (json : bool)
+      (output : Fpath.t option) =
+    let graph_dump : graph_dump = { format; output; includes; excludes } in
     let show_kind =
       (* coupling: if you add a command here, update also the man page
        * further below
@@ -136,15 +196,15 @@ let cmdline_term : conf Term.t =
       | [ "dump-intrafile-graph"; file ] ->
           let path = Fpath.v file in
           let lang = Lang.lang_of_filename_exn path in
-          DumpIntrafileGraph (path, lang)
+          DumpIntrafileGraph (path, lang, graph_dump)
       | [ "dump-intrafile-graph"; lang_str; file ] ->
           let lang = Lang.of_string lang_str in
-          DumpIntrafileGraph (Fpath.v file, lang)
+          DumpIntrafileGraph (Fpath.v file, lang, graph_dump)
       | [ "dump-taint-signatures"; rule_file; target_file ] ->
           DumpTaintSignatures (Fpath.v rule_file, Fpath.v target_file)
       | [ "dump-interfile-graph"; lang_str; file ] ->
           let lang = Lang.of_string lang_str in
-          DumpInterfileGraph (Fpath.v file, lang)
+          DumpInterfileGraph (Fpath.v file, lang, graph_dump)
       | [ "supported-languages" ] -> SupportedLanguages
       | [] ->
           Error.abort
@@ -154,13 +214,23 @@ let cmdline_term : conf Term.t =
           Error.abort
             (spf "show command not supported: %s" (String.concat " " args))
     in
+    (match show_kind with
+     | DumpIntrafileGraph _ | DumpInterfileGraph _ -> ()
+     | _ ->
+         if
+           Option.is_some format || Option.is_some output
+           || not (List.is_empty includes && List.is_empty excludes)
+         then
+           Error.abort
+             "--format, --output, --include and --exclude apply to \
+              dump-intrafile-graph and dump-interfile-graph only");
     { show_kind; json; html; common }
   in
 
   Term.(
     const combine $ o_args
     $ CLI_common.o_common ~unsupported_flags:[]
-    $ o_json $ o_html)
+    $ o_exclude $ o_format $ o_html $ o_include $ o_json $ o_output)
 
 let doc = "Show various types of information"
 
@@ -195,10 +265,17 @@ let man : Cmdliner.Manpage.block list =
     `P "Dump the concrete syntax tree of the file (tree sitter only)";
     `Pre "opengrep show dump-pattern <LANG> <STRING>";
     `P "Dump the abstract syntax tree of the pattern string";
-    `Pre "opengrep show dump-intrafile-graph [<LANG>] <FILE>";
-    `P "Dump the intrafile call graph in DOT format";
-    `Pre "opengrep show dump-interfile-graph <LANG> <PROJECT_ROOT>";
-    `P "Dump the interfile call graph built from the project root";
+    `Pre "opengrep show dump-intrafile-graph [<LANG>] <FILE> [--format <FORMAT>] [--output <PATH>]";
+    `P "Dump the intrafile call graph, in DOT format or in --format";
+    `Pre "opengrep show dump-interfile-graph <LANG> <PROJECT_ROOT> [--format <FORMAT>] [--output <PATH>] [--include <PATH>]... [--exclude <PATH>]...";
+    `P "Dump the interfile call graph built from the project root, as text or in --format";
+    `P "The formats are dot (Graphviz), graphml, networkx (node-link JSON) \
+        and csv. Each node is a function with its name, file, \
+        line, column and byte offset; a call edge goes from caller to callee \
+        with its call site, and a dispatch edge from a method to an \
+        implementation of it. The interfile \
+        export also carries modules, classes, external modules and unresolved \
+        callees, with contains, inherits, imports and unresolved_call edges.";
     `Pre "opengrep show dump-taint-signatures <RULE_FILE> <TARGET_FILE>";
     `P "Dump taint signatures for all functions in target file using the taint rule";
   ]

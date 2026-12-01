@@ -152,6 +152,158 @@ tests and quick interactive checks.
 $ opengrep show dump-interfile-graph go /path/to/repo
 ```
 
+### Exporting the call graph: `--format` and `--output`
+
+`opengrep show dump-interfile-graph` and `opengrep show
+dump-intrafile-graph` export the call graph in a standard graph format
+with `--format`, to the standard output or to the file given with
+`--output` (or `-o`).  `dump-interfile-graph` takes `--include PATH`
+and `--exclude PATH`, relative to the project root and repeatable, as
+`opengrep-interfile-graph index` does; a path outside the project root
+is refused.  Only the files under an
+`--include`, and none under an `--exclude`, are indexed.  The project
+index applies no default ignore patterns, so vendored code and tests
+are part of the graph unless they are excluded.
+
+| `--format` | Format | Read by |
+|---|---|---|
+| `dot` | Graphviz DOT | Graphviz, most graph tools |
+| `graphml` | GraphML | NetworkX, igraph, yEd, Gephi, Cytoscape |
+| `networkx` | NetworkX node-link JSON | `networkx.node_link_graph` |
+| `csv` | `nodes.csv` and `edges.csv` in the existing directory given with `--output` | pandas, Neo4j, spreadsheets |
+
+The export is written to a new file, with the mode the umask gives a new
+file, that replaces the entry at the `--output` path, so a symbolic link
+or a hard link there is replaced, not written through; the directory that holds the output, and a csv output
+directory, must not be a symbolic link (symbolic links higher up the
+path are followed).  Every format writes a byte that is not UTF-8, a
+control character (C0, DEL, C1) or the noncharacter U+FFFE or U+FFFF of
+a name or a path as U+FFFD.  In csv, a text field that starts with `=`,
+`+`, `-` or `@`, which a spreadsheet would read as a formula, is written
+after a single quote.
+
+Every format carries the same graph.  Each node has an identifier, a
+`kind` and a `name` (DOT also writes the name as the `label` Graphviz
+draws), and a definition has the `file`, `line`, `col` and `byte`
+offset of its identifier.  `line` counts from 1; `col`, the byte offset
+in the line, and `byte`, the byte offset in the file, count from 0:
+
+- `function` and `method`: a vertex of the call graph, a function or,
+  in `dump-intrafile-graph`, the `Class:` vertex the engine adds for a
+  class;
+- `class`, `interface`, `trait` or `object`: a class, by its qualified
+  name;
+- `module`: a file, by its module name, with its `file`;
+- `external`: an imported module outside the project;
+- `unresolved`: the callee text of a call that the graph does not
+  resolve.
+
+Each edge has a `kind`, and an edge with a site has the `file`, `line`,
+`col` and `byte` offset of the site:
+
+- `call`, from caller to callee, with the call as its site;
+- `dispatch`, from a method to an implementation of it, with the
+  identifier of the implementation as its site;
+- `contains`, from the innermost definition that encloses a function, a
+  lambda that is a vertex of the call graph, or a class to it: a class to
+  its methods and nested classes, a function to the functions, lambdas
+  and classes defined in its body, a
+  Go type to the methods of its receiver, and a module to its top-level
+  definitions and its `<top_level>` function;
+- `inherits`, from a class to each of its direct parents as the index
+  linearises them, to every class node of a parent's qualified name (a
+  class reopened across files, a Rust type and its `impl` blocks): superclasses, mixins (Ruby `include`, `extend` and
+  `prepend`, PHP `use`), in C# and Kotlin the implemented interfaces, in
+  Rust the traits of `impl Trait for S`, and in Go the embedded
+  interfaces;
+- `superclass_constraint`, from a Dart mixin to each class of its `on`
+  clause, which the mixin requires of a class it is applied to and does
+  not inherit from;
+- `imports`, from a module to what it imports, resolved as the index
+  resolves the import: through the re-exports of the project (`from pkg
+  import X`, where `pkg/__init__.py` does `from .mod import X`, goes to
+  the class `pkg.mod.X`) to the class or the function it binds, else to
+  the module of that name (Python `from package import submodule`), else
+  to the module that defines a name that is no node, such as a constant;
+  an import that resolves to nothing in the project goes to an
+  `external` node (see the known limits below for the exceptions);
+- `unresolved_call`, from a function to an `unresolved` node; a call in a
+  nested function or a lambda has one such edge, from the innermost
+  vertex that encloses it.  A language whose call graph has no vertex
+  for an anonymous lambda (Python, for a lambda not bound to a name)
+  attributes its calls to the function around it.
+
+`dump-intrafile-graph` exports the functions and the calls only, every
+function, method included, of kind `function`, with the path of the
+file as given, normalised (`./a.py` is `a.py`);
+`dump-interfile-graph` writes paths
+relative to the project root.  The graph is a directed multigraph:
+two calls from one function to another are two edges, each with its call
+site; an edge the engine adds without a call in the source, such as the
+one from a method to its class, has no site.  A call outside every
+function belongs to the `<top_level>` function of its file.  Without
+`--format`, `dump-interfile-graph` prints its text dump and
+`dump-intrafile-graph` the `dot` export.
+
+```
+$ opengrep show dump-interfile-graph python /path/to/repo --format networkx --output graph.json
+$ opengrep show dump-interfile-graph java /path/to/repo --format graphml --output graph.graphml
+$ mkdir out && opengrep show dump-interfile-graph go /path/to/repo --format csv --output out/
+$ opengrep show dump-intrafile-graph app.py --format dot | dot -Tsvg > app.svg
+```
+
+```python
+import json, networkx as nx
+graph = nx.node_link_graph(json.load(open("graph.json")), edges="links")
+```
+
+Known limits of the export:
+
+- An interface that a Java, TypeScript or PHP class implements has
+  `dispatch` edges but no `inherits` edge.
+- A Ruby module is a node of kind `class`. A Rust struct and each of its
+  `impl` blocks are class nodes with the same qualified name, and a Rust
+  `mod` is a class node.
+- Only call expressions are checked for an unresolved call: a
+  construction `new C(...)` and a Python decorator call are never
+  unresolved calls.  A front end that encodes syntax as a call (Bash
+  strings and expansions, PHP inline HTML) gives unresolved calls with
+  that text, and an OCaml operator call without an edge is one.
+- A call the call graph does not resolve is an unresolved call even when
+  its target is in the project: Java `this(...)` and `super(...)`, C#
+  `base(...)`, an instantiation of a class without an explicit
+  constructor, and a Ruby call with a `do ... end` block outside every
+  function.
+- The callee text is the text of its tokens without separators, and
+  lacks a token the generic AST drops, such as the closing quote of a C#
+  interpolated string.
+- A method of a Go alias of an interface type (`type I = interface {
+  M() }`) is a node of kind `function` with no interface node and no
+  `contains` edge: the project index has a vertex for it but no entry for
+  the alias.  A declared interface (`type I interface { M() }`) is an
+  `interface` node that contains its methods.
+- A function defined inside a Ruby `module` or an inline Rust `mod` is
+  contained in the file's module node, not in the class node of that
+  `module` or `mod`.
+- An import goes to the definition the index binds it to, else to a
+  module, else to an `external` node, with these exceptions: a name
+  re-exported with a star (`from .mod import *` in a package
+  `__init__.py`) goes to the package module, while `inherits` reaches
+  the class; a TypeScript or JavaScript name re-exported by a barrel
+  file, and a default import, go to the module; a C# `using` of a
+  project namespace, a PHP `use` of a missing name and a Ruby
+  `require_relative` are `external`, since C# and PHP module nodes do not
+  carry the namespace (a PHP module node has an empty name); and a
+  JavaScript, TypeScript or Dart package import (`'fs'`, `dart:io`) has
+  no `imports` edge.
+- `--include` of a path with no file gives an empty graph without a
+  warning.
+- A file with no token (empty, or comments only) gives a `<top_level>`
+  node with no file, shared by all such files.
+- DOT escapes a backslash in every attribute, as a `label` needs;
+  Graphviz reads it back unescaped in other attributes, so a `file` with
+  a backslash reads back doubled.
+
 ## Configuration knobs you don't usually need
 
 These exist for testing and rare production tuning (on
