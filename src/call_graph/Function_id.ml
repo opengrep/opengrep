@@ -60,6 +60,13 @@ let compare (n1 : t) (n2 : t) : int =
 let equal (n1 : t) (n2 : t) : bool =
   Int.equal (compare_key n1.key n2.key) 0
 
+module Tbl = Hashtbl.Make (struct
+  type nonrec t = t
+
+  let equal (n1 : t) (n2 : t) : bool = equal n1 n2
+  let hash (v : t) : int = hash v
+end)
+
 let tok ({ident = (_, tok); _} : t) : Tok.t = tok
 
 let show (v : t) : string =

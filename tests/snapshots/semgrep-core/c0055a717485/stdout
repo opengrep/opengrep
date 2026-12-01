@@ -1,0 +1,8 @@
+--- begin input files ---
+a.rb
+--- end input files ---
+id,kind,name,file,line,col,byte
+0,function,<top_level>,a.rb,1,0,0
+1,method,initialize,a.rb,2,6,14
+2,class,K,a.rb,1,6,6
+3,module,a,a.rb,,,

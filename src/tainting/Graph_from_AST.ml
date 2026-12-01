@@ -144,11 +144,36 @@ let class_init_il_name (class_str : string) : IL.name =
   IL.{ ident = ("Class:" ^ class_str, Tok.unsafe_fake_tok ("Class:" ^ class_str));
        sid = G.SId.unsafe_default; id_info = G.empty_id_info () }
 
+type unresolved_call = { site : Tok.t; callee : G.expr }
+
 type fdef_edges = {
   calls : (fn_id * Tok.t) list;
   callbacks : (fn_id * Tok.t * IL.name option) list;
-  unresolved_call_sites : int;
+  unresolved : unresolved_call list;
 }
+
+type toplevel_edges = {
+  toplevel_calls : (fn_id * Tok.t) list;
+  toplevel_unresolved : unresolved_call list;
+}
+
+(* A built-in operation of the language that is not a call of a function:
+   an operator or a piece of syntax. *)
+let is_operation (special : G.special) : bool =
+  match special with
+  | G.Op _ | IncrDecr _ | ConcatString _ | EncodedString _
+  | InterpolatedElement | Spread | HashSplat | ForOf | NextArrayIndex | Typeof
+  | Instanceof | Sizeof | Defined ->
+      true
+  | This | Super | Self | Parent | LateStatic | Eval | Require -> false
+
+(* [unresolved] with the call of [callee] at [site], unless the call is an
+   operation *)
+let add_unresolved (site : Tok.t) (callee : G.expr)
+    (unresolved : unresolved_call list) : unresolved_call list =
+  match callee.G.e with
+  | G.IdSpecial (special, _) when is_operation special -> unresolved
+  | _ -> { site; callee } :: unresolved
 
 (* Tables are per-fdef / per-file top-level, so callee shape + arity suffice. *)
 type callee_memo = (string * int, Func_info.fn_id option) Hashtbl.t
@@ -164,6 +189,35 @@ let callee_with_member_identifier ~(lang : Lang.t) (callee : G.expr) : G.expr =
             G.e = G.DotAccess (receiver, dot, G.FN (G.Id (id, id_info))) }
       | None -> callee)
   | _ -> callee
+
+(* The token the call graph records as the site of the call [call] of
+   [callee], a callee already passed through [callee_with_member_identifier].
+   Ruby/Crystal [ClassName.new()] uses the class-name token, not the method
+   token. *)
+let site_tok_of_member_callee ~(lang : Lang.t) (callee : G.expr)
+    (call : G.expr) : Tok.t =
+  let first_tok () : Tok.t =
+    match AST_generic_helpers.ii_of_any (G.E call) with
+    | tok :: _ -> tok
+    | [] -> Tok.unsafe_fake_tok ""
+  in
+  match callee.G.e with
+  | G.DotAccess (_, _, G.FN (G.Id (("new", _), _)))
+    when Lang.(lang =*= Ruby || lang =*= Crystal) ->
+    first_tok ()
+  | G.DotAccess (_, _, G.FN (G.Id ((_, method_tok), _))) -> method_tok
+  | _ -> first_tok ()
+
+(* The site of a call outside every function, as [extract_toplevel_calls]
+   records it: the method token, Ruby/Crystal [ClassName.new()] included. *)
+let toplevel_site_tok_of_member_callee (callee : G.expr) (call : G.expr) :
+    Tok.t =
+  match callee.G.e with
+  | G.DotAccess (_, _, G.FN (G.Id ((_, method_tok), _))) -> method_tok
+  | _ ->
+    (match AST_generic_helpers.ii_of_any (G.E call) with
+     | tok :: _ -> tok
+     | [] -> Tok.unsafe_fake_tok "")
 
 let callee_bare_name_id_info (callee : G.expr) : G.id_info option =
   match callee.G.e with
@@ -209,6 +263,7 @@ let extract_calls ~(lang : Lang.t)
     ~(resolve_construction : Callee_resolution.construction_resolver)
     ~(resolve_invocation : Callee_resolution.invocation_resolver)
     ~(func_lookup : Func_lookup.t)
+    ~(record_unresolved : bool)
     ?(caller_parent_path = [])
     (fdef : G.function_definition) : fdef_edges =
   Log.debug (fun m -> m "CALL_EXTRACT: Starting extraction for function");
@@ -316,24 +371,40 @@ let extract_calls ~(lang : Lang.t)
          rest)
     | _ -> None
   in
-  let calls, callbacks =
+  (* [unresolved] with the call [call] of [written_callee], at the site the
+     graph records for it *)
+  let record (written_callee : G.expr) (callee : G.expr) (call : G.expr)
+      (unresolved : unresolved_call list) : unresolved_call list =
+    if record_unresolved then
+      add_unresolved (site_tok_of_member_callee ~lang callee call)
+        written_callee unresolved
+    else unresolved
+  in
+  let calls, callbacks, unresolved =
     Walker.fold_exprs_in_fdef ~skip_nested_fdefs:skip_nested
-      (fun ((calls, callbacks) as acc) e ->
+      (fun ((calls, callbacks, unresolved) as acc) e ->
         match e.G.e with
         | G.Call ({ e = G.IdSpecial (G.Op _, _); _ }, _) -> acc
-        | G.Call (callee, args) ->
-          let callee = callee_with_member_identifier ~lang callee in
+        | G.Call (written_callee, args) ->
+          let callee = callee_with_member_identifier ~lang written_callee in
           let (_, args_list, _) = args in
           let cbs = collect_callbacks e.G.e callee args in
           let callbacks = cbs @ callbacks in
           (* Ruby/Crystal/Scala [f(args) do..end] parses as [Call(Call(f,args),[block])]; resolve the inner call. *)
-          let call_callee, call_args_list =
+          let call_callee, call_args_list, block_call =
             match callee.G.e, args with
             | G.Call (inner_callee, (_, inner_args, _)),
               (_, [ G.Arg { G.e = G.Lambda _; _ } ], _)
               when Lang.(lang =*= Ruby || lang =*= Crystal || lang =*= Scala) ->
-              (inner_callee, inner_args)
-            | _ -> (callee, args_list)
+              (inner_callee, inner_args, true)
+            | _ -> (callee, args_list, false)
+          in
+          (* The inner call of a block call is visited, and recorded if it
+             does not resolve, on its own. *)
+          let record (written_callee : G.expr) (callee : G.expr) (call : G.expr)
+              (unresolved : unresolved_call list) : unresolved_call list =
+            if block_call then unresolved
+            else record written_callee callee call unresolved
           in
           let call_callee, call_args_list =
             match named_by_send call_callee call_args_list with
@@ -350,37 +421,24 @@ let extract_calls ~(lang : Lang.t)
             | None -> (call_callee, call_args_list)
           in
           let call_arity = List.length call_args_list in
-          let calls =
+          let calls, unresolved =
             match identify_callee_cached ~call_arity call_callee with
             | Some fn_id ->
-              (* Ruby/Crystal [ClassName.new()] uses the class-name token, not the method token. *)
-              let tok =
-                match callee.G.e with
-                | G.DotAccess (_, _, G.FN (G.Id (("new", _), _)))
-                  when Lang.(lang =*= Ruby || lang =*= Crystal) ->
-                  (match AST_generic_helpers.ii_of_any (G.E e) with
-                   | tok :: _ -> tok
-                   | [] -> Tok.unsafe_fake_tok "")
-                | G.DotAccess (_, _, G.FN (G.Id ((_, method_tok), _))) ->
-                  method_tok
-                | _ ->
-                  (match AST_generic_helpers.ii_of_any (G.E e) with
-                   | tok :: _ -> tok
-                   | [] -> Tok.unsafe_fake_tok "")
-              in
-              (fn_id, tok) :: calls
+              ((fn_id, site_tok_of_member_callee ~lang callee e) :: calls,
+               unresolved)
             | None ->
               (match callee.G.e with
                | G.DotAccess ({ e = G.N (G.Id ((var_name, _), _)); _ }, _,
                               G.FN (G.Id ((method_name, method_tok), _)))
                  when List.mem method_name invoke_methods ->
                  (match resolve_invocation ~caller_parent_path var_name with
-                  | Some fn_id -> (fn_id, method_tok) :: calls
-                  | None -> calls)
-               | _ -> calls)
+                  | Some fn_id -> ((fn_id, method_tok) :: calls, unresolved)
+                  | None ->
+                    (calls, record written_callee callee e unresolved))
+               | _ -> (calls, record written_callee callee e unresolved))
           in
           let calls = List.fold_left unresolved_arg_call calls call_args_list in
-          (calls, callbacks)
+          (calls, callbacks, unresolved)
         | G.New (_tok, ty, id_info, (_, args_list, _)) ->
           (* Use the class-name token to match class_construction's eorig. *)
           let calls =
@@ -401,7 +459,7 @@ let extract_calls ~(lang : Lang.t)
             | None -> calls
           in
           let calls = List.fold_left unresolved_arg_call calls args_list in
-          (calls, callbacks)
+          (calls, callbacks, unresolved)
         | G.Xml { G.xml_kind = (G.XmlClassic (_, name, _, _)
                               | G.XmlSingleton (_, name, _)); _ }
           when Lang_config.xml_elements_are_calls lang ->
@@ -415,22 +473,13 @@ let extract_calls ~(lang : Lang.t)
                | G.Id ((_, t), _) -> t
                | G.IdQualified { name_last = ((_, t), _); _ } -> t
              in
-             ((fn_id, tok) :: calls, callbacks)
+             ((fn_id, tok) :: calls, callbacks, unresolved)
            | None -> acc)
-        | _ -> acc) ([], []) fdef
+        | _ -> acc) ([], [], []) fdef
   in
-  let resolved = calls |> dedup_fn_ids in
-  (* Same fold scope as [calls] so [total]/[resolved] are commensurable. *)
-  let total =
-    Walker.fold_exprs_in_fdef ~skip_nested_fdefs:skip_nested (fun n e ->
-      match e.G.e with
-      | G.Call ({ e = G.IdSpecial (G.Op _, _); _ }, _) -> n
-      | G.Call _ | G.New _ -> n + 1
-      | _ -> n) 0 fdef
-  in
-  { calls = resolved;
+  { calls = calls |> dedup_fn_ids;
     callbacks = callbacks;
-    unresolved_call_sites = max 0 (total - List.length resolved) }
+    unresolved }
 
 let extract_decorator_calls
     ~(identify_callee : Callee_resolution.call_site_resolver)
@@ -460,8 +509,9 @@ let extract_decorator_calls
 let extract_toplevel_calls ~(lang : Lang.t)
     ~(identify_callee : Callee_resolution.call_site_resolver)
     ~(func_lookup : Func_lookup.t)
+    ~(record_unresolved : bool)
     (ast : G.program)
-  : (fn_id * Tok.t) list =
+  : toplevel_edges =
   (* Clear [local_imports]: not inherited at top level. *)
   let func_lookup = Func_lookup.with_local_imports func_lookup None in
   Log.debug (fun m -> m "CALL_EXTRACT: Starting extraction for top-level statements");
@@ -470,34 +520,34 @@ let extract_toplevel_calls ~(lang : Lang.t)
     memo_lookup_or_compute ~lang memo_tbl ~call_arity callee (fun () ->
         identify_callee ~func_lookup ~caller_parent_path:[] ~call_arity callee)
   in
-  Walker.fold_exprs_in_program ~skip_nested_fdefs:true (fun acc e ->
-    match e.G.e with
-    | G.Call (callee, args) ->
-      let callee = callee_with_member_identifier ~lang callee in
-      let callee, args_list =
-        let _, args_list, _ = args in
-        match AST_generic_helpers.call_of_shell_command callee args_list with
-        | Some (command_callee, command_args) -> (command_callee, command_args)
-        | None -> (callee, args_list)
-      in
-      let call_arity = List.length args_list in
-      (match identify_callee_cached ~call_arity callee with
-       | Some fn_id ->
-         let tok =
-           match callee.G.e with
-           | G.DotAccess (_, _, G.FN (G.Id ((_, method_tok), _))) ->
-             method_tok
-           | _ ->
-             (match AST_generic_helpers.ii_of_any (G.E e) with
-              | tok :: _ -> tok
-              | [] -> Tok.unsafe_fake_tok "")
-         in
-         Log.debug (fun m ->
-           m "CALL_EXTRACT: Found top-level call to %s" (show_fn_id fn_id));
-         (fn_id, tok) :: acc
-       | None -> acc)
-    | _ -> acc) [] ast
-  |> dedup_fn_ids
+  let calls, unresolved =
+    Walker.fold_exprs_in_program ~skip_nested_fdefs:true
+      (fun ((calls, unresolved) as acc) e ->
+      match e.G.e with
+      | G.Call (written_callee, args) ->
+        let callee = callee_with_member_identifier ~lang written_callee in
+        let callee, args_list =
+          let _, args_list, _ = args in
+          match AST_generic_helpers.call_of_shell_command callee args_list with
+          | Some (command_callee, command_args) -> (command_callee, command_args)
+          | None -> (callee, args_list)
+        in
+        let call_arity = List.length args_list in
+        (match identify_callee_cached ~call_arity callee with
+         | Some fn_id ->
+           let tok = toplevel_site_tok_of_member_callee callee e in
+           Log.debug (fun m ->
+             m "CALL_EXTRACT: Found top-level call to %s" (show_fn_id fn_id));
+           ((fn_id, tok) :: calls, unresolved)
+         | None ->
+           if record_unresolved then
+             (calls,
+              add_unresolved (toplevel_site_tok_of_member_callee callee e)
+                written_callee unresolved)
+           else acc)
+      | _ -> acc) ([], []) ast
+  in
+  { toplevel_calls = dedup_fn_ids calls; toplevel_unresolved = unresolved }
 
 let extract_toplevel_hof_callbacks
     ~(lang : Lang.t)
@@ -602,7 +652,7 @@ let build_call_graph ~(lang : Lang.t) (ast : G.program)
               ~resolve_invocation:(fun ~caller_parent_path var_name ->
                 Option.map (fun (f : func_info) -> f.fn_id)
                   (find_func_in_scope funcs caller_parent_path var_name))
-              ~func_lookup
+              ~func_lookup ~record_unresolved:false
               ~caller_parent_path:fn_id fdef
           in
 
@@ -641,12 +691,12 @@ let build_call_graph ~(lang : Lang.t) (ast : G.program)
     ast;
 
   (* Extract calls from top-level code (outside any function) and add edges to <top_level> *)
-  let toplevel_calls =
+  let { toplevel_calls; _ } =
     extract_toplevel_calls ~lang
       ~identify_callee:
         (Callee_resolution.identify_callee ~lang ~all_funcs:funcs
            ~type_state:Type_state.empty)
-      ~func_lookup ast
+      ~func_lookup ~record_unresolved:false ast
   in
   List.iter
     (fun (callee_fn_id, call_tok) ->

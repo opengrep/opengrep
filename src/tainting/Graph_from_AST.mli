@@ -33,12 +33,26 @@ val fn_id_to_node : fn_id -> Function_id.t option
 val resolved_name_of_fn_id :
   ?allow_located_fake:bool -> fn_id -> AST_generic.resolved_name option
 
+(* A call whose callee does not resolve, at [site], the token the call graph
+   would record for an edge of the call: the identifier of the method of
+   [receiver.method(...)], or else the first token of the call. Inside a
+   function, a Ruby or Crystal [ClassName.new] is at its first token, and
+   outside every function at [new]. *)
+type unresolved_call = { site : Tok.t; callee : AST_generic.expr }
+
 type fdef_edges = {
   calls : (fn_id * Tok.t) list;
   callbacks : (fn_id * Tok.t * IL.name option) list;
-  unresolved_call_sites : int;
+  unresolved : unresolved_call list;
 }
 
+type toplevel_edges = {
+  toplevel_calls : (fn_id * Tok.t) list;
+  toplevel_unresolved : unresolved_call list;
+}
+
+(* [unresolved] holds the calls whose callee does not resolve, other than
+   operators and syntax, when [record_unresolved], and is empty otherwise. *)
 val extract_calls :
   lang : Lang.t ->
   identify_callee : Callee_resolution.call_site_resolver ->
@@ -46,6 +60,7 @@ val extract_calls :
   resolve_construction : Callee_resolution.construction_resolver ->
   resolve_invocation : Callee_resolution.invocation_resolver ->
   func_lookup : Func_lookup.t ->
+  record_unresolved : bool ->
   ?caller_parent_path : fn_id ->
   AST_generic.function_definition ->
   fdef_edges
@@ -57,12 +72,14 @@ val extract_decorator_calls :
   AST_generic.attribute list ->
   (fn_id * Tok.t) list
 
+(* [toplevel_unresolved] as [unresolved] of [extract_calls]. *)
 val extract_toplevel_calls :
   lang:Lang.t ->
   identify_callee : Callee_resolution.call_site_resolver ->
   func_lookup : Func_lookup.t ->
+  record_unresolved : bool ->
   AST_generic.program ->
-  (fn_id * Tok.t) list
+  toplevel_edges
 
 val extract_toplevel_hof_callbacks :
   lang : Lang.t ->

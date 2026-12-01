@@ -1,0 +1,7 @@
+--- begin input files ---
+a.js
+--- end input files ---
+id,kind,name,file,line,col,byte
+0,function,<top_level>,a.js,1,0,0
+1,function,f,a.js,1,9,9
+2,module,a,a.js,,,

@@ -1,0 +1,22 @@
+--- begin input files ---
+main.py
+pkg/__init__.py
+pkg/mod.py
+--- end input files ---
+id,kind,name,file,line,col,byte
+0,function,<top_level>,main.py,1,0,0
+1,function,<top_level>,pkg/__init__.py,1,0,0
+2,function,<top_level>,pkg/mod.py,1,0,0
+3,class,pkg.mod.X,pkg/mod.py,1,6,6
+4,module,main,main.py,,,
+5,module,pkg,pkg/__init__.py,,,
+6,module,pkg.mod,pkg/mod.py,,,
+7,external,os,,,,
+source,target,kind,file,line,col,byte
+4,0,contains,,,,
+4,3,imports,main.py,2,0,10
+4,7,imports,main.py,1,0,0
+5,1,contains,,,,
+5,3,imports,pkg/__init__.py,1,0,0
+6,2,contains,,,,
+6,3,contains,,,,

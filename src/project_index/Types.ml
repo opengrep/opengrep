@@ -79,3 +79,8 @@ type file_info = {
   fi_observations : Walker.Observation.t list;
   fi_module_object : Names.Class_qn.t option;
 }
+
+type unresolved_call = {
+  uc_caller : Function_id.t;
+  uc_call : Graph_from_AST.unresolved_call;
+}

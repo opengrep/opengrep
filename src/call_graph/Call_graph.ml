@@ -17,8 +17,9 @@ type edge_kind =
 [@@deriving show, eq, ord]
 
  (** Call graph edge - represents a call from one function to another *)
+(* [call_site] is [None] for an edge whose call token is fake. *)
 type edge = {
-  call_site : Pos.t;
+  call_site : Pos.t option;
   kind : edge_kind;
 }
 [@@deriving show, eq, ord]
@@ -26,7 +27,7 @@ type edge = {
 (* Required by OCamlGraph's ConcreteBidirectionalLabeled functor.
    Never actually used since we always call G.add_edge_e with explicit labels. *)
 let default_edge = {
-  call_site = { Pos.bytepos = 0; line = 0; column = 0; file = Fpath.v "." };
+  call_site = None;
   kind = Call;
 }
 
@@ -70,39 +71,17 @@ module G = struct
     end
 end
 
-(** For DOT export *)
-module Display = struct
-  include G
-
-  let vertex_name (v : node) =
-    let fn_name = show_node v in
-    let file, line, col = Function_id.to_file_line_col v in
-    Printf.sprintf "\"%s at l:%d c:%d\\n%s\"" fn_name line col file
-
-  let graph_attributes _ = []
-  let default_vertex_attributes _ = []
-  let vertex_attributes _ = []
-  let default_edge_attributes _ = []
-  let edge_attributes (_, label, _) =
-    let pos = label.call_site in
-    [ `Label (Printf.sprintf "l:%d c:%d" pos.Pos.line pos.Pos.column) ]
-  let get_subgraph _ = None
-end
-
-module Dot = Graph.Graphviz.Dot (Display)
-    
 (* OCamlgraph: Use built-in algorithms *)
 module Topo = Graph.Topological.Make (G)
 module SCC = Graph.Components.Make (G)
 
 (** Helpers **)
 
-let pos_of_tok (tok : Tok.t) : Pos.t =
-  if Tok.is_fake tok then
-    { Pos.bytepos = 0; line = 0; column = 0; file = Fpath.v "." }
+let pos_of_tok (tok : Tok.t) : Pos.t option =
+  if Tok.is_fake tok then None
   else
     let loc = Tok.unsafe_loc_of_tok tok in
-    { Pos.bytepos = loc.pos.bytepos; line = loc.pos.line; column = loc.pos.column; file = loc.pos.file }
+    Some { Pos.bytepos = loc.pos.bytepos; line = loc.pos.line; column = loc.pos.column; file = loc.pos.file }
 
 (* Helper to create an edge label from call site token and optional kind *)
 let mk_edge_label ?(kind : edge_kind = Call) (call_tok : Tok.t) : edge =
@@ -112,6 +91,20 @@ let mk_edge_label ?(kind : edge_kind = Call) (call_tok : Tok.t) : edge =
 let add_edge ?(kind : edge_kind = Call) (graph : G.t) ~(src : node) ~(dst : node) ~(call_tok : Tok.t) =
   let edge_label = mk_edge_label ~kind call_tok in
   G.add_edge_e graph (G.E.create src edge_label dst)
+
+(* [file:line:column] of a call site, [-] for an edge without one *)
+let string_of_call_site (site : Pos.t option) : string =
+  match site with
+  | Some (pos : Pos.t) ->
+      Printf.sprintf "%s:%d:%d" (Fpath.to_string pos.file) pos.line pos.column
+  | None -> "-"
+
+let show_site (site : Pos.t option) : string =
+  match site with
+  | Some (pos : Pos.t) ->
+      Printf.sprintf "%s:%d:%d bytepos=%d" (Fpath.to_string pos.file) pos.line
+        pos.column pos.bytepos
+  | None -> "none"
 
 (* Query call graph to find callee node based on call site token.
    Note: edges go callee -> caller, so we use pred_e to get edges into caller. *)
@@ -137,18 +130,19 @@ let lookup_callee_from_graph (graph : G.t option)
         let incoming_edges = G.pred_e g caller in
 
         Log.debug (fun m ->
-            m "CALL_GRAPH LOOKUP: caller=%s call_pos=(%s:%d:%d bytepos=%d) incoming_edges=%d"
-              (show_node caller)
-              (Fpath.to_string call_pos.Pos.file)
-              call_pos.Pos.line call_pos.Pos.column call_pos.Pos.bytepos
+            m "CALL_GRAPH LOOKUP: caller=%s call_pos=(%s) incoming_edges=%d"
+              (show_node caller) (show_site call_pos)
               (List.length incoming_edges));
 
-        (* Find edge with matching call_site position *)
+        (* Find edge with matching call_site position; a fake call token has
+           no site and matches no edge. *)
         let exact_match =
           incoming_edges
           |> List.find_opt (fun edge ->
-              let label = G.E.label edge in
-              Pos.equal label.call_site call_pos)
+              match ((G.E.label edge).call_site, call_pos) with
+              | Some (site : Pos.t), Some (call : Pos.t) -> Pos.equal site call
+              | Some _, None
+              | None, _ -> false)
         in
         (match exact_match with
         | Some edge ->
@@ -161,24 +155,27 @@ let lookup_callee_from_graph (graph : G.t option)
                 let same_line_edges =
                   incoming_edges
                   |> List.filter_map (fun edge ->
-                         let (site : Pos.t) = (G.E.label edge).call_site in
-                         if Int.equal site.line call_pos.Pos.line then
+                         match ((G.E.label edge).call_site, call_pos) with
+                         | Some (site : Pos.t), Some (call : Pos.t)
+                           when Int.equal site.line call.line ->
                            Some
-                             (Printf.sprintf "callee=%s site=(%s:%d:%d bytepos=%d)"
+                             (Printf.sprintf "callee=%s site=(%s)"
                                 (show_node (G.E.src edge))
-                                (Fpath.to_string site.file)
-                                site.line site.column site.bytepos)
-                         else None)
+                                (show_site (Some site)))
+                         | _ -> None)
                 in
                 m "CALL_GRAPH LOOKUP: same-line edges: %s"
                   (String.concat "; " same_line_edges));
             let lc_match =
               incoming_edges
               |> List.find_opt (fun edge ->
-                  let (site : Pos.t) = (G.E.label edge).call_site in
-                  Int.equal site.line call_pos.Pos.line
-                  && Int.equal site.column call_pos.Pos.column
-                  && Fpath_.equal site.file call_pos.Pos.file)
+                  match ((G.E.label edge).call_site, call_pos) with
+                  | Some (site : Pos.t), Some (call : Pos.t) ->
+                    Int.equal site.line call.line
+                    && Int.equal site.column call.column
+                    && Fpath_.equal site.file call.file
+                  | Some _, None
+                  | None, _ -> false)
             in
             match lc_match with
             | Some edge ->
@@ -212,7 +209,7 @@ let make_paths_absolute (project_root : Fpath.t) (graph : G.t) : G.t =
       let src = Function_id.make_absolute project_root (G.E.src edge) in
       let dst = Function_id.make_absolute project_root (G.E.dst edge) in
       let label = G.E.label edge in
-      let label = { label with call_site = abs_pos label.call_site } in
+      let label = { label with call_site = Option.map abs_pos label.call_site } in
       G.add_edge_e new_graph (G.E.create src label dst))
     graph;
   (* Preserve isolated vertices (no edges). *)
