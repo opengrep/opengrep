@@ -1,0 +1,14 @@
+rules:
+  - id: method-reference-interface-method
+    languages: [java]
+    severity: ERROR
+    message: >
+      The value of `source()` reaches the sink through the method reference
+      `h::handle` of an interface method.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

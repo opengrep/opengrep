@@ -1,0 +1,12 @@
+rules:
+  - id: callback-joined-with-this-field
+    mode: taint
+    languages:
+      - javascript
+    message: |
+      Taint passed to a callback parameter joined with a field of this
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)
+    severity: ERROR

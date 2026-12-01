@@ -1,0 +1,15 @@
+rules:
+  - id: sym-prop-expansion-with-operator
+    languages:
+      - bash
+    message: |
+      A variable whose value holds an expansion with an operator keeps that value
+    severity: ERROR
+    options:
+      symbolic_propagation: true
+    patterns:
+      - pattern: curl "${$U}"
+      - metavariable-pattern:
+          metavariable: $U
+          patterns:
+            - pattern-regex: 'http://'

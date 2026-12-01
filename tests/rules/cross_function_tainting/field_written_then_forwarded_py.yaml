@@ -1,0 +1,12 @@
+rules:
+  - id: field-written-then-forwarded
+    mode: taint
+    languages:
+      - python
+    message: |
+      Taint of a field forwarded through a function that writes another field
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)
+    severity: ERROR

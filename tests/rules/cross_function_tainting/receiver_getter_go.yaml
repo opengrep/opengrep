@@ -1,0 +1,12 @@
+rules:
+  - id: receiver-getter
+    mode: taint
+    languages:
+      - go
+    message: |
+      Taint of a field returned by a getter method on its receiver
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)
+    severity: ERROR

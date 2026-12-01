@@ -1,0 +1,15 @@
+rules:
+  - id: opaque-result-returned-carries-fields
+    languages: [php]
+    severity: ERROR
+    message: >
+      A function that returns the result of an unknown function applied to its
+      parameter returns the taint of every field of the argument, so a tainted
+      field of the argument reaches the sink at the caller.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: $_GET[...]
+    pattern-sinks:
+      - pattern: sink(...)

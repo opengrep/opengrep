@@ -1,0 +1,12 @@
+rules:
+  - id: many-fields-cleaned-then-forwarded
+    mode: taint
+    languages:
+      - python
+    message: |
+      Taint of a field read on a derived value after many fields are cleaned
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)
+    severity: ERROR

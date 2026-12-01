@@ -130,6 +130,10 @@ let rec is_symbolic_expr expr =
   | G.Cast (_, _, e)
   | G.DotAccess (e, _, FN _) ->
       is_symbolic_expr e
+  (* The matcher matches a shell expansion with an operator as its variable. *)
+  | G.OtherExpr ((kind, _), [ G.E e ])
+    when String.equal kind H.shell_expansion_with_operator ->
+      is_symbolic_expr e
   | G.ArrayAccess (e1, (_, e2, _)) -> is_symbolic_expr e1 && is_symbolic_expr e2
   | G.Call (e, (_, args, _)) ->
       is_symbolic_expr e && List.for_all is_symbolic_arg args

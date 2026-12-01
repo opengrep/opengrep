@@ -1,0 +1,14 @@
+rules:
+  - id: first-class-callable-interface-method
+    languages: [php]
+    severity: ERROR
+    message: >
+      The request value reaches the sink through the first class callable
+      `$h->handle(...)` of an interface method.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: $_GET[...]
+    pattern-sinks:
+      - pattern: sink(...)

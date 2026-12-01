@@ -1,0 +1,12 @@
+rules:
+  - id: field-overwritten-then-forwarded
+    mode: taint
+    languages:
+      - python
+    message: |
+      Taint of a field read on the result of an unknown function
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)
+    severity: ERROR

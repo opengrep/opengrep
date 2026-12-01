@@ -1,0 +1,13 @@
+rules:
+  - id: error-suppression-field-read
+    mode: taint
+    languages:
+      - php
+    message: |
+      Taint of a field read on an expression under the error-suppression
+      operator
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)
+    severity: ERROR

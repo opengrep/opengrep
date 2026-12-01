@@ -94,18 +94,19 @@ let taints_and_shape_are_relevant taints shape =
 
 (* TODO: This should fix shapes too. *)
 (* Deep-struct languages over large codebases explode poly-taint width
-   at the default bound; lower them (none has a test needing more). See
-   [taint_MAX_POLY_OFFSET]. *)
+   at the default bound; lower them. See [taint_MAX_POLY_OFFSET]. *)
 let max_poly_offset (lang : Lang.t) : int =
   match lang with
   (* Cap 2 measured on grafana (2026-07, 13 go rules): converges at ~4x
      the cap-1 scan time (488s vs ~120s) and removes 22 of 806 findings
-     by source/sink identity — all field-confusion FPs (at cap 1 every
+     by source/sink identity, all field-confusion FPs (at cap 1 every
      field of a depth-1-truncated struct aliases, so e.g. an int
      threshold "flows" into a filepath.Join sink). No sink location
      gains or loses coverage. Raising the cap is a 4x-cost /
-     trace-precision tradeoff; cap 4 explodes (composition width). *)
-  | Lang.Go -> Limits_semgrep.taint_MAX_POLY_OFFSET_FLAT
+     trace-precision tradeoff; cap 4 explodes (composition width).
+     Go takes cap 2: a read of a field of a field, such as [r.inner.a],
+     keeps its own key; at 1 it reads every field of [r.inner]. *)
+  | Lang.Go -> Limits_semgrep.taint_MAX_POLY_OFFSET_DEEP_STRUCT
   | _ -> Limits_semgrep.taint_MAX_POLY_OFFSET
 
 (* A repeated segment is a composition cycle only when it is the same
@@ -157,14 +158,46 @@ let compose_offset ?(max : int option) ~(lang : Lang.t)
   in
   go (List.rev base) (List.length base) offset
 
+(* Whether [o] is a field of function type, the offset of a method call. *)
+let is_method_offset (o : T.offset) : bool =
+  match o with
+  | T.Ofld n -> (
+      match !(n.id_info.id_type) with
+      | Some { t = G.TyFun _; _ } -> true
+      | _ -> false)
+  | T.Oint _
+  | T.Ostr _
+  | T.Oslice _
+  | T.Oany ->
+      false
+
+let is_excluded (o : T.offset) (excluded : T.offset list list) : bool =
+  match excluded with
+  | [] -> false
+  | _ :: _ ->
+      List.exists
+        (function
+          | [ o' ] -> Int.equal (T.compare_offset o o') 0
+          | _ -> false)
+        excluded
+
+(* The offsets of [excluded] under the field [o], relative to it. *)
+let excluded_under (o : T.offset) (excluded : T.offset list list) :
+    T.offset list list =
+  match excluded with
+  | [] -> []
+  | _ :: _ ->
+      excluded
+      |> List.filter_map (function
+           | o' :: (_ :: _ as rest) when Int.equal (T.compare_offset o o') 0
+             ->
+               Some rest
+           | _ -> None)
+
 let fix_poly_taint_with_offset ?(max : int option) ~(lang : Lang.t) offset
     taints =
-  let type_of_offset o =
-    match o with
-    | T.Ofld n -> !(n.id_info.id_type)
-    | _ -> None
-  in
-  let add_offset_to_lval o ({ offset; _ } as orig_lval : T.lval) =
+  let extend_lval (o : T.offset) ({ offset; _ } as orig_lval : T.lval) :
+      T.lval option =
     let extended_lval = { orig_lval with offset = orig_lval.offset @ [ o ] } in
     if
       (* If the offset we are trying to take is already in the
@@ -191,20 +224,20 @@ let fix_poly_taint_with_offset ?(max : int option) ~(lang : Lang.t) offset
       (* Both bounds live in [compose_offset]; extension happened iff the
          composed offset is longer. *)
       List.compare_lengths (compose_offset ?max ~lang offset [ o ]) offset > 0
-    then extended_lval
+    then Some extended_lval
     else (
       (* Debug, not warn: fires per capped lval in the fixpoint's hottest
          loop — tens of millions of times on offset-heavy scans. *)
       Log.debug (fun m ->
           m "Taint_lval_env.fix_poly_taint_with_offset: %s is too long"
             (T.show_lval extended_lval));
-      orig_lval)
+      None)
   in
   offset
   |> List.fold_left
        (fun taints o ->
-         match (type_of_offset o, o) with
-         | Some { t = TyFun _; _ }, _ ->
+         match o with
+         | _ when is_method_offset o ->
             (* We have an l-value like `o.f` where `f` has a function type,
              * so it's a method call, we return nothing here. We cannot just
              * return `xtaint`, which is the taint of `o` in the environment;
@@ -213,30 +246,197 @@ let fix_poly_taint_with_offset ?(max : int option) ~(lang : Lang.t) offset
              * 'o@i', the call `o.getX()` would have taints '{o@i, o@i.x}'
              * when it should only have taints '{o@i.x}'. *)
             Taints.empty
-         | _, Oany ->
+         | T.Oany ->
             (* Cannot handle this offset. *)
             taints
-         | __any__, ((Ofld _ | Ostr _ | Oint _ | Oslice _) as o) ->
+         | (T.Ofld _ | T.Ostr _ | T.Oint _ | T.Oslice _) as o ->
             (* Not a method call (to the best of our knowledge) or
              * an unresolved Java `getX` method. *)
              taints
+             (* The fields of [lval.o] are clean when [o] is excluded. *)
+             |> Taints.filter (fun (b : T.guarded_taint) ->
+                    match b.taint.orig with
+                    | Shape_var (lval, excluded) ->
+                        not
+                          (is_excluded o excluded
+                          && Option.is_some (extend_lval o lval))
+                    | Var _
+                    | Src _
+                    | Control ->
+                        true)
              (* [f] rewrites the taint identity (Map key), so must re-key. *)
              |> Taints.map_taint (fun (taint : T.taint) ->
                     match taint.orig with
                     | Var lval ->
-                        let lval' = add_offset_to_lval o lval in
+                        let lval' =
+                          Option.value (extend_lval o lval) ~default:lval
+                        in
                         { taint with orig = Var lval' }
-                    | Shape_var lval ->
-                        let lval' = add_offset_to_lval o lval in
-                        { taint with orig = Shape_var lval' }
+                    | Shape_var (lval, excluded) -> (
+                        match extend_lval o lval with
+                        | None ->
+                            (* [lval] stands for [lval.o] too, whose
+                             * excluded offsets are not those of [lval]. *)
+                            { taint with orig = Shape_var (lval, []) }
+                        | Some lval' ->
+                            {
+                              taint with
+                              orig = Shape_var (lval', excluded_under o excluded);
+                            })
                     | Src _
                     | Control ->
                         taint))
        taints
 
-(* A read of [offset] on a parameter's shape 'Arg (arg, base_offsets)', whose
- * value carries [taints]: the polymorphic taints extended by [offset], under
- * the shape extended the same way. 'None' when [offset] is a method call. *)
+(* The 'Shape_var' of the l-value of each 'Var' taint in [taints], under the
+ * same guard, except the offsets [excluded]. *)
+let shape_vars_of_vars ~(excluded : T.offset list list) (taints : Taints.t) :
+    Taints.t =
+  Taints.fold
+    (fun (b : T.guarded_taint) (acc : Taints.t) ->
+      match b.taint.orig with
+      | T.Var lval ->
+          Taints.add
+            { b with taint = { b.taint with orig = T.Shape_var (lval, excluded) } }
+            acc
+      | T.Src _
+      | T.Shape_var _
+      | T.Control ->
+          acc)
+    taints Taints.empty
+
+module Lval_set = Set.Make (struct
+  type t = T.lval
+
+  let compare = T.compare_lval
+end)
+
+let lvals_of_taints (lval_of_orig : T.orig -> T.lval option)
+    (taints : Taints.t) : Lval_set.t =
+  Taints.fold
+    (fun (b : T.guarded_taint) (acc : Lval_set.t) ->
+      match lval_of_orig b.taint.orig with
+      | Some (lval : T.lval) -> Lval_set.add lval acc
+      | None -> acc)
+    taints Lval_set.empty
+
+let var_lvals_of_taints : Taints.t -> Lval_set.t =
+  lvals_of_taints (function
+    | T.Var lval -> Some lval
+    | T.Shape_var _
+    | T.Src _
+    | T.Control ->
+        None)
+
+let shape_var_lvals_of_taints : Taints.t -> Lval_set.t =
+  lvals_of_taints (function
+    | T.Shape_var (lval, _) -> Some lval
+    | T.Var _
+    | T.Src _
+    | T.Control ->
+        None)
+
+let var_taints_outside (lvals : Lval_set.t) (taints : Taints.t) : Taints.t =
+  taints
+  |> Taints.filter (fun (b : T.guarded_taint) ->
+         match b.taint.orig with
+         | T.Var lval -> not (Lval_set.mem lval lvals)
+         | T.Shape_var _
+         | T.Src _
+         | T.Control ->
+             false)
+
+(* The taint of a read of [offset] that finds no cell for it in [shape], on a
+ * value that carries [taints]. A value with shape 'Bot' records nothing of
+ * its fields, which need not be fields of the values its taints refer to:
+ * the read carries [taints] and the 'Shape_var' of each 'Var' taint whose
+ * l-value has none in [taints]. On another shape, a 'Var' taint with its
+ * 'Shape_var' beside it is that of a value derived from its l-value, as the
+ * result of an unknown call, whatever shape writes to the value have since
+ * given it: the read keeps both, and the 'Shape_var' keeps the offsets clean
+ * where it was made; the read extends the other polymorphic taints by
+ * [offset]. A method offset reads no taint. *)
+let taints_of_missed_read ?(max : int option) ~(lang : Lang.t) ~(shape : shape)
+    (offset : T.offset list) (taints : Taints.t) : Taints.t =
+  let is_method_read = List.exists is_method_offset offset in
+  match shape with
+  | Bot when not is_method_read ->
+      let vars_without_shape_var =
+        var_taints_outside (shape_var_lvals_of_taints taints) taints
+      in
+      Taints.union taints
+        (shape_vars_of_vars ~excluded:[] vars_without_shape_var)
+  | (Obj _ | Arg _ | Fun _) when not is_method_read ->
+      let shape_var_lvals = shape_var_lvals_of_taints taints in
+      if Lval_set.is_empty shape_var_lvals then
+        fix_poly_taint_with_offset ?max ~lang offset taints
+      else
+        let var_lvals = var_lvals_of_taints taints in
+        let has_counterpart (b : T.guarded_taint) : bool =
+          match b.taint.orig with
+          | T.Var lval -> Lval_set.mem lval shape_var_lvals
+          | T.Shape_var (lval, _) -> Lval_set.mem lval var_lvals
+          | T.Src _
+          | T.Control ->
+              false
+        in
+        let paired = Taints.filter has_counterpart taints in
+        taints
+        |> Taints.filter (fun (b : T.guarded_taint) -> not (has_counterpart b))
+        |> fix_poly_taint_with_offset ?max ~lang offset
+        |> Taints.union paired
+  | Bot
+  | Obj _
+  | Arg _
+  | Fun _ ->
+      fix_poly_taint_with_offset ?max ~lang offset taints
+
+(* Whether a value that carries [taints] is derived from an l-value, as the
+ * result of an unknown call on it: it carries a 'Shape_var'. *)
+let is_derived (taints : Taints.t) : bool =
+  Taints.exists
+    (fun (b : T.guarded_taint) ->
+      match b.taint.orig with
+      | T.Shape_var _ -> true
+      | T.Var _
+      | T.Src _
+      | T.Control ->
+          false)
+    taints
+
+(* The shape of the value that a read finds no cell for in [shape], on a
+ * value that carries [read_taints], carrying [taints], the result of
+ * 'taints_of_missed_read'. When every polymorphic taint of that value refers
+ * to one base and the value read is not derived from one (no 'Shape_var' in
+ * [read_taints]), the value is that base at those paths,
+ * 'Arg (base, paths)'; otherwise it records nothing, 'Bot'. *)
+let shape_of_missed_read (shape : shape) ~(read_taints : Taints.t)
+    (taints : Taints.t) : shape =
+  let shape = if is_derived read_taints then Bot else shape in
+  let base_paths =
+    Taints.fold
+      (fun (b : T.guarded_taint) (acc : (T.base * T.offset list) list option) ->
+        match (b.taint.orig, acc) with
+        | T.Var { base; offset }, Some paths -> (
+            match paths with
+            | (base', _) :: _ when not (T.equal_base base base') -> None
+            | _ -> Some ((base, offset) :: paths))
+        | _, None -> None
+        | (T.Src _ | T.Shape_var _ | T.Control), Some _ -> acc)
+      taints (Some [])
+  in
+  match (shape, base_paths) with
+  | (Obj _ | Arg _ | Fun _), Some (((base, _) :: _) as paths) ->
+      Arg
+        (base, List.sort_uniq (List.compare T.compare_offset) (List.map snd paths))
+  | Bot, _
+  | (Obj _ | Arg _ | Fun _), (Some [] | None) ->
+      Bot
+
+(* A read of [offset] on the shape 'Arg (arg, base_offsets)' of a parameter, a
+ * field of 'this' or a global, whose value carries [taints]: the polymorphic
+ * taints extended by [offset], under the shape extended the same way. 'None'
+ * when [offset] is a method call. *)
 let find_in_arg ?max ~lang ~taints offset arg base_offsets =
   (* Mirror the method-vs-field discriminator from
    * [fix_poly_taint_with_offset]: when any offset segment has a
@@ -244,17 +444,7 @@ let find_in_arg ?max ~lang ~taints offset arg base_offsets =
    * value (e.g. [arr.begin()] in C++). Extending the Arg shape through
    * the method would make the receiver look like a callback and fire
    * false HOF dispatch. Fall through to the poly-taint path instead. *)
-  let offset_is_method =
-    List.exists
-      (function
-        | T.Ofld n -> (
-            match !(n.id_info.id_type) with
-            | Some { t = G.TyFun _; _ } -> true
-            | _ -> false)
-        | _ -> false)
-      offset
-  in
-  if offset_is_method then None
+  if List.exists is_method_offset offset then None
   else
     (* Extend each alternative path with the additional [offset],
      * via [compose_offset] (cycle guard + [taint_MAX_POLY_OFFSET]
@@ -280,12 +470,12 @@ let find_in_arg ?max ~lang ~taints offset arg base_offsets =
 (* [cell] with every 'Clean' leaf, at any depth, given the taint a read of
  * the leaf gives on the other path: [leaf], the taint of that path's whole
  * value, extended by the leaf's [offset] from the joined cell
- * ('fix_poly_taint_with_offset', as 'option_of_find_result' extends a
- * carried taint; a method offset gives none). The leaf is dropped when a
- * read of it would carry exactly [leaf] down to it anyway ([carry] is what
- * the read carries into [cell]: the taint of the nearest enclosing cell that
- * has one, 'find_in_cell_w_carry'), else replaced by a cell holding that
- * taint. Every other cell keeps its own taint. 'None' when nothing is left
+ * ('fix_poly_taint_with_offset'; a method offset gives none). The leaf is
+ * dropped when a read of it would carry exactly [leaf] down to it anyway
+ * ([carry] is what the read carries into [cell]: the taint of the nearest
+ * enclosing cell that has one, 'find_in_cell_w_carry'), else replaced by a
+ * cell holding that taint. Every other cell keeps its own taint. 'None' when
+ * nothing is left
  * of [cell] (INVARIANT(cell)); [cell] itself when it has no 'Clean' leaf, in
  * one pass, so a join that changes nothing allocates nothing. *)
 let rec replace_clean_leaves ~lang ~offset ~carry ~leaf
@@ -443,16 +633,22 @@ and unify_shape ~lang shape1 shape2 =
               (Signature.show_params params1)
               (Signature.show_params params2));
         shape1)
-  | Arg (arg1, offsets1), Arg (arg2, offsets2) when T.equal_arg arg1 arg2 ->
-      (* Same parameter — set-union the alternative offsets so a value
+  | Arg (arg1, offsets1), Arg (arg2, offsets2) when T.equal_base arg1 arg2 ->
+      (* Same base: set-union the alternative offsets so a value
        * bound to different offsets across branches retains every
        * alternative. [sort_uniq] gives a canonical order and dedups. *)
       let merged =
         List.sort_uniq (List.compare T.compare_offset) (offsets1 @ offsets2)
       in
       Arg (arg1, merged)
+  | Arg ((T.BThis | T.BGlob _), _), (Arg (T.BArg _, _) as param_shape)
+  | (Arg (T.BArg _, _) as param_shape), Arg ((T.BThis | T.BGlob _), _) ->
+      (* A parameter's shape stands for a callback the caller passes; the
+       * shape of a field of 'this' or of a global only says which l-value
+       * the value is, which its 'Var' taint says too. *)
+      param_shape
   | Arg (arg1, _), Arg (arg2, _) ->
-      (* Different parameters: the shape lattice would need constraint
+      (* Different bases: the shape lattice would need constraint
        * solving to handle this precisely. See e.g.
        *
        *     def foo(a, b):
@@ -464,7 +660,7 @@ and unify_shape ~lang shape1 shape2 =
        * TODO: record and solve constraints. *)
       Log.warn (fun m ->
           m "Trying to unify two different arg shapes: %s ~ %s"
-            (T.show_arg arg1) (T.show_arg arg2));
+            (T.show_base arg1) (T.show_base arg2));
       shape1
   (* 'Arg' acts like a shape variable. *)
   | Arg _, (Obj _ as obj)
@@ -492,7 +688,7 @@ and unify_obj ~lang obj1 obj2 =
 (* Object shapes *)
 (*********************************************************)
 
-let add_field_to_obj_check_invariant obj offset taints shape =
+let field_cell (taints : Taints.t) (shape : shape) : cell =
   match (Xtaint.of_taints taints, shape) with
   | `None, Bot ->
       (* Literal record/tuple construction observed this field with no
@@ -506,8 +702,11 @@ let add_field_to_obj_check_invariant obj offset taints shape =
        * [Xtaint.union `Clean (`Tainted _) = `Tainted _]. The cell
        * [(`Clean, Bot)] satisfies INVARIANT(cell).1 (xtaint ≠ None)
        * and INVARIANT(cell).2 (Clean ⇒ shape = Bot). *)
-      Fields.add offset (Cell (`Clean, Bot)) obj
-  | xtaint, shape -> Fields.add offset (Cell (xtaint, shape)) obj
+      Cell (`Clean, Bot)
+  | xtaint, shape -> Cell (xtaint, shape)
+
+let add_field_to_obj_check_invariant obj offset taints shape =
+  Fields.add offset (field_cell taints shape) obj
 
 let tuple_like_obj taints_and_shapes : shape =
   let _index, obj =
@@ -523,26 +722,71 @@ let tuple_like_obj taints_and_shapes : shape =
   (* See INVARIANT(cell) *)
   if Fields.is_empty obj then Bot else Obj obj
 
+(* The offset of an entry of a dict literal at the key [e], as
+   'T.offset_of_IL' gives it for an index: the key is [e], or the literal
+   that constant propagation gives a variable or an attribute. *)
+let offset_of_entry_key (lang : Lang.t) (e : IL.exp) : T.offset =
+  let offset_of_key (key : IL.exp) : T.offset =
+    T.offset_of_IL lang { IL.o = IL.Index key; oorig = IL.NoOrig }
+  in
+  match e.IL.e with
+  | Fetch { base = Var (name : IL.name); rev_offset = [] }
+  | Fetch { rev_offset = { o = Dot (name : IL.name); _ } :: _; _ } -> (
+      match !(name.id_info.id_svalue) with
+      | Some (G.Lit literal) -> offset_of_key { e with e = Literal literal }
+      | Some (G.Cst _ | G.Sym _ | G.NotCst)
+      | None ->
+          T.Oany)
+  | __else__ -> offset_of_key e
+
+(* The variable that the key of an entry at 'Oany' is: two entries at one
+   variable write one key. *)
+let variable_of_unknown_key (lang : Lang.t) (e : IL.exp) : IL.name option =
+  match (offset_of_entry_key lang e, e.IL.e) with
+  | T.Oany, Fetch { base = Var (name : IL.name); rev_offset = [] } -> Some name
+  | __else__ -> None
+
+(* A dict literal is the dict of its entries written in order. An entry at
+   an unknown key, 'Oany', joins the cell of every key written before it, as
+   a write through 'Oany' does, unless a later entry is at the same
+   variable: that one overwrites it. *)
 let record_or_dict_like_obj ~lang taints_and_shapes : shape =
+  let _later_variables, entries =
+    List.fold_right
+      (fun field ((later : IL.NameSet.t), entries) ->
+        match field with
+        | `Entry ((e : IL.exp), _, _) -> (
+            match variable_of_unknown_key lang e with
+            | Some (name : IL.name) when IL.NameSet.mem name later ->
+                (later, entries)
+            | Some (name : IL.name) ->
+                (IL.NameSet.add name later, field :: entries)
+            | None -> (later, field :: entries))
+        | `Field _
+        | `Spread _ ->
+            (later, field :: entries))
+      taints_and_shapes
+      (IL.NameSet.empty, [])
+  in
   let obj =
-    taints_and_shapes
+    entries
     |> List.fold_left
          (fun obj field ->
            match field with
            | `Field (name, taints, shape) ->
                add_field_to_obj_check_invariant obj (T.Ofld name) taints shape
-           | `Entry (e, taints, shape) ->
-               let offset =
-                 match e.IL.e with
-                 | Literal (Int pi) -> (
-                     match Parsed_int.to_int_opt pi with
-                     | None -> T.Oany
-                     | Some i -> T.Oint i)
-                 | Literal (String (_, (s, _), _)) -> Ostr s
-                 | Literal (Atom (_, (s, _))) -> Ostr s
-                 | __else__ -> T.Oany
-               in
-               add_field_to_obj_check_invariant obj offset taints shape
+           | `Entry (e, taints, shape) -> (
+               match offset_of_entry_key lang e with
+               | T.Oany ->
+                   let entry = field_cell taints shape in
+                   obj
+                   |> Fields.map (fun (cell : cell) ->
+                          unify_cell ~lang cell entry)
+                   |> Fields.update T.Oany (function
+                        | Some (cell : cell) -> Some cell
+                        | None -> Some entry)
+               | (T.Ofld _ | T.Oint _ | T.Ostr _ | T.Oslice _) as offset ->
+                   add_field_to_obj_check_invariant obj offset taints shape)
            | `Spread shape -> (
                match shape with
                | Obj obj' -> unify_obj ~lang obj obj'
@@ -565,25 +809,29 @@ let record_or_dict_like_obj ~lang taints_and_shapes : shape =
 (*********************************************************)
 
 (* THINK: Generalize to "fold" ? *)
-let rec gather_all_taints_in_cell_acc acc cell =
+(* The taints in a cell, a shape or an object, except those under the
+   offsets [excluded]. *)
+let rec gather_taints_in_cell_acc ~(excluded : T.offset list list) acc cell =
   let (Cell (xtaint, shape)) = cell in
   match xtaint with
   | `Clean ->
       (* Due to INVARIANT(cell) we can just stop here. *)
       acc
-  | `None -> gather_all_taints_in_shape_acc acc shape
+  | `None -> gather_taints_in_shape_acc ~excluded acc shape
   | `Tainted taints ->
-      gather_all_taints_in_shape_acc (Taints.union taints acc) shape
+      gather_taints_in_shape_acc ~excluded (Taints.union taints acc) shape
 
-and gather_all_taints_in_shape_acc acc = function
+and gather_taints_in_shape_acc ~(excluded : T.offset list list) acc = function
   | Bot -> acc
-  | Obj obj -> gather_all_taints_in_obj_acc acc obj
-  | Arg (arg, offsets) ->
+  | Obj obj -> gather_taints_in_obj_acc ~excluded acc obj
+  | Arg (base, offsets) ->
       (* One [Shape_var] per alternative offset. *)
       List.fold_left
-        (fun acc off ->
-          let lval = { T.base = T.BArg arg; offset = off } in
-          let taint = { T.orig = T.Shape_var lval; tokens = Taint_trace.Nil } in
+        (fun (acc : Taints.t) (off : T.offset list) ->
+          let lval = { T.base; offset = off } in
+          let taint =
+            { T.orig = T.Shape_var (lval, excluded); tokens = Taint_trace.Nil }
+          in
           Taints.add_taint taint acc)
         acc offsets
   | Fun _ ->
@@ -596,13 +844,21 @@ and gather_all_taints_in_shape_acc acc = function
        * that may be reachable if the function ever gets called? *)
       acc
 
-and gather_all_taints_in_obj_acc acc obj =
+and gather_taints_in_obj_acc ~(excluded : T.offset list list) acc obj =
   Fields.fold
-    (fun _ o_cell acc -> gather_all_taints_in_cell_acc acc o_cell)
+    (fun (o : T.offset) o_cell acc ->
+      if is_excluded o excluded then acc
+      else
+        gather_taints_in_cell_acc
+          ~excluded:(excluded_under o excluded)
+          acc o_cell)
     obj acc
 
-let gather_all_taints_in_cell = gather_all_taints_in_cell_acc Taints.empty
-let gather_all_taints_in_shape = gather_all_taints_in_shape_acc Taints.empty
+let gather_all_taints_in_cell =
+  gather_taints_in_cell_acc ~excluded:[] Taints.empty
+
+let gather_all_taints_in_shape =
+  gather_taints_in_shape_acc ~excluded:[] Taints.empty
 
 (*********************************************************)
 (* Depth widening (shape truncation) *)
@@ -911,10 +1167,10 @@ let find_in_cell ?max ~lang offset cell =
 let option_of_find_result ?max ~lang res =
   match res with
   | `Clean -> None
-  | `Not_found (taints, _shape, offset) ->
-      (* TODO: Fix _shape too. *)
-      let taints = fix_poly_taint_with_offset ?max ~lang offset taints in
-      Some (taints, Bot)
+  | `Not_found (taints, shape, offset) ->
+      let read_taints = taints in
+      let taints = taints_of_missed_read ?max ~lang ~shape offset read_taints in
+      Some (taints, shape_of_missed_read shape ~read_taints taints)
   | `Found (Cell (xtaint, shape)) -> Some (Xtaint.to_taints xtaint, shape)
 
 let find_in_cell_poly ?max ~lang offset cell =
@@ -1105,6 +1361,80 @@ and clean_obj offset obj =
       | Oany -> Fields.map (clean_cell offset) obj
       | o ->
           Fields.update o (Option.map (fun cell -> clean_cell offset cell)) obj)
+
+(* The offsets of the 'Clean' cells in [shape]. A cell at 'Oany' stands for
+ * the fields past 'Limits_semgrep.taint_MAX_OBJ_FIELDS', not for every
+ * field, and gives none. *)
+let rec clean_offsets_in_shape (shape : shape) : T.offset list list =
+  match shape with
+  | Obj obj ->
+      Fields.fold
+        (fun o (Cell (xtaint, sub_shape)) acc ->
+          match (o, xtaint) with
+          | T.Oany, _ -> acc
+          | _, `Clean -> [ o ] :: acc
+          | _, (`None | `Tainted _) ->
+              List.rev_append
+                (List.map (fun (offset : T.offset list) -> o :: offset)
+                   (clean_offsets_in_shape sub_shape))
+                acc)
+        obj []
+  | Bot
+  | Arg _
+  | Fun _ ->
+      []
+
+(* The offsets that the 'Shape_var' of a value with [shape] excludes: those
+ * of [excluded] and those clean in [shape]. A value tracks at most
+ * 'Limits_semgrep.taint_MAX_OBJ_FIELDS' fields, and longer exclusions are
+ * dropped. *)
+let shape_var_exclusions ~(excluded : T.offset list list) (shape : shape) :
+    T.offset list list =
+  let exclusions = List.rev_append excluded (clean_offsets_in_shape shape) in
+  if List.compare_length_with exclusions Limits_semgrep.taint_MAX_OBJ_FIELDS > 0
+  then []
+  else List.sort_uniq (List.compare T.compare_offset) exclusions
+
+(* The taints reachable from a value that carries [taints] under [shape],
+ * except those under the offsets [excluded]: the taints in [shape] outside
+ * [excluded], and the 'Shape_var' of each 'Var' taint, which stands for the
+ * fields of that l-value that [shape] does not track, except those clean in
+ * [shape] or in [excluded]. *)
+let gather_reachable_taints ~(excluded : T.offset list list) (taints : Taints.t)
+    (shape : shape) : Taints.t =
+  Taints.union
+    (gather_taints_in_shape_acc ~excluded Taints.empty shape)
+    (shape_vars_of_vars ~excluded:(shape_var_exclusions ~excluded shape) taints)
+
+let gather_all_taints_in_args_taints
+    (args_taints : (Taints.t * shape) IL.argument list) : Taints.t =
+  args_taints
+  |> List.fold_left
+       (fun (acc : Taints.t) (arg : (Taints.t * shape) IL.argument) ->
+         match arg with
+         | IL.Named (_, (taints, shape))
+         | IL.Unnamed (taints, shape) ->
+             let shape_taints = gather_all_taints_in_shape shape in
+             (* A 'Var' taint that no cell of [shape] holds is that of the
+              * l-value the argument is: the value the call returns is
+              * derived from it, and its 'Shape_var' stands for the fields
+              * of that l-value except those clean in [shape]. *)
+             let own_vars =
+               var_taints_outside (var_lvals_of_taints shape_taints) taints
+             in
+             if Taints.is_empty own_vars then Taints.union shape_taints acc
+             else
+               let own_shape_vars =
+                 shape_vars_of_vars
+                   ~excluded:(shape_var_exclusions ~excluded:[] shape)
+                   own_vars
+               in
+               (* The 'Shape_var' of an 'Arg' shape at that l-value has no
+                * trace, and a union keeps the taint with the shorter one: it
+                * gives way to the one of the 'Var', which has the trace. *)
+               Taints.diff shape_taints own_shape_vars
+               |> Taints.union own_shape_vars |> Taints.union acc)
+       Taints.empty
 
 (*********************************************************)
 (* Enumerate tainted offsets *)

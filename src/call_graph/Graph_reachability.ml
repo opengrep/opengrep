@@ -10,27 +10,23 @@ let mem_vertex_either (g : graph) ?(g_global : graph option) (v : vertex)
   G.mem_vertex g v ||
   (match g_global with Some sg -> G.mem_vertex sg v | None -> false)
 
-let fold_pred_either (f : vertex -> 'a -> 'a) (g : graph)
-    ?(g_global : graph option) (v : vertex) (init : 'a) : 'a =
-  let acc =
-    if G.mem_vertex g v then G.fold_pred f g v init else init
-  in
+(* [fold_e] is 'G.fold_pred_e' or 'G.fold_succ_e'. *)
+let fold_e_either
+    (fold_e : (G.E.t -> 'a -> 'a) -> graph -> vertex -> 'a -> 'a)
+    (f : G.E.t -> 'a -> 'a) (g : graph) ?(g_global : graph option)
+    (v : vertex) (init : 'a) : 'a =
+  let acc = if G.mem_vertex g v then fold_e f g v init else init in
   match g_global with
-  | Some sg when G.mem_vertex sg v -> G.fold_pred f sg v acc
+  | Some sg when G.mem_vertex sg v -> fold_e f sg v acc
   | _ -> acc
 
-let iter_succ_e_either (f : G.E.t -> unit) (g : graph)
-    ?(g_global : graph option) (v : vertex) : unit =
-  if G.mem_vertex g v then G.iter_succ_e f g v;
+(* [iter_e] is 'G.iter_succ_e' or 'G.iter_pred_e'. *)
+let iter_e_either (iter_e : (G.E.t -> unit) -> graph -> vertex -> unit)
+    (f : G.E.t -> unit) (g : graph) ?(g_global : graph option) (v : vertex)
+    : unit =
+  if G.mem_vertex g v then iter_e f g v;
   match g_global with
-  | Some sg when G.mem_vertex sg v -> G.iter_succ_e f sg v
-  | _ -> ()
-
-let iter_pred_e_either (f : G.E.t -> unit) (g : graph)
-    ?(g_global : graph option) (v : vertex) : unit =
-  if G.mem_vertex g v then G.iter_pred_e f g v;
-  match g_global with
-  | Some sg when G.mem_vertex sg v -> G.iter_pred_e f sg v
+  | Some sg when G.mem_vertex sg v -> iter_e f sg v
   | _ -> ()
 
 (* Depth-limited BFS; only [Call] edges charge the budget ([Dispatch] is
@@ -98,6 +94,9 @@ let bfs_vertices ?(g_global : graph option)
   in
   (!visited, cut)
 
+let test_vertex (name : string) : vertex =
+  Function_id.of_string_and_tok name (Tok.unsafe_fake_tok "")
+
 let%test "bfs_vertices: reaches a vertex via a cheaper 0-cost dispatch path" =
   (* Edges (kind): S -Call-> W, S -Dispatch-> A, A -Dispatch-> W, W -Call-> X.
      Only [Call] edges charge the budget, so the true cost of X is
@@ -107,14 +106,16 @@ let%test "bfs_vertices: reaches a vertex via a cheaper 0-cost dispatch path" =
      prunes W->X at the budget, wrongly dropping X. *)
   let g = G.create () in
   let tok = Tok.unsafe_fake_tok "" in
-  let mk name = Function_id.of_string_and_tok name tok in
-  let s = mk "S" and w = mk "W" and a = mk "A" and x = mk "X" in
+  let s = test_vertex "S"
+  and w = test_vertex "W"
+  and a = test_vertex "A"
+  and x = test_vertex "X" in
   List.iter (G.add_vertex g) [ s; w; a; x ];
   Call_graph.add_edge g ~kind:Call_graph.Call ~src:s ~dst:w ~call_tok:tok;
   Call_graph.add_edge g ~kind:Call_graph.Dispatch ~src:s ~dst:a ~call_tok:tok;
   Call_graph.add_edge g ~kind:Call_graph.Dispatch ~src:a ~dst:w ~call_tok:tok;
   Call_graph.add_edge g ~kind:Call_graph.Call ~src:w ~dst:x ~call_tok:tok;
-  let reached, _cut = bfs_vertices iter_succ_e_either G.E.dst g [ s ] 1 in
+  let reached, _cut = bfs_vertices (iter_e_either G.iter_succ_e) G.E.dst g [ s ] 1 in
   VSet.mem x reached
 
 let induced_subgraph ?(g_global : graph option) (g : graph)
@@ -160,10 +161,10 @@ let compute_seeded_subgraph ?(g_global : Call_graph.G.t option)
          first, since they are what can carry taint in or out, then their
          callees, so the helpers a companion routes through are present too. *)
       let callers, cut_callers =
-        bfs_vertices ?g_global iter_succ_e_either G.E.dst graph seeds max_depth
+        bfs_vertices ?g_global (iter_e_either G.iter_succ_e) G.E.dst graph seeds max_depth
       in
       let with_callees, cut_callees =
-        bfs_vertices ?g_global iter_pred_e_either G.E.src graph
+        bfs_vertices ?g_global (iter_e_either G.iter_pred_e) G.E.src graph
           (VSet.elements callers) max_depth
       in
       (induced_subgraph ?g_global graph with_callees, cut_callers || cut_callees)
@@ -192,11 +193,11 @@ let compute_relevant_subgraph ?(g_global : Call_graph.G.t option)
 
       (* Edges are callee -> caller; the two successor-BFSes intersect at common ancestors of sources and sinks. *)
       let from_sources, cut_sources =
-        bfs_vertices ?g_global iter_succ_e_either G.E.dst
+        bfs_vertices ?g_global (iter_e_either G.iter_succ_e) G.E.dst
           graph sources max_depth
       in
       let from_sinks, cut_sinks =
-        bfs_vertices ?g_global iter_succ_e_either G.E.dst
+        bfs_vertices ?g_global (iter_e_either G.iter_succ_e) G.E.dst
           graph sinks max_depth
       in
       let common = VSet.inter from_sources from_sinks in
@@ -207,8 +208,38 @@ let compute_relevant_subgraph ?(g_global : Call_graph.G.t option)
          3. It has multiple predecessors in common (bridge between groups) *)
       let is_relevant v =
         is_source_or_sink v ||
-        (let preds =
-           fold_pred_either (fun p acc -> p :: acc) graph ?g_global v []
+        (* A [Dispatch] predecessor counts towards the entry and bridge tests
+           only when [v], or an interface method that [v] dispatches to, has
+           a [Call] successor, so an interface method that nothing calls does
+           not pull its implementations and their callees into the
+           subgraph. *)
+        (let call_preds, dispatch_preds =
+           fold_e_either G.fold_pred_e
+             (fun (e : G.E.t) ((calls, dispatches) : vertex list * vertex list) ->
+               match (G.E.label e).Call_graph.kind with
+               | Call_graph.Call -> (G.E.src e :: calls, dispatches)
+               | Call_graph.Dispatch -> (calls, G.E.src e :: dispatches))
+             graph ?g_global v ([], [])
+         in
+         let rec has_caller (visited : VSet.t) (u : vertex) : bool =
+           fold_e_either G.fold_succ_e
+             (fun (e : G.E.t) (found : bool) ->
+               found
+               ||
+               match (G.E.label e).Call_graph.kind with
+               | Call_graph.Call -> true
+               | Call_graph.Dispatch ->
+                   let parent = G.E.dst e in
+                   (not (VSet.mem parent visited))
+                   && has_caller (VSet.add parent visited) parent)
+             graph ?g_global u false
+         in
+         let preds =
+           match dispatch_preds with
+           | [] -> call_preds
+           | _ :: _ when has_caller (VSet.singleton v) v ->
+               call_preds @ dispatch_preds
+           | _ :: _ -> call_preds
          in
          let is_entry = List.exists (fun pred ->
            is_source_or_sink pred ||
@@ -222,7 +253,7 @@ let compute_relevant_subgraph ?(g_global : Call_graph.G.t option)
       let relevant = VSet.filter is_relevant common in
 
       let callee_vertices, cut_callees =
-        bfs_vertices ?g_global iter_pred_e_either G.E.src
+        bfs_vertices ?g_global (iter_e_either G.iter_pred_e) G.E.src
           graph (VSet.elements relevant) max_depth
       in
 
@@ -268,3 +299,62 @@ let compute_relevant_subgraph ?(g_global : Call_graph.G.t option)
       in
       ( induced_subgraph ?g_global graph with_impls,
         cut_sources || cut_sinks || cut_callees )
+
+(*****************************************************************************)
+(* Tests of compute_relevant_subgraph *)
+(*****************************************************************************)
+
+(* Implementations A (source), B (sink) and D of an interface method I:
+   edges A -Dispatch-> I, B -Dispatch-> I, D -Dispatch-> I. *)
+let interface_with_three_implementations () =
+  let g = G.create () in
+  let tok = Tok.unsafe_fake_tok "" in
+  let a = test_vertex "A"
+  and b = test_vertex "B"
+  and d = test_vertex "D"
+  and i = test_vertex "I" in
+  List.iter (G.add_vertex g) [ a; b; d; i ];
+  List.iter
+    (fun (impl : vertex) ->
+      Call_graph.add_edge g ~kind:Call_graph.Dispatch ~src:impl ~dst:i
+        ~call_tok:tok)
+    [ a; b; d ];
+  (g, a, b, d, i, tok)
+
+let%test "compute_relevant_subgraph: an uncalled interface links no \
+          implementations" =
+  let g, a, b, _d, _i, _tok = interface_with_three_implementations () in
+  let sg, _cut = compute_relevant_subgraph g ~sources:[ a ] ~sinks:[ b ] in
+  Int.equal (G.nb_vertex sg) 0
+
+let%test "compute_relevant_subgraph: a caller of an interface links its \
+          implementations" =
+  let g, a, b, _d, i, tok = interface_with_three_implementations () in
+  let c = Function_id.of_string_and_tok "C" tok in
+  G.add_vertex g c;
+  Call_graph.add_edge g ~kind:Call_graph.Call ~src:i ~dst:c ~call_tok:tok;
+  let sg, _cut = compute_relevant_subgraph g ~sources:[ a ] ~sinks:[ b ] in
+  G.mem_vertex sg a && G.mem_vertex sg b && G.mem_vertex sg i
+
+(* Implementations Src (source) and Snk (sink) of a sub-interface method
+   Mid, which dispatches to the parent method Top; X calls Top:
+   edges Src -Dispatch-> Mid, Snk -Dispatch-> Mid, Mid -Dispatch-> Top and
+   Top -Call-> X. *)
+let%test "compute_relevant_subgraph: a caller of the parent interface links \
+          the implementations of a sub-interface" =
+  let g = G.create () in
+  let tok = Tok.unsafe_fake_tok "" in
+  let src = test_vertex "Src"
+  and snk = test_vertex "Snk"
+  and mid = test_vertex "Mid"
+  and top = test_vertex "Top"
+  and x = test_vertex "X" in
+  List.iter (G.add_vertex g) [ src; snk; mid; top; x ];
+  List.iter
+    (fun ((impl : vertex), (iface : vertex)) ->
+      Call_graph.add_edge g ~kind:Call_graph.Dispatch ~src:impl ~dst:iface
+        ~call_tok:tok)
+    [ (src, mid); (snk, mid); (mid, top) ];
+  Call_graph.add_edge g ~kind:Call_graph.Call ~src:top ~dst:x ~call_tok:tok;
+  let sg, _cut = compute_relevant_subgraph g ~sources:[ src ] ~sinks:[ snk ] in
+  G.mem_vertex sg src && G.mem_vertex sg snk && G.mem_vertex sg mid

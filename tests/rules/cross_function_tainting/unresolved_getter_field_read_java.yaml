@@ -1,0 +1,12 @@
+rules:
+  - id: unresolved-getter-field-read
+    mode: taint
+    languages:
+      - java
+    message: |
+      Taint of a field read on the result of an unresolved getter
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)
+    severity: ERROR

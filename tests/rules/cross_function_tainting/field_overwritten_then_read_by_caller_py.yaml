@@ -1,0 +1,12 @@
+rules:
+  - id: field-overwritten-then-read-by-caller
+    mode: taint
+    languages:
+      - python
+    message: |
+      Taint of a field read on the result of a call that overwrote that field
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)
+    severity: ERROR

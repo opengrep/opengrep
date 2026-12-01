@@ -1,0 +1,14 @@
+rules:
+  - id: keyed-array-read-by-key
+    languages: [php]
+    severity: ERROR
+    message: >
+      A read of a key of a keyed array literal carries the taint of the value
+      of that key only.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: $_GET[...]
+    pattern-sinks:
+      - pattern: sink(...)

@@ -1,0 +1,12 @@
+rules:
+  - id: nested-parameter-field-read
+    mode: taint
+    languages:
+      - java
+    message: |
+      Taint of a nested field read
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)
+    severity: ERROR

@@ -129,6 +129,9 @@ let rec show_call_trace show_thing = function
 type arg = { name : string; index : int } [@@deriving eq, ord]
 type base = BGlob of IL.name | BThis | BArg of arg [@@deriving ord]
 
+let equal_base (base1 : base) (base2 : base) : bool =
+  Int.equal (compare_base base1 base2) 0
+
 (* [Oslice n] mirrors [IL.Slice n]: the trailing-rest of a list/tuple
  * scrutinee starting at index [n]. Reading element [k] of a slice
  * resolves to the source's index [n + k]; the engine collapses
@@ -144,11 +147,12 @@ type offset =
 
 type lval = { base : base; offset : offset list }
 
-let compare_lval { base = base1; offset = offset1 }
-    { base = base2; offset = offset2 } =
-  match compare_base base1 base2 with
-  | 0 -> List.compare compare_offset offset1 offset2
-  | other -> other
+let compare_lval (lval1 : lval) (lval2 : lval) =
+  if Common.phys_equal lval1 lval2 then 0
+  else
+    match compare_base lval1.base lval2.base with
+    | 0 -> List.compare compare_offset lval1.offset lval2.offset
+    | other -> other
 
 let show_arg { name = s; index = i } = Printf.sprintf "arg(%s#%d)" s i
 
@@ -216,6 +220,12 @@ match o.o with
 let offset_of_rev_IL_offset lang ~rev_offset =
   List.rev_map (offset_of_IL lang) rev_offset
 
+let this_lval_of_IL (lang : Lang.t) (lval : IL.lval) : lval =
+  {
+    base = BThis;
+    offset = offset_of_rev_IL_offset lang ~rev_offset:lval.rev_offset;
+  }
+
 let rev_IL_offset_of_offset offset =
   let os =
     offset
@@ -278,7 +288,11 @@ type source = {
   precondition : (taint list * R.precondition) option;
 }
 
-and orig = Src of source | Var of lval | Shape_var of lval | Control
+and orig =
+  | Src of source
+  | Var of lval
+  | Shape_var of lval * offset list list
+  | Control
 (* THINK(iago): We could group 'Var', 'Shape_var' and 'Control' into a single
  * 'Var' with a "kind" parameter. But we need to be careful about perf when
  * adding an extra level of indirection here (due to memory allocations). *)
@@ -329,7 +343,10 @@ let compare_orig orig1 orig2 =
   match (orig1, orig2) with
   | Src p, Src q -> compare_source p q
   | Var lv1, Var lv2 -> compare_lval lv1 lv2
-  | Shape_var lv1, Shape_var lv2 -> compare_lval lv1 lv2
+  | Shape_var (lv1, excluded1), Shape_var (lv2, excluded2) -> (
+      match compare_lval lv1 lv2 with
+      | 0 -> List.compare (List.compare compare_offset) excluded1 excluded2
+      | cmp -> cmp)
   | Control, Control -> 0
   (* constructor "smaller than" ... *)
   | Src _, (Var _ | Shape_var _ | Control) -> -1
@@ -340,10 +357,11 @@ let compare_orig orig1 orig2 =
   | Shape_var _, (Var _ | Src _) -> 1
   | Control, (Shape_var _ | Var _ | Src _) -> 1
 
-let compare_taint taint1 taint2 =
+let compare_taint (taint1 : taint) (taint2 : taint) =
   (* THINK: Right now we disregard the trace because we just want to keep one
    * potential path. *)
-  compare_orig taint1.orig taint2.orig
+  if Common.phys_equal taint1.orig taint2.orig then 0
+  else compare_orig taint1.orig taint2.orig
 
 let rec show_precondition = function
   | R.PLabel str -> str
@@ -395,7 +413,11 @@ and show_taint taint =
   match taint.orig with
   | Src src -> show_source src
   | Var lval -> "'" ^ show_lval lval
-  | Shape_var lval -> "'<" ^ show_lval lval ^ ">"
+  | Shape_var (lval, []) -> "'<" ^ show_lval lval ^ ">"
+  | Shape_var (lval, excluded) ->
+      "'<" ^ show_lval lval ^ " except "
+      ^ String.concat ", " (List.map show_offset_list excluded)
+      ^ ">"
   | Control -> "'<control>"
 
 (*****************************************************************************)
@@ -481,12 +503,11 @@ module Taint_set = struct
    * unchanged). Stability and insertion no-op checks over guard-bearing
    * sets must use this, or a fused wider guard is discarded for the
    * narrower one. *)
-  let equal_with_guards set1 set2 =
-    equal set1 set2
-    && List.for_all2
-         (fun (b1 : guarded_taint) (b2 : guarded_taint) ->
-           EG.equal b1.guard b2.guard)
-         (elements set1) (elements set2)
+  let equal_with_guards (set1 : t) (set2 : t) =
+    Taints.equal
+      (fun (b1 : guarded_taint) (b2 : guarded_taint) ->
+        EG.equal b1.guard b2.guard)
+      set1 set2
 
   (* Whether a taint of [set1] has a shorter trace than the taint of [set2]
      with the same identity. *)
@@ -661,6 +682,8 @@ module Taint_set = struct
   let bind set f = Taints.fold (fun _ b acc -> union (f b) acc) set empty
   let iter f set = Taints.iter (fun _ b -> f b) set
   let fold f set acc = Taints.fold (fun _ b acc -> f b acc) set acc
+  let exists f set = Taints.exists (fun _ b -> f b) set
+  let for_all f set = Taints.for_all (fun _ b -> f b) set
   let filter f set = Taints.filter (fun _ b -> f b) set
 
   (* Strip per-taint guards: yields the bare taint identities. Used at

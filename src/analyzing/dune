@@ -12,6 +12,7 @@
    semgrep.core ; Lang
    semgrep.il
    parser_lisp_tree_sitter ; for macroexpand-1
+   parser_php_ast ; for the PHP builtin that '@' calls
  )
  (preprocess
     (pps

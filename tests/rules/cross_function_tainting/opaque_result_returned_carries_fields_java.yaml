@@ -1,0 +1,14 @@
+rules:
+  - id: opaque-result-returned-carries-fields
+    mode: taint
+    languages:
+      - java
+    message: |
+      Taint of a field of an argument passed to an unknown function
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)
+    pattern-sanitizers:
+      - pattern: clean(...)
+    severity: ERROR

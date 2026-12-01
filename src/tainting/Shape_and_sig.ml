@@ -90,14 +90,15 @@ module rec Shape : sig
             Tuples or lists are also represented by 'Obj' shapes! We just treat
             constant indexes as if they were fields, and use 'Oany' to capture
             the non-constant indexes. *)
-    | Arg of Taint.arg * Taint.offset list list
-        (** Represents the yet-unknown shape of a function/method parameter,
-            optionally extended with one or more offset paths into the
-            parameter. Each inner [Taint.offset list] is a single path; the
+    | Arg of Taint.base * Taint.offset list list
+        (** Represents the yet-unknown shape of the value of a polymorphic
+            taint base: a function/method parameter, 'this' or a variable,
+            optionally extended with one or more offset paths into it. Each
+            inner [Taint.offset list] is a single path; the
             outer list is a disjunction of paths — a [cb] bound across two
             branches as [opts.a] in one and [opts.b] in the other has
             [Arg (opts, [[Ostr "a"]; [Ostr "b"]])]. Bare parameters use
-            [Arg (arg, [[]])]: one path, empty. At HOF dispatch the engine
+            [Arg (BArg arg, [[]])]: one path, empty. At HOF dispatch the engine
             enumerates each path; at call-site instantiation each path is
             resolved against the caller's actual argument. *)
     | Fun of Signature.t
@@ -199,7 +200,7 @@ end = struct
   type shape =
     | Bot
     | Obj of obj
-    | Arg of T.arg * T.offset list list
+    | Arg of T.base * T.offset list list
     | Fun of Signature.t
   and cell = Cell of Xtaint.t * shape
   and obj = cell Fields.t
@@ -227,8 +228,8 @@ end = struct
       match (shape1, shape2) with
       | Bot, Bot -> true
       | Obj obj1, Obj obj2 -> equal_obj_depth (depth + 1) obj1 obj2
-      | Arg (arg1, offsets1), Arg (arg2, offsets2) ->
-          T.equal_arg arg1 arg2
+      | Arg (base1, offsets1), Arg (base2, offsets2) ->
+          T.equal_base base1 base2
           && Int.equal
                (List.compare (List.compare T.compare_offset)
                   offsets1 offsets2)
@@ -263,8 +264,8 @@ end = struct
       match (shape1, shape2) with
       | Bot, Bot -> true
       | Obj obj1, Obj obj2 -> equal_obj_with_guards_depth (depth + 1) obj1 obj2
-      | Arg (arg1, offsets1), Arg (arg2, offsets2) ->
-          T.equal_arg arg1 arg2
+      | Arg (base1, offsets1), Arg (base2, offsets2) ->
+          T.equal_base base1 base2
           && Int.equal
                (List.compare (List.compare T.compare_offset)
                   offsets1 offsets2)
@@ -372,8 +373,8 @@ end = struct
     match (shape1, shape2) with
     | Bot, Bot -> 0
     | Obj obj1, Obj obj2 -> compare_obj obj1 obj2
-    | Arg (arg1, offsets1), Arg (arg2, offsets2) -> (
-        match T.compare_arg arg1 arg2 with
+    | Arg (base1, offsets1), Arg (base2, offsets2) -> (
+        match T.compare_base base1 base2 with
         | 0 -> List.compare (List.compare T.compare_offset) offsets1 offsets2
         | other -> other)
     | Fun sig1, Fun sig2 -> Signature.compare sig1 sig2
@@ -399,19 +400,19 @@ end = struct
   and show_shape = function
     | Bot -> "_|_"
     | Obj obj -> spf "obj {|%s|}" (show_obj obj)
-    | Arg (arg, []) ->
+    | Arg (base, []) ->
         (* No offsets recorded — should not arise from normal
            construction. *)
-        "'{" ^ T.show_arg arg ^ "}"
-    | Arg (arg, [ [] ]) ->
-        (* Single empty offset — bare-parameter shape. *)
-        "'{" ^ T.show_arg arg ^ "}"
-    | Arg (arg, [ off ]) ->
+        "'{" ^ T.show_base base ^ "}"
+    | Arg (base, [ [] ]) ->
+        (* Single empty offset: the l-value itself. *)
+        "'{" ^ T.show_base base ^ "}"
+    | Arg (base, [ off ]) ->
         (* Single non-empty offset. *)
-        "'{" ^ T.show_arg arg
+        "'{" ^ T.show_base base
         ^ (off |> List.map T.show_offset |> String.concat "")
         ^ "}"
-    | Arg (arg, offsets) ->
+    | Arg (base, offsets) ->
         (* Disjunctive — multiple alternative offsets, rendered
            [arg<off1 | off2 | ...>]. *)
         let show_offset_path off =
@@ -420,7 +421,7 @@ end = struct
         let offsets_str =
           offsets |> List.map show_offset_path |> String.concat " | "
         in
-        "'{" ^ T.show_arg arg ^ offsets_str ^ "}"
+        "'{" ^ T.show_base base ^ offsets_str ^ "}"
     | Fun fsig -> Signature.show fsig
 
   and show_obj obj =

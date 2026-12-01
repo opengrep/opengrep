@@ -141,7 +141,11 @@ For each rule, call
    relevant if it's a source/sink itself, if it has a predecessor
    that's a source/sink or that is reachable from only one of the
    two sets (an entry point), or if it has multiple predecessors in
-   the common set (it's a bridge between groups).
+   the common set (it's a bridge between groups).  A `Dispatch`
+   predecessor (an implementation) counts only when the vertex, or an
+   interface method that it dispatches to at any depth, has a `Call`
+   successor, so an interface method that nothing calls does not pull
+   its implementations into the subgraph.
 5. **Reverse BFS** from the relevant set to pull in the callee
    subtrees so each function's callees are present.
 6. **Dispatch closure**: pull in `Dispatch` predecessors

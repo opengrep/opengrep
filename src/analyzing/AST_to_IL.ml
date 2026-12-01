@@ -243,6 +243,9 @@ let aux_var ?(force = false) ?str env tok exp : stmts * name * lval =
       let lval = lval_of_base (Var var) in
       ([mk_s (Instr (mk_i (Assign (lval, exp)) NoOrig))], var, lval)
 
+let int_literal_exp (n : int) : exp =
+  mk_e (Literal (G.Int (Parsed_int.of_int n))) NoOrig
+
 let call_instr env tok eorig ~void mk_call : stmts * exp =
   if void then
     ([mk_s (Instr (mk_i (mk_call None) eorig))], mk_unit tok NoOrig)
@@ -1041,7 +1044,7 @@ and pm_range_bound env (scrutinee : exp) (op : G.operator) (tok : Tok.t)
 (* [length(e) op n]. *)
 and pm_len_cond tok e op n =
   let len = mk_e (Operator ((G.Length, tok), [ Unnamed e ])) NoOrig in
-  let n_lit = mk_e (Literal (G.Int (Parsed_int.of_int n))) NoOrig in
+  let n_lit = int_literal_exp n in
   mk_e (Operator ((op, tok), [ Unnamed len; Unnamed n_lit ])) NoOrig
 
 (* Split a [PatList] body into [(fixed_pat, slot_index)] prefix and an
@@ -1078,10 +1081,7 @@ and pm_split_rest env pats =
 and pm_slot_of scrutinee i =
   match scrutinee.e with
   | Fetch lval ->
-      let idx_kind = Literal (G.Int (Parsed_int.of_int i)) in
-      let off =
-        { o = Index { e = idx_kind; eorig = NoOrig }; oorig = NoOrig }
-      in
+      let off = { o = Index (int_literal_exp i); oorig = NoOrig } in
       Some
         (mk_e
            (Fetch { lval with rev_offset = off :: lval.rev_offset })
@@ -1377,6 +1377,115 @@ and try_catch_else_finally env ~try_st ~catches ~opt_else ~opt_finally : stmts =
 (*****************************************************************************)
 (* Assign *)
 (*****************************************************************************)
+(* The read [rhs_var[key_exp]] that a destructuring pattern assigns to
+   [target]. *)
+and index_read (rhs_var : name) (key_exp : exp) (target : G.expr) : exp =
+  mk_e
+    (Fetch
+       { base = Var rhs_var; rev_offset = [ { o = Index key_exp; oorig = NoOrig } ] })
+    (related_exp target)
+
+(* The literal that a key of a PHP array literal or pattern is, when
+   'AST_modifications.php_field_key' gives its value: PHP casts the key
+   ['1'] of an array to the integer 1. An index expression keeps its key:
+   its receiver can be an object that receives the offset as written. *)
+and php_key_literal env (key : G.expr) : exp option =
+  AST_modifications.php_key_value env.lang key
+  |> Option.map (fun (value : AST_modifications.php_key) ->
+         let literal =
+           match value with
+           | `Int n -> G.Int (Parsed_int.of_int n)
+           | `Str s ->
+               G.String
+                 (Tok.unsafe_fake_bracket
+                    (s, AST_generic_helpers.first_info_of_any (G.E key)))
+         in
+         mk_e (Literal literal) (SameAs key))
+
+(* The key of an element of an array literal or of a PHP pattern. A PHP
+   literal that 'AST_modifications.php_field_key' rejects is held in a
+   variable: the key is then not that literal, whose value PHP unescapes. *)
+and array_key env (key : G.expr) : stmts * exp =
+  match php_key_literal env key with
+  | Some (key_exp : exp) -> ([], key_exp)
+  | None ->
+      let key_ss, key_exp = expr env key in
+      if AST_modifications.is_php_literal_key_without_field env.lang key then
+        let aux_ss, _, key_lval =
+          aux_var ~force:true env
+            (AST_generic_helpers.first_info_of_any (G.E key))
+            key_exp
+        in
+        (key_ss @ aux_ss, mk_e (Fetch key_lval) (related_exp key))
+      else (key_ss, key_exp)
+
+(* The assignment of [element] to [target]. A PHP pattern that has a key
+   takes [element_literal], the expression of the literal that [element] is
+   an element of, when there is one: the origin of [element] is [target]. *)
+and assign_destructured_element env (tok : Tok.t)
+    ~(element_literal : G.expr option) (target : G.expr) (element : exp) :
+    stmts =
+  match target.G.e with
+  | G.Container ((G.Array | G.List), (_, elems, _))
+    when AST_modifications.is_php_pattern_with_key env.lang elems ->
+      fst
+        (php_destructure env target elems tok element
+           ~rhs_literal:element_literal)
+  | _ -> fst (assign env ~g_expr:target target tok element)
+
+(* The PHP destructuring [lhs = rhs_exp] of a pattern [elems] that has a
+   key, 'AST_modifications.is_php_pattern_with_key'. [rhs_literal] is the
+   expression of [rhs_exp] when it is known. An element reads null at a key
+   that a keyed array literal lacks. *)
+and php_destructure env (lhs : G.expr) (elems : G.expr list) (tok : Tok.t)
+    (rhs_exp : exp) ~(rhs_literal : G.expr option) : stmts * exp =
+  let aux_ss, rhs_var, rhs_lval = aux_var env tok rhs_exp in
+  let literal_values =
+    Option.bind rhs_literal
+      (AST_modifications.php_keyed_array_values env.lang)
+  in
+  let assign_element_at_key (key : G.expr) (key_exp : exp) (target : G.expr)
+      : stmts =
+    let read = index_read rhs_var key_exp target in
+    match (literal_values, AST_modifications.php_field_key key) with
+    | Some values, Some (field_key : AST_modifications.php_key) -> (
+        match
+          AST_modifications.Php_field_key_map.find_opt field_key values
+        with
+        | Some (value : G.expr) ->
+            assign_destructured_element env tok target
+              ~element_literal:(Some value) read
+        | None ->
+            assign_destructured_element env tok target ~element_literal:None
+              (mk_e (Literal (G.Null tok)) read.eorig))
+    | Some _, None
+    | None, (Some _ | None) ->
+        assign_destructured_element env tok target ~element_literal:None read
+  in
+  let elems_ss =
+    if AST_modifications.is_php_array_of_pairs env.lang elems then
+      (* PHP keyed destructure [k1 => p1, ..., kN => pN] = RHS, or
+       * list(k1 => p1, ...) = RHS ---->
+       *   tmp = RHS; p1 = tmp[k1]; ...; pN = tmp[kN] *)
+      AST_modifications.php_keyed_array_entries elems
+      |> List.concat_map (fun ((key, target) : G.expr * G.expr) ->
+             let key_ss, key_exp = array_key env key in
+             key_ss @ assign_element_at_key key key_exp target)
+    else
+      (* PHP positional destructure [p0, p1, ...] = RHS with a keyed pattern
+       * inside ----> tmp = RHS; p0 = tmp[0]; p1 = tmp[1]; ..., so that the
+       * keyed pattern reads its keys; an empty slot assigns nothing. *)
+      elems
+      |> List.mapi (fun (i : int) (target : G.expr) ->
+             if AST_modifications.is_php_pattern_hole target then []
+             else
+               assign_element_at_key
+                 (G.L (G.Int (Parsed_int.of_int i)) |> G.e)
+                 (int_literal_exp i) target)
+      |> List.concat
+  in
+  (aux_ss @ elems_ss, mk_e (Fetch rhs_lval) (related_exp lhs))
+
 and assign env ~g_expr lhs tok rhs_exp : stmts * exp =
   let eorig = SameAs g_expr in
   match lhs.G.e with
@@ -1395,6 +1504,15 @@ and assign env ~g_expr lhs tok rhs_exp : stmts * exp =
           let fixme_lval = fresh_lval env ~str:"_FIXME" tok in
           let instr = mk_s (Instr (mk_i (Assign (fixme_lval, rhs_exp)) eorig)) in
           ([instr], fixme_exp kind any_generic (related_exp g_expr)))
+  | G.Container ((G.Array | G.List), (_, elems, _))
+    when AST_modifications.is_php_pattern_with_key env.lang elems ->
+      php_destructure env lhs elems tok rhs_exp
+        ~rhs_literal:
+          (match rhs_exp.eorig with
+          | SameAs (rhs : G.expr) -> Some rhs
+          | Related _
+          | NoOrig ->
+              None)
   | G.Container ((G.Tuple | G.List | G.Array), _) -> (
       (* Body destructure [a, b, ...rest] = RHS shares its lowering
        * with parameter destructure: convert the LHS into a [PatList] and
@@ -1609,6 +1727,33 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
         (_, arg0 :: args, _) )
     when not void || env.lang =*= Lang.Ruby || env.lang =*= Lang.Crystal ->
       expr_lazy_op env op tok arg0 args eorig
+  | G.Call (callee, (_, [ G.Arg e ], _))
+    when AST_modifications.is_php_error_suppression env.lang callee ->
+      (* The value keeps '@e' as its original expression, which symbolic
+       * propagation reads: so does the instruction that computes it when
+       * [e] is a call, whose value is that of the temporary it assigns. *)
+      let ss, operand_exp = expr_aux env ~void e in
+      let ss =
+        match (operand_exp.e, List.rev ss) with
+        | ( Fetch { base = Var result; rev_offset = [] },
+            {
+              s =
+                Instr
+                  ({
+                     i =
+                       Call
+                         ( Some { base = Var assigned; rev_offset = [] },
+                           _,
+                           _ );
+                     _;
+                   } as instr);
+            }
+            :: earlier )
+          when Int.equal (IL.compare_name result assigned) 0 ->
+            List.rev ({ s = Instr { instr with iorig = eorig } } :: earlier)
+        | _ -> ss
+      in
+      (ss, { operand_exp with eorig })
   | G.Call ({ e = G.IdSpecial (G.Op op, tok); _ }, args) -> (
       match op with
       | G.Elvis when env.lang =*= Lang.Kotlin || env.lang =*= Lang.Csharp -> (
@@ -2468,12 +2613,20 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
           call_generic env ~void tok eorig callee args)
   | G.Call (e, ((l, args_list, r) as args)) -> (
       let tok = G.fake "call" in
-      match AST_generic_helpers.call_of_shell_command e args_list with
-      | Some (callee, command_args) ->
-          call_with_callee env ~void tok eorig
-            (shell_command_callee env callee)
-            (l, command_args, r)
-      | None -> call_generic env ~void tok eorig e args)
+      match AST_generic_helpers.variable_of_quoted_expansion e args_list with
+      | Some variable ->
+          (* The value keeps the quoted word as its original expression:
+           * the symbolic value of a variable assigned the word is the word,
+           * or the value of the expanded variable when that has one. *)
+          let ss, variable_exp = expr_aux env variable in
+          (ss, { variable_exp with eorig })
+      | None -> (
+          match AST_generic_helpers.call_of_shell_command e args_list with
+          | Some (callee, command_args) ->
+              call_with_callee env ~void tok eorig
+                (shell_command_callee env callee)
+                (l, command_args, r)
+          | None -> call_generic env ~void tok eorig e args))
   | G.L lit -> ([], mk_e (Literal lit) eorig)
   | G.DotAccess ({ e = N (Id (("var", _), _)); _ }, _, FN (Id ((s, t), id_info)))
     when is_hcl env.lang ->
@@ -2590,6 +2743,10 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
       let vs = List.map snd results in
       (ss, mk_e (Composite (CList, (l, vs, r))) eorig)
   | G.Container (G.Dict, xs) ->
+      let ss, e = dict env xs g_expr in
+      (ss, e)
+  | G.Container (G.Array, ((_, elems, _) as xs))
+    when AST_modifications.is_php_array_of_pairs env.lang elems ->
       let ss, e = dict env xs g_expr in
       (ss, e)
   | G.Container (kind, xs) ->
@@ -3642,7 +3799,7 @@ and dict env (_, orig_entries, _) orig : stmts * exp =
     with
     | Some ke -> (ss_v, Entry (ke, ve))
     | None ->
-        let ss_k, ke = expr env korig in
+        let ss_k, ke = array_key env korig in
         (ss_k @ ss_v, Entry (ke, ve))
   in
   let results =

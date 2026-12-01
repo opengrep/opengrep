@@ -1,0 +1,13 @@
+rules:
+  - id: computed-key-pattern-literal-key
+    mode: taint
+    languages:
+      - php
+    message: |
+      Taint of a literal key that a destructuring pattern with a computed
+      key reads from a parameter
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)
+    severity: ERROR

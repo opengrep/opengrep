@@ -1,0 +1,12 @@
+rules:
+  - id: opaque-result-field-written-then-read
+    mode: taint
+    languages:
+      - python
+    message: |
+      Taint of a field read on a derived value after a write to another field
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)
+    severity: ERROR

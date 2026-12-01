@@ -1,0 +1,12 @@
+rules:
+  - id: this-property-alias-read
+    mode: taint
+    languages:
+      - python
+    message: |
+      Taint of a field read on an alias of a field of self
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)
+    severity: ERROR

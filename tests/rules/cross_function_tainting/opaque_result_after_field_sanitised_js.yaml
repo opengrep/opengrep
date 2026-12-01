@@ -1,0 +1,14 @@
+rules:
+  - id: opaque-result-after-field-sanitised
+    mode: taint
+    languages:
+      - javascript
+    message: |
+      Taint of a field of an argument passed to an unknown function
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)
+    pattern-sanitizers:
+      - pattern: clean(...)
+    severity: ERROR

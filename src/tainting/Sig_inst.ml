@@ -362,14 +362,15 @@ let subst_in_precondition inst_var taint =
                | None -> []
                | Some (call_taints, _call_shape) ->
                    call_taints |> Taints.to_taint_list)
-           | Shape_var lval -> (
+           | Shape_var (lval, excluded) -> (
                match inst_var.inst_lval lval with
                | None -> []
-               | Some (_call_taints, call_shape) ->
+               | Some (call_taints, call_shape) ->
                    (* Taint shape-variable, stands for the taints reachable
                     * through the shape of the 'lval', it's like a delayed
-                    * call to 'Shape.gather_all_taints_in_shape'. *)
-                   Shape.gather_all_taints_in_shape call_shape
+                    * call to 'Shape.gather_reachable_taints'. *)
+                   Shape.gather_reachable_taints ~excluded call_taints
+                     call_shape
                    |> Taints.to_taint_list)
            | Control -> inst_var.inst_ctrl () |> Taints.to_taint_list)
   in
@@ -379,12 +380,12 @@ let instantiate_taint_var inst_var taint =
   match taint.T.orig with
   | Src _ -> None
   | Var lval -> inst_var.inst_lval lval
-  | Shape_var lval ->
-      (* This is just a delayed 'gather_all_taints_in_shape'. *)
+  | Shape_var (lval, excluded) ->
+      (* This is just a delayed 'gather_reachable_taints'. *)
       let* taints =
         inst_var.inst_lval lval
-        |> Option.map (fun (_taints, shape) ->
-               Shape.gather_all_taints_in_shape shape)
+        |> Option.map (fun ((taints, shape) : Taints.t * shape) ->
+               Shape.gather_reachable_taints ~excluded taints shape)
       in
       Some (taints, Bot)
   | Control ->
@@ -1042,6 +1043,28 @@ let substitute_free_fetches (param_refs : (IL.name * int) list)
   in
   walk cond
 
+(* The shape of 'Arg (base, offsets)' at a call: the shapes that [inst_var]
+   gives its paths, unified. A path that it does not resolve stays an 'Arg',
+   after [unresolved]. *)
+let instantiate_arg_shape ~(lang : Lang.t) (inst_var : inst_var)
+    (base : T.base) (offsets : T.offset list list)
+    ~(unresolved : T.lval -> unit) : shape =
+  let resolve_offset (off : T.offset list) : shape =
+    let lval = { T.base; offset = off } in
+    match inst_var.inst_lval lval with
+    | Some (_taints, shape) -> shape
+    | None ->
+        unresolved lval;
+        Arg (base, [ off ])
+  in
+  match offsets with
+  | [] -> Bot
+  | first :: rest ->
+      List.fold_left
+        (fun (acc : shape) (off : T.offset list) ->
+          Shape.unify_shape ~lang acc (resolve_offset off))
+        (resolve_offset first) rest
+
 (* Substitute the parameters of the function being applied (carried by
  * [inst_var]) into the effects of a nested [Signature.t] that appears
  * inside a [Fun] shape. Bound [BArg]s — those referring to [sig_]'s own
@@ -1104,7 +1127,7 @@ let rec substitute_in_sig ~lang (inst_var : inst_var) (inst_trace : inst_trace)
     let keep () = Taints.of_list [ { b with guard = walk_guard b.guard } ] in
     match b.taint.orig with
     | T.Var lval
-    | T.Shape_var lval -> (
+    | T.Shape_var (lval, _) -> (
         match lval.base with
         | T.BArg arg when bound_in_sig arg -> keep ()
         | T.BArg _ -> (
@@ -1147,21 +1170,11 @@ let rec substitute_in_sig ~lang (inst_var : inst_var) (inst_trace : inst_trace)
                  Shape.update_offset_in_cell ~f:walk_xtaint [] cell)
         in
         if Fields.is_empty obj then Bot else Obj obj
-    | Arg (arg, offsets) when bound_in_sig arg -> Arg (arg, offsets)
-    | Arg (arg, offsets) ->
-        let resolve_offset off =
-          let lval = { T.base = T.BArg arg; offset = off } in
-          match inst_var.inst_lval lval with
-          | Some (_taints, shape) -> shape
-          | None -> Arg (arg, [ off ])
-        in
-        (match offsets with
-        | [] -> Bot
-        | first :: rest ->
-            List.fold_left
-              (fun acc off ->
-                Shape.unify_shape ~lang acc (resolve_offset off))
-              (resolve_offset first) rest)
+    | Arg ((T.BArg arg as base), offsets) when bound_in_sig arg ->
+        Arg (base, offsets)
+    | Arg (base, offsets) ->
+        instantiate_arg_shape ~lang inst_var base offsets
+          ~unresolved:(fun (_ : T.lval) -> ())
     | Fun inner_sig ->
         Fun (substitute_in_sig ~lang inst_var inst_trace inner_sig)
   and walk_xtaint xtaint shape =
@@ -1289,31 +1302,18 @@ let instantiate_shape ~lang inst_var inst_trace shape =
                  Shape.update_offset_in_cell ~f:inst_xtaint [] cell)
         in
         if Fields.is_empty obj then Bot else Obj obj
-    | Arg (arg, offsets) ->
+    | Arg (base, offsets) ->
         (* For each alternative offset, resolve to the caller's actual
          * shape; unify the results so the dispatcher sees every
          * possible callback. *)
-        let resolve_offset off =
-          let lval = { T.base = T.BArg arg; offset = off } in
-          match inst_var.inst_lval lval with
-          | Some (_taints, shape) -> shape
-          | None ->
-              Log.warn (fun m ->
-                  m "Could not instantiate arg shape: %s"
-                    (T.show_lval lval));
-              Arg (arg, [ off ])
-        in
-        (match offsets with
-        | [] ->
+        if List_.null offsets then
+          Log.warn (fun m ->
+              m "Could not instantiate arg shape: %s (no offsets recorded)"
+                (T.show_base base));
+        instantiate_arg_shape ~lang inst_var base offsets
+          ~unresolved:(fun (lval : T.lval) ->
             Log.warn (fun m ->
-                m "Could not instantiate arg shape: %s (no offsets recorded)"
-                  (T.show_arg arg));
-            Bot
-        | first :: rest ->
-            List.fold_left
-              (fun acc off ->
-                Shape.unify_shape ~lang acc (resolve_offset off))
-              (resolve_offset first) rest)
+                m "Could not instantiate arg shape: %s" (T.show_lval lval)))
     | Fun inner_sig ->
         (* A [Fun] shape's signature may reference parameters of the
          * outer function being applied (lambdas can close over their
@@ -1445,7 +1445,7 @@ let cap_offset ~(max : int) (offset : T.offset list) : T.offset list =
 
 (* [max_offset] bounds the composed offsets, see [Shape.compose_offset]. *)
 let instantiate_lval_using_actual_exps ~(lang : Lang.t) ~(max_offset : int)
-    (fun_exp : IL.exp) fparams args_exps
+    (fun_exp : IL.exp) (actual_exp_of_param : T.arg -> IL.exp option)
     (tlval : T.lval) : (IL.name * T.offset list * T.tainted_token) option =
   (* Error handling  *)
   let log_error () =
@@ -1468,21 +1468,14 @@ let instantiate_lval_using_actual_exps ~(lang : Lang.t) ~(max_offset : int)
   | BGlob gvar -> Some (gvar, tlval.offset, snd gvar.ident)
   | BArg pos -> (
       (*
-          An actual argument from 'args_exps', e.g.
+          The actual argument of the parameter, e.g. when
+          'actual_exp_of_param' returns `a.q` for `x`:
 
-              instantiate_lval_using_actual_exps f [x;y;z] [a.q;b;c]
+              instantiate_lval_using_actual_exps f actual_exp_of_param
                                 { base = BArg {name = "x"; index = 0}; offset = [.u] }
               = (a, [.q.u], tok)
         *)
-      let* (arg_exp : IL.exp) =
-        find_pos_in_actual_args
-          ~err_ctx:(fun () -> Display_IL.string_of_exp fun_exp)
-          ~rest_leaves_trailing_args:(rest_leaves_trailing_args lang)
-          ~named_argument_binds:(Lang_config.named_argument_binds lang)
-          ~rest_collects_unbound_named_args:
-            (Lang_config.rest_collects_unbound_named_arguments lang)
-          ~combine_rest_args:combine_rest_args_exp args_exps fparams pos
-      in
+      let* (arg_exp : IL.exp) = actual_exp_of_param pos in
       match (arg_exp.e, tlval.offset) with
       | Fetch ({ base = Var obj; _ } as arg_lval), _ ->
           let* var, offset = Lval_env.normalize_lval lang arg_lval in
@@ -1494,7 +1487,7 @@ let instantiate_lval_using_actual_exps ~(lang : Lang.t) ~(max_offset : int)
       (*
           A field of the callee object, e.g.:
 
-              instantiate_lval_using_actual_exps o.f [] []
+              instantiate_lval_using_actual_exps o.f actual_exp_of_param
                                 { base = BThis; offset = [.x] }
               = (o, [.x], tok)
 
@@ -1634,9 +1627,9 @@ let combine_rest_args_taint (positional : (Taints.t * shape) list)
   (taints, shape)
 
 let instantiate_lval_using_shape ~(lang : Lang.t) ~(max_offset : int)
-    lval_env fparams
-    (fun_exp : IL.exp) args_taints
-    lval : (Taints.t * shape) option =
+    (lval_env : Lval_env.t) (fun_exp : IL.exp)
+    (actual_of_param : T.arg -> (Taints.t * shape) option)
+    (lval : T.lval) : (Taints.t * shape) option =
   let { T.base; offset } = lval in
   let* base, offset =
     match base with
@@ -1663,14 +1656,7 @@ let instantiate_lval_using_shape ~(lang : Lang.t) ~(max_offset : int)
   in
   let* base_taints, base_shape =
     match base with
-    | `Arg pos ->
-        find_pos_in_actual_args
-          ~err_ctx:(fun () -> Display_IL.string_of_exp fun_exp)
-          ~rest_leaves_trailing_args:(rest_leaves_trailing_args lang)
-          ~named_argument_binds:(Lang_config.named_argument_binds lang)
-          ~rest_collects_unbound_named_args:
-            (Lang_config.rest_collects_unbound_named_arguments lang)
-          ~combine_rest_args:combine_rest_args_taint args_taints fparams pos
+    | `Arg pos -> actual_of_param pos
     | `Var var ->
         let* (Cell (xtaints, shape)) = Lval_env.find_var lval_env var in
         Some (Xtaint.to_taints xtaints, shape)
@@ -1684,20 +1670,18 @@ let instantiate_lval_using_shape ~(lang : Lang.t) ~(max_offset : int)
 
 (* What is the taint denoted by 'sig_lval' ? *)
 let instantiate_lval ~(lang : Lang.t) ~(max_offset : int)
-    lval_env fparams fun_exp
-    args_exps
-    (args_taints : (Taints.t * shape) IL.argument list) (sig_lval : T.lval) =
-  Log.debug (fun m ->
-      m "INST_LVAL: resolving %s in args_taints=%d items, fparams=%s"
-        (T.show_lval sig_lval) (List.length args_taints)
-        (fparams |> List.map Signature.show_param |> String.concat ","));
+    (lval_env : Lval_env.t) (fun_exp : IL.exp)
+    (actual_exp_of_param : (T.arg -> IL.exp option) option)
+    (actual_of_param : T.arg -> (Taints.t * shape) option)
+    (sig_lval : T.lval) =
+  Log.debug (fun m -> m "INST_LVAL: resolving %s" (T.show_lval sig_lval));
   match
-    instantiate_lval_using_shape ~lang ~max_offset lval_env fparams fun_exp
-      args_taints sig_lval
+    instantiate_lval_using_shape ~lang ~max_offset lval_env fun_exp
+      actual_of_param sig_lval
   with
   | Some (taints, shape) -> Some (taints, shape)
   | None -> (
-      match args_exps with
+      match actual_exp_of_param with
       | None ->
           Log.warn (fun m ->
               m
@@ -1705,14 +1689,14 @@ let instantiate_lval ~(lang : Lang.t) ~(max_offset : int)
                  arguments"
                 (T.show_lval sig_lval));
           None
-      | Some args_exps ->
+      | Some actual_exp_of_param ->
           (* We want to know what's the taint carried by 'arg_exp.x1. ... .xN'.
            * TODO: We should not need this when we cover everything with shapes,
            *   see 'lval_of_sig_lval'.
            *)
           let* var, offset, _obj =
             instantiate_lval_using_actual_exps ~lang ~max_offset fun_exp
-              fparams args_exps sig_lval
+              actual_exp_of_param sig_lval
           in
           let lval_taints, shape =
             match Lval_env.find_poly ~lang lval_env var offset with
@@ -1764,6 +1748,45 @@ let outer_actuals_for_callback (resolve_arg : T.arg -> IL.exp option)
       Some (List.map Option.get mapped)
   | _ -> None
 
+(* Signature l-values keyed so that equal keys instantiate alike: equal under
+   [T.compare_lval], which ignores a name's token and type, and holding the
+   same [IL.name] records, whose types and tokens the instantiation reads. *)
+module Sig_lval_tbl = Hashtbl.Make (struct
+  type t = T.lval
+
+  let same_name (n1 : IL.name) (n2 : IL.name) : bool = phys_equal n1 n2
+
+  let same_offset (o1 : T.offset) (o2 : T.offset) : bool =
+    match (o1, o2) with
+    | T.Ofld n1, T.Ofld n2 -> same_name n1 n2
+    | _ -> true
+
+  let equal (l1 : T.lval) (l2 : T.lval) : bool =
+    Int.equal (T.compare_lval l1 l2) 0
+    && (match (l1.base, l2.base) with
+       | T.BGlob n1, T.BGlob n2 -> same_name n1 n2
+       | _ -> true)
+    && List.for_all2 same_offset l1.offset l2.offset
+
+  let hash_offset (o : T.offset) : int =
+    match o with
+    | T.Ofld n -> Hashtbl.hash (fst n.ident)
+    | T.Oint i -> Hashtbl.hash i
+    | T.Ostr s -> Hashtbl.hash s
+    | T.Oslice i -> Hashtbl.hash (i, 1)
+    | T.Oany -> 2
+
+  let hash (l : T.lval) : int =
+    let hash_base =
+      match l.base with
+      | T.BGlob n -> Hashtbl.hash (fst n.ident)
+      | T.BThis -> 3
+      | T.BArg { name; index } -> Hashtbl.hash (name, index)
+    in
+    List.fold_left
+      (fun (h : int) (o : T.offset) -> Hashtbl.seeded_hash h (hash_offset o))
+      hash_base l.offset
+end)
 
 (* This function is consuming the taint signature of a function to determine
    a few things:
@@ -1802,7 +1825,41 @@ let rec instantiate_function_signature ~(lang : Lang.t)
          Log.debug (fun m ->
              m "INST_SIG:   arg[%d]: taints=%d shape=%s" i
                (Taints.cardinal taints) (show_shape shape)));
-  let lval_to_taints lval =
+  let err_ctx () = Display_IL.string_of_exp callee in
+  let find_actual_of_param (type a) (actuals : a IL.argument list)
+      ~(combine_rest_args : a list -> (string * a) list -> a) :
+      Taint.arg -> a option =
+    find_pos_in_actual_args ~err_ctx actuals taint_sig.params
+      ~rest_leaves_trailing_args:(rest_leaves_trailing_args lang)
+      ~named_argument_binds:(Lang_config.named_argument_binds lang)
+      ~rest_collects_unbound_named_args:
+        (Lang_config.rest_collects_unbound_named_arguments lang)
+      ~combine_rest_args
+  in
+  (* Resolves a parameter slot of [taint_sig] (the function being applied)
+   * to the [IL.exp] actual at that position. [None] when we have no
+   * concrete args for this call (e.g. signature extraction of an
+   * enclosing function); in that case guards stay unknown and effects
+   * are kept. *)
+  let resolve_arg : Taint.arg -> IL.exp option =
+    match args with
+    | None -> fun _ -> None
+    | Some args ->
+        find_actual_of_param args ~combine_rest_args:combine_rest_args_exp
+  in
+  (* The taint and shape of the actual that binds a parameter slot of
+   * [taint_sig], under the same binding as [resolve_arg]. *)
+  let actual_taints_of_param : Taint.arg -> (Taints.t * shape) option =
+    find_actual_of_param args_taints
+      ~combine_rest_args:combine_rest_args_taint
+  in
+  (* One call instantiates the same signature l-value for many effects; the
+     result depends only on the l-value, as [lval_env] and the actuals are
+     fixed for the call. *)
+  let instantiated_lvals : (Taints.t * shape) option Sig_lval_tbl.t =
+    Sig_lval_tbl.create 16
+  in
+  let instantiate_sig_lval (lval : T.lval) =
     (* This function simply produces the corresponding taints to the
         given argument, within the body of the function.
     *)
@@ -1814,8 +1871,9 @@ let rec instantiate_function_signature ~(lang : Lang.t)
        So we will isolate this as a specific step to be applied as necessary.
     *)
     let opt_taints_shape =
-      instantiate_lval ~lang ~max_offset lval_env taint_sig.params callee
-        args args_taints lval
+      instantiate_lval ~lang ~max_offset lval_env callee
+        (Option.map (fun (_ : IL.exp IL.argument list) -> resolve_arg) args)
+        actual_taints_of_param lval
     in
     Log.debug (fun m ->
         m ~tags:sigs_tag "- Instantiating %s: %s -> %s"
@@ -1827,24 +1885,16 @@ let rec instantiate_function_signature ~(lang : Lang.t)
               spf "%s & %s" (T.show_taints taints) (show_shape shape)));
     opt_taints_shape
   in
+  let lval_to_taints (lval : T.lval) =
+    match Sig_lval_tbl.find_opt instantiated_lvals lval with
+    | Some opt_taints_shape -> opt_taints_shape
+    | None ->
+        let opt_taints_shape = instantiate_sig_lval lval in
+        Sig_lval_tbl.add instantiated_lvals lval opt_taints_shape;
+        opt_taints_shape
+  in
   (* Instantiation helpers *)
   let taints_in_ctrl () = Lval_env.get_control_taints lval_env in
-  (* Resolves a parameter slot of [taint_sig] (the function being applied)
-   * to the [IL.exp] actual at that position. [None] when we have no
-   * concrete args for this call (e.g. signature extraction of an
-   * enclosing function); in that case guards stay unknown and effects
-   * are kept. *)
-  let resolve_arg : Taint.arg -> IL.exp option =
-    match args with
-    | None -> fun _ -> None
-    | Some args ->
-        find_pos_in_actual_args args taint_sig.params
-          ~rest_leaves_trailing_args:(rest_leaves_trailing_args lang)
-          ~named_argument_binds:(Lang_config.named_argument_binds lang)
-          ~rest_collects_unbound_named_args:
-            (Lang_config.rest_collects_unbound_named_arguments lang)
-          ~combine_rest_args:combine_rest_args_exp
-  in
   (* The position in the call of the actual argument that binds a parameter
    * of [taint_sig], under the binding of [resolve_arg]; a rest parameter
    * maps to the first argument that it collects, positional ones first. *)
@@ -1864,11 +1914,7 @@ let rec instantiate_function_signature ~(lang : Lang.t)
                  | IL.Named (id, _) -> IL.Named (id, Some i))
         in
         let find =
-          find_pos_in_actual_args indexed taint_sig.params
-            ~rest_leaves_trailing_args:(rest_leaves_trailing_args lang)
-            ~named_argument_binds:(Lang_config.named_argument_binds lang)
-            ~rest_collects_unbound_named_args:
-              (Lang_config.rest_collects_unbound_named_arguments lang)
+          find_actual_of_param indexed
             ~combine_rest_args:(fun
                 (positional : int option list)
                 (named : (string * int option) list)
@@ -1900,9 +1946,9 @@ let rec instantiate_function_signature ~(lang : Lang.t)
         match lval.base with
         | T.BGlob gvar -> Some (gvar, lval.offset, snd gvar.ident)
         | T.BArg _ | T.BThis -> None)
-    | Some args ->
+    | Some (_ : IL.exp IL.argument list) ->
         instantiate_lval_using_actual_exps ~lang ~max_offset callee
-          taint_sig.params args lval
+          resolve_arg lval
   in
   (* Freezing is allowed only with concrete actuals: the recursive-HOF
    * path ([args = None]) re-classifies in the right frame later. *)
@@ -2129,9 +2175,9 @@ let rec instantiate_function_signature ~(lang : Lang.t)
                            arguments"
                           (T.show_lval dst_sig_lval));
                     None)
-            | Some args ->
+            | Some (_ : IL.exp IL.argument list) ->
                 instantiate_lval_using_actual_exps ~lang ~max_offset callee
-                  taint_sig.params args dst_sig_lval
+                  resolve_arg dst_sig_lval
           in
           let taints = inst_taints () in
           if Taints.is_empty taints then []
@@ -2161,7 +2207,7 @@ let rec instantiate_function_signature ~(lang : Lang.t)
          * heuristics. *)
         let rebind_arg_to_outer =
           match lval_to_taints fun_lval with
-          | Some (_, Arg (outer_arg, outer_offsets)) ->
+          | Some (_, Arg (T.BArg outer_arg, outer_offsets)) ->
               Log.debug (fun m ->
                   let pp_offsets =
                     outer_offsets
@@ -2531,13 +2577,44 @@ let rec instantiate_function_signature ~(lang : Lang.t)
                                     arg_offset = fun_arg_offset;
                                     args_taints;
                                     guards = out_guards; } ]
-                          | None ->
+                          | None when List_.null fun_arg_offset ->
                               Log.debug (fun m ->
                                   m "%s: Dropping ToSinkInCall for '%s' — actual callee '%s' does not map to an enclosing parameter"
                                     (Display_IL.string_of_exp callee)
                                     (Display_IL.string_of_exp fun_exp)
                                     (Display_IL.string_of_exp exp));
-                              []))
+                              []
+                          | None ->
+                              Log.debug (fun m ->
+                                  m "%s: No signature found for '%s', a method of the actual argument '%s', which returns the taints of its arguments"
+                                    (Display_IL.string_of_exp callee)
+                                    (Display_IL.string_of_exp fun_exp)
+                                    (Display_IL.string_of_exp exp));
+                              (* The callback is a field of the argument, as
+                               * the result of a getter: a call to it is a
+                               * call to an unknown method of the argument,
+                               * whose result carries the taints of its
+                               * arguments. No return statement of the
+                               * callee is known, so the return token is a
+                               * fake one that carries the text of the
+                               * callback. *)
+                              [ ToReturn
+                                  { data_taints =
+                                      args_taints
+                                      |> List.fold_left
+                                           (fun (acc : Taints.t)
+                                                (IL.Unnamed (taints, _)
+                                                | IL.Named (_, (taints, _))) ->
+                                             Taints.union taints acc)
+                                           (Shape.gather_all_taints_in_args_taints
+                                              args_taints);
+                                    data_shape = Bot;
+                                    control_taints = Taints.empty;
+                                    return_tok =
+                                      G.fake
+                                        (Display_IL.string_of_exp exp
+                                        ^ "/return");
+                                    guards = out_guards; } ]))
              | None ->
                  [ ToSinkInCall
                      { callee = fun_exp;
@@ -2632,7 +2709,7 @@ let effect_has_bglob_dependency (eff : Effect.t) : bool =
   let orig_is_bglob (orig : T.orig) : bool =
     match orig with
     | T.Var { base = T.BGlob _; _ }
-    | T.Shape_var { base = T.BGlob _; _ } -> true
+    | T.Shape_var ({ base = T.BGlob _; _ }, _) -> true
     | _ -> false
   in
   effect_any_orig orig_is_bglob eff
@@ -2651,7 +2728,8 @@ let rec remap_taint_barg (remap_fn : T.arg -> T.arg) (taint : T.taint)
   let orig =
     match taint.orig with
     | T.Var lval -> T.Var (remap_lval_barg remap_fn lval)
-    | T.Shape_var lval -> T.Shape_var (remap_lval_barg remap_fn lval)
+    | T.Shape_var (lval, excluded) ->
+        T.Shape_var (remap_lval_barg remap_fn lval, excluded)
     | T.Src source ->
         let precondition =
           Option.map
@@ -2674,7 +2752,8 @@ let rec remap_shape_barg (remap_fn : T.arg -> T.arg) (shape : shape) : shape =
   match shape with
   | Bot -> Bot
   | Obj obj -> Obj (Fields.map (remap_cell_barg remap_fn) obj)
-  | Arg (arg, offsets) -> Arg (remap_fn arg, offsets)
+  | Arg (T.BArg arg, offsets) -> Arg (T.BArg (remap_fn arg), offsets)
+  | Arg ((T.BThis | T.BGlob _), _) -> shape
   | Fun sig_ ->
       Fun
         {

@@ -1,0 +1,15 @@
+rules:
+  - id: opaque-result-field-read
+    languages: [php]
+    severity: ERROR
+    message: >
+      A field read on the result of an unknown function applied to a parameter
+      carries the taint of every field of the argument: the fields of the
+      result need not be fields of the argument.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: $_GET[...]
+    pattern-sinks:
+      - pattern: sink(...)

@@ -233,6 +233,26 @@ val call_of_shell_command :
   AST_generic.argument list ->
   (AST_generic.expr * AST_generic.argument list) option
 
+(* The constructs of a variable expansion [$x] and of a double-quoted string
+   ["a $x"]: calls of [shell_marker shell_expand] with the variable, and of
+   [shell_marker shell_quoted_concat] with the fragments. *)
+val shell_expand : string
+val shell_quoted_concat : string
+
+(* The construct around the variable of an expansion with an operator, as
+   ['${v:-word}'] or ['${@:2}']: an [OtherExpr] of this kind holding the
+   variable, whose value the operator changes. The parser keeps no operator
+   of the prefix forms ['${#x}'] and ['${!x}'] or of a substitution
+   ['${x/a/b}'], which reach the generic AST as bare expansions. *)
+val shell_expansion_with_operator : string
+
+(* The variable of a double-quoted string that is one expansion, ["$x"] or
+   ["$@"], which is the value of that variable: double quotes suppress word
+   splitting and globbing, and ["$@"] is the positional parameters, one word
+   each. ["$*"] joins them into one word and is not one. *)
+val variable_of_quoted_expansion :
+  AST_generic.expr -> AST_generic.argument list -> AST_generic.expr option
+
 (* The attribute of a function whose result is the output of the commands
    its body runs together with its arguments (a shell function: [$(f)]
    reads what [f] writes). Bash variables have dynamic scope: a command of

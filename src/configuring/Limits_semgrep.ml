@@ -61,9 +61,10 @@ let taint_MAX_TAINT_SET_SIZE = 25
  * language with deep struct nesting over a large codebase it makes the
  * interfile fixpoint explode — grafana Go crawled for minutes at [4].
  * [Taint_shape.max_poly_offset] lowers such languages to
- * [taint_MAX_POLY_OFFSET_FLAT]. *)
+ * [taint_MAX_POLY_OFFSET_DEEP_STRUCT]. *)
 let taint_MAX_POLY_OFFSET = 4
 let taint_MAX_POLY_OFFSET_FLAT = 1
+let taint_MAX_POLY_OFFSET_DEEP_STRUCT = 2
 
 (** Maximum depth for shape equality comparison to prevent infinite recursion
  * in pathological patterns like obj[key] = [obj[key], item] that create
