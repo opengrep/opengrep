@@ -442,6 +442,8 @@ let apply_focus_on_ranges (env : env) (focus_mvars_list : R.focus_mv_list list)
                severity_override = None;
                metadata_override = None;
                sca_match = None;
+               redirected_command_range_loc = None;
+               partial_target = false;
                fix_text = None;
                facts = [];
              })

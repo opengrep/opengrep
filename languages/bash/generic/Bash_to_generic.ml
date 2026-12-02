@@ -1,83 +1,212 @@
 (*
-   Convert Bash-specific AST to generic AST.
+   Convert the shell syntax tree (AST_bash, a port of mvdan/sh) to the
+   generic AST.
 
-   A Bash program is organized into the following hierarchy:
+   A shell program is a list of statements. A statement carries a command
+   and the redirections, negation ('!') and background ('&') that apply to
+   it. Pipelines and '&&'/'||' lists are binary commands whose operands are
+   statements. A '!sh_X!' below is a call of a hidden function (see
+   AST_generic_helpers.shell_construct); a flag is an optional keyword
+   argument whose value is true, which a pattern without it ignores.
 
-   - List: a list of pipelines. A whole program is a list (type blist).
+   Specification:
 
-       echo hello | tr h y; echo bye
+   statement with redirections  OtherStmtWithStmt (OSWS_Redirection,
+                                [E !sh_redirect!(op=word, ...)], command),
+                                op the descriptor and operator, as '2>';
+                                a pattern without redirections matches
+                                the command, whose range excludes them
+   here-document '3<<EOF'       the argument 3<<=body: the delimiter only
+                                ends the body; '<<-' removes the leading
+                                tabs of the body; a pattern that ends
+                                after the operator leaves the body free.
+                                The here-document that a POSIX shell
+                                reads as its script, as 'bash -eo
+                                pipefail <<EOF', also through wrappers,
+                                is the parsed script, a subshell
+                                (script_heredoc), when it parses
+   redirections alone           !sh_redirect!(...), an expression: there is
+                                no command to wrap
+   negation '! c'               Not (c), outside the redirections of c
+   background 'c &'             Background (c), outside the redirections;
+                                zsh's '&|' and '&!' have the flag disown
+   pipe 'a | b', 'a |& b'       Pipe (a, b), with the flag '|&', which the
+                                IL lowers as a chain of standard inputs
+                                (AST_to_IL.pipeline): the standard input
+                                of a command is one of its arguments,
+                                also for a command that does not read
+                                it, except a builtin that ignores it, so
+                                a sink command in a stage or in a 'while
+                                read' body is reached by the taint of
+                                its standard input, which a function
+                                that a stage calls passes on to the
+                                commands of its body; the last stage
+                                runs in a subshell, as without 'shopt -s
+                                lastpipe'; 'a | b | c'
+                                is Pipe (Pipe (a, b), c): a pattern
+                                pipeline matches the stages that start a
+                                pipeline, 'curl ... | sh' does not match
+                                'cat f | curl -K - | sh', whose later
+                                stages have no node of their own to be
+                                the range of a match
+   list 'a && b', 'a || b'      And (a, b), Or (a, b); an operand is the
+                                statement, in a StmtExpr when needed
+   simple command               !sh_cmd!(word, ..., name=value, ...): the
+                                prefix assignments are optional keyword
+                                arguments 'name' or 'name+', of value
+                                (index, value) for 'a[i]=v'. A command run
+                                by wrappers, as 'sudo -u u rm -rf /',
+                                'env A=1 cmd', 'exec', 'command' (not
+                                '-v'), 'builtin', 'nice', 'nohup', 'time'
+                                and 'timeout', matches a pattern of the
+                                command it runs (Generic_vs_generic.m_expr,
+                                AST_generic_helpers.shell_wrapper_length).
+                                A command whose first word is a literal
+                                'f' is a call of f with the list of the
+                                other words, or with the word "$@" alone
+                                (AST_generic_helpers.call_of_shell_command),
+                                as the IL, the call graph and the project
+                                index read it; 'source f' and '. f' import
+                                f
+   assignment 'a=b', 'a+=b'     Assign (a, b), AssignOp (a, Plus, b);
+                                'a[i]=b' assigns ArrayAccess (a, i)
+   array '(x [i]=y)'            Container (Array, [x; (i, y)])
+   declaration 'declare -r a=b c', also local, export, readonly, typeset,
+                                nameref: !sh_cmd!(declare, -r, Assign
+                                (a, b), c), the prefix assignments of the
+                                command, as 'x=1 declare a', its optional
+                                keyword arguments; 'eval' and 'alias' with an
+                                argument 'a=(b)' that bash reads as a
+                                compound assignment: eval's assignments
+                                are Assign, as eval runs them. An
+                                argument 'name=value' of 'alias' is
+                                OtherExpr ("alias", [name; value]): an
+                                alias is not a variable
+   let 'let a=1'                !sh_cmd!(let, arithmetic)
+   break, continue, return, exit  commands, which AST_to_IL lowers as
+                                jumps
+   group '{ ... }'              Block with the braces
+   subshell '( ... )'           OtherStmtWithStmt (OSWS_Subshell, [], Block);
+                                a pattern subshell of one command matches
+                                a subshell of one command, possibly
+                                redirected, at the root of the command
+                                (Generic_vs_generic.m_stmt); a Dockerfile
+                                instruction's program is OSWS_Shell_program
+   '$( ... )', backquotes       !sh_cmd_subst!(StmtExpr (subshell)), with
+                                the flag '`' for backquotes
+   '${ ...;}', its REPLY form   !sh_cmd_subst!(statements), with the flag
+                                '${', or that of '${' and a bar for the
+                                REPLY form: no subshell
+   '<(...)', '>(...)', '=(...)' !sh_proc_subst!, !sh_proc_subst_out!,
+                                !sh_proc_subst_temp! of a subshell
+   if, while                    If, While; 'until c' is While
+                                (OtherCond ("until", [c]))
+   for, select, c-style for     For (ForEach (x, items)), with PatTuple
+                                of the names for zsh's 'for a b in';
+                                'for x;' iterates OtherExpr
+                                ("positional_parameters", ["$@"]); select
+                                iterates OtherExpr ("select", [items]);
+                                For (ForClassic)
+   case                         Switch with OtherPat ("pattern", [word])
+                                cases, words of pattern matching;
+                                ';&' ends a body with OS_Fallthrough, ';;&'
+                                with OS_CaseResume; in a pattern, '...' in
+                                place of case items is CaseEllipsis
+   function 'f() {...}'         DefStmt (FuncDef); 'function f' has the
+                                attribute 'function': a pattern 'f()'
+                                matches both forms. In a program, its one
+                                parameter is a ParamPattern of a list,
+                                which binds the positional parameters that
+                                the body reads ($1 to $9, "$@", "$*"),
+                                renumbered by the 'shift' and 'shift N'
+                                that precede the reads, or bound to the
+                                whole list (positional_parameters_pattern),
+                                and its attribute
+                                AST_generic_helpers.command_output_attribute
+                                makes its result its output; in a pattern,
+                                its parameter is ParamEllipsis. A zsh
+                                anonymous function is called with the list
+                                of its arguments
+   '(( ... ))', '[[ ... ]]'     !sh_arithm_cmd!, !sh_test! (Not, And, Or and
+                                RegexpMatch are operators, the other tests
+                                OtherExpr of their operator); the right
+                                operand of '==', '=', '!=' is a word of
+                                pattern matching, that of '=~' a regular
+                                expression, the others literal words:
+                                '[[ -f a* ]]' tests the file 'a*'
+   '$(( ... ))'                 !sh_arithm_exp!
+   time, coproc                 !sh_time!(c) with the flag '-p',
+                                !sh_coproc!(NAME, c); mksh's 'c |&' is
+                                !sh_coproc!(c)
+   expansion '$x', '${x}'       !sh_expand!(x, operator=word, ...): '$x'
+                                and '${x}' are equated; '${!x}' expands
+                                DeRef (x); '${!p*}' is !sh_var_names!(p);
+                                '${!a[@]}' is !sh_array_keys!(a[@]);
+                                '${#x}' expands Length (x)
+   word 'a"b"$c'                !sh_concat!(parts); a quoted string is a
+                                String, with its quotes; '$"..."' is
+                                !sh_translate!; '$'...'' a String of the
+                                decoded text; an unquoted literal is a
+                                String of its text without the backslashes
+                                that quote, 'a\*' the String "a*". A
+                                pattern matches a concatenation part by
+                                part: '$A/x' does not match '/etc/x',
+                                whose '/etc/' is one part
+   unquoted pattern 'a*', '~/x' by the context of the word (word_context):
+                                in a command word OtherExpr ("glob",
+                                [String]), a pattern of filename
+                                expansion; in a word of pattern matching
+                                OtherExpr ("pattern", [String]); in a
+                                regular expression, any unquoted literal,
+                                OtherExpr ("regex", [String]); in a
+                                literal word the String; an extended glob
+                                '@(a|b)' is one such literal. A '~' that
+                                starts a word, or follows a ':' in the
+                                value of an assignment, makes OtherExpr
+                                ("tilde", [Str]); the pattern, regex and
+                                tilde words carry their text as a Str,
+                                which no expression pattern reaches.
+                                A String pattern "a*" matches the glob
+                                a*, which is the word when no file
+                                matches it (nullglob off); a glob pattern
+                                does not match the String "a*"; a
+                                pattern word and a regular expression
+                                never stand for their text, and a tilde
+                                word is always expanded: none is
+                                equated to a String
+   brace expansion '/{a,b}'     !sh_concat!("/", !sh_brace_exp!(a, b)),
+                                '{1..9..2}' !sh_brace_seq!(1, 9, 2): the
+                                BraceExp parts of Bash_braces.split_braces,
+                                in command words and the values of the
+                                assignments of declaration builtins
+                                ('declare d={a,b}' is 'declare d=a d=b' in
+                                bash 5); '{a}', '{}' and quoted braces are
+                                literal. In the arguments of a command, the
+                                elements of an array and the words of a
+                                'for', the matcher sees a brace word as the
+                                words bash passes, in its order: 'rm -rf
+                                /a ...' matches 'rm -rf /{a,b}', 'rm -rf
+                                $X' does not; a brace pattern matches the
+                                brace words of its form only, not '/a /b'
+                                (Generic_vs_generic.m_arguments). Empty
+                                unquoted words, which bash removes, are
+                                kept. A match that sees these words has no
+                                autofix. The IL value of a brace expansion
+                                is the list of its elements
 
-   - Pipeline: a list of commands whose standard output and input are
-     connected
+   A hidden call has the tokens of its construct that are not tokens of its
+   arguments as brackets (see [call_args]). A variant of a construct that
+   computes a different value, as '${!p*}', is a call of another hidden
+   function; a variant with the same value is a flag.
 
-       echo hello | tr h y
+   Shell variables and opengrep metavariables:
 
-   - Command: everything else including calls to external programs and
-     control structures that the language has to offer.
-
-     Simple command:
-
-       echo hello
-
-     For loop, a compound command:
-
-       for i in 1 2 3; do echo "$i"; done
-
-     Variable assignment:
-
-       answer=42
-
-     + many others
-
-   - Literals: space-separated elements within a simple command, which will
-     be expanded into a possibly different number of elements.
-
-       hello
-       "$x"
-       $items
-       "$(cat foo/bar)"
-       $?
-
-       etc.
-
-   Mapping to the generic AST:
-
-   We use statements wherever we need to represent a control flow.
-   This means all declarations and assignments must be statements.
-   Members of a pipeline on the other hand execute independently and
-   can be expressions.
-
-   pipeline -> expression with '|' operator between commands
-   command -> expression or pure statement
-   simple command -> expression: Constructor ("sh_cmd", args)
-   variable assignment -> statement: variable assignment
-   function definition -> statement: function definition
-   for loop -> statement: for loop
-
-   Note that a bash pipeline may contain definitions. This is legal but
-   useless and it has no effect:
-
-     a=42 | echo hello
-     echo "$a"  # variable 'a' is undefined!
-
-   It makes more sense when a command group is used within a pipeline:
-
-     { a=42; echo "$a"; } | cat  # prints '42'
-
-   So, some shell commands are represented preferentially as statements
-   (definitions, command groups, loops, if-then-else) and others
-   are represented preferentially as expressions (simple commands, pipelines),
-   and we wrap expressions in statements and vice-versa as required by
-   the context.
-
-   Shell variables and semgrep metavariables:
-
-   - In a pattern, '$XXX' is interpreted as a semgrep metavariable,
+   - In a pattern, '$XXX' is interpreted as an opengrep metavariable,
      at matching time, represented as '$XXX'.
    - In a program, '$XXX' is interpreted as the dereferencing of a
      shell variable, at matching time, represented as 'XXX'.
    - '${XXX}' is always interpreted as the dereferencing of a shell variable
-     and should be used in semgrep patterns to disambiguate from the
+     and should be used in opengrep patterns to disambiguate from the
      metavariable '$XXX'.
 *)
 
@@ -91,81 +220,144 @@ module G = AST_generic
 
 let fb = Tok.unsafe_fake_bracket
 
-(*
-   Convert a pair (loc, x) to a bracket, which uses a leading and trailing
-   token to indicate the location.
-*)
-let bracket (loc : loc) x : 'a bracket =
-  let start, end_ = loc in
-  (start, x, end_)
+(* The context of the literals of a word, which decides what bash does with
+   them. Outside quotes, a backslash quotes the next character.
+   - Command_word: the words of a command, of an array and of a 'for', the
+     target of a redirection: brace expansion, then filename expansion, of
+     which an unquoted pattern is a glob word;
+   - Pattern_word: the patterns of a case, of the right operand of '==',
+     '=' and '!=' in '[[ ]]' and of '${x#p}', '${x%p}', '${x/p/r}',
+     '${x^p}', '${x,p}': an unquoted '*', '?' or '[...]' or an extended
+     glob is a character of pattern matching, which makes a pattern word;
+   - Regex_word: the right operand of '=~', whose unquoted literals are
+     regular expressions;
+   - Declaration_value: the value of an assignment argument of a
+     declaration builtin, as 'declare d={a,b}': brace expansion, which bash 5
+     performs there, and no filename expansion;
+   - Literal_word: the value of an assignment, the subject of a case, the
+     other operands of '[[ ]]', a here-string and the words of a parameter
+     expansion other than its value, as the message of '${x:?m}': '*' is a
+     character. The words of the value of an expansion, as 'y' in
+     '${x:-y}', are in the context of the expansion;
+   - Quoted_word quotes: the literals in double quotes and in a
+     here-document body, where a backslash quotes the characters that
+     [quotes] holds of: '$', '`', '"', '\\' and newline in double quotes,
+     the same but '"' in a body, none in the body of a quoted delimiter. *)
+type word_context =
+  | Command_word
+  | Declaration_value
+  | Pattern_word
+  | Regex_word
+  | Literal_word
+  | Quoted_word of (char -> bool)
 
 (* We apply a different mapping whether we're parsing a pattern or target
-   program. *)
-type env = AST_bash.input_kind
+   program. [tilde_expansion] is where a '~' is expanded: outside
+   quotes, also in an assignment value, as after '=' in bash. [src] is the
+   source of the program, in which the braces of a word are located. *)
+(* Where bash expands a '~': at the start of a word, also after a ':' in the
+   value of an assignment, or nowhere, as in quotes *)
+type tilde_expansion =
+  | Tilde_none
+  | Tilde_leading
+  | Tilde_assignment
+  (* the parts of the value of an assignment after its first *)
+  | Tilde_after_colon
+
+type env = {
+  kind : AST_bash.input_kind;
+  context : word_context;
+  tilde_expansion : tilde_expansion;
+  src : Bash_source.t;
+}
+
+let is_pattern (env : env) : bool =
+  match env.kind with
+  | Pattern -> true
+  | Program -> false
+
+let in_command_word (env : env) : env =
+  { env with context = Command_word; tilde_expansion = Tilde_leading }
+
+let in_pattern_word (env : env) : env = { env with context = Pattern_word }
+let in_regex_word (env : env) : env = { env with context = Regex_word }
+let in_literal_word (env : env) : env = { env with context = Literal_word }
+
+let in_declaration_value (env : env) : env =
+  { env with context = Declaration_value }
+
+let in_quotes (quotes : char -> bool) (env : env) : env =
+  { env with context = Quoted_word quotes; tilde_expansion = Tilde_none }
+
+(* The characters that a backslash quotes in double quotes, and in the body
+   of a here-document whose delimiter is not quoted *)
+let quoted_in_double_quotes (c : char) : bool = String.contains "$`\"\\\n" c
+let quoted_in_heredoc (c : char) : bool = String.contains "$`\\\n" c
+
+(* A '...' literal is an ellipsis in a pattern and a word in a program. *)
+let is_pattern_ellipsis (env : env) (str : string) : bool =
+  is_pattern env && String.equal str "..."
 
 (* Temporary representation.
    Avoids superfluous early wrapping of expressions in statements and
    vice-versa. *)
-type stmt_or_expr = Stmt of loc * G.stmt | Expr of loc * G.expr
+type stmt_or_expr = Stmt of G.stmt | Expr of G.expr
 
-let stmt_of_expr loc (e : G.expr) : G.stmt = G.s (G.ExprStmt (e, fst loc))
 let expr_of_stmt (st : G.stmt) : G.expr = G.stmt_to_expr st
 
-let as_stmt : stmt_or_expr -> G.stmt = function
-  | Stmt (_loc, st) -> st
-  | Expr (loc, e) -> stmt_of_expr loc e
+let as_stmt (x : stmt_or_expr) : G.stmt =
+  match x with
+  | Stmt st -> st
+  | Expr e -> AST_generic_helpers.expr_to_stmt e
 
-let as_expr : stmt_or_expr -> G.expr = function
-  | Stmt (_loc, st) -> expr_of_stmt st
-  | Expr (_loc, e) -> e
+let as_expr (x : stmt_or_expr) : G.expr =
+  match x with
+  | Stmt st -> expr_of_stmt st
+  | Expr e -> e
 
-let stmt_or_expr_loc = function
-  | Stmt (loc, _)
-  | Expr (loc, _) ->
-      loc
-
-let block : stmt_or_expr list -> stmt_or_expr = function
+let block (l : stmt_or_expr list) : stmt_or_expr =
+  match l with
   | [ x ] -> x
-  | several ->
-      let loc = Tok_range.of_list stmt_or_expr_loc several in
-      let stmts = List_.map as_stmt several in
-      Stmt (loc, G.s (G.Block (bracket loc stmts)))
+  | several -> Stmt (G.s (G.Block (fb (List_.map as_stmt several))))
+
+(* This returns a Block on purpose e.g. for the body of a 'for' loop, which
+   is needed for matching. We can't simplify it into a single expression
+   if there's only one statement. *)
+let stmt_group ((start, end_) : tok * tok) (l : stmt_or_expr list) :
+    stmt_or_expr =
+  Stmt (G.s (G.Block (start, List_.map as_stmt l, end_)))
 
 let mk_name (str_wrap : string wrap) : G.name =
-  let id_info = G.empty_id_info () in
-  G.Id (str_wrap, id_info)
+  G.Id (str_wrap, G.empty_id_info ())
 
-let get_var_name (var : variable_name) : string wrap =
-  match var with
-  | Simple_variable_name name
-  | Special_variable_name name
-  | Var_semgrep_metavar name ->
-      name
+let id_expr (str_wrap : string wrap) : G.expr = G.N (mk_name str_wrap) |> G.e
 
-let mk_var_expr (var : variable_name) : G.expr =
-  let name = get_var_name var in
-  G.N (mk_name name) |> G.e
+let string_expr (str_wrap : string wrap) : G.expr =
+  G.L (G.String (fb str_wrap)) |> G.e
 
+let empty_string_expr (tok : tok) : G.expr = string_expr ("", tok)
+let true_expr (tok : tok) : G.expr = G.L (G.Bool (true, tok)) |> G.e
+
+let last_of (first : 'a) (rest : 'a list) : 'a =
+  match List_.last_opt rest with
+  | Some last -> last
+  | None -> first
+
+(* Hidden functions representing shell constructs that don't have an
+   equivalent in the generic AST. *)
 module C = struct
-  let mk (loc : loc) (name : string) =
-    let id = AST_generic_helpers.shell_marker name in
+  (* The callee [id] of a call, a fake token located at [tok]: the name is
+     not in the source. *)
+  let mk (tok : tok) (id : string) : G.expr =
     let id_info = G.empty_id_info ~hidden:true () in
-    G.N (G.Id ((id, fst loc), id_info)) |> G.e
+    G.N (G.Id ((id, Tok.fake_tok tok id), id_info)) |> G.e
+
+  let id = AST_generic_helpers.shell_callee_id
 
   (* For simple commands, e.g.
        $echo "$@"
   *)
-  let cmd (loc : loc) = mk loc AST_generic_helpers.shell_command
-
-  (* Split a string according to whitespace defined by "$IFS".
-     This is done on the result of unquoted $ expansions:
-       $args
-       $(cat foo.txt)
-       `cat foo.txt`
-       ${args}
-       ${args%.c}
-  *)
-  let _split loc = mk loc "split"
+  let cmd = id AST_generic_helpers.Command
 
   (*
      Expand a variable X referenced as $X or ${X} in a program.
@@ -173,50 +365,343 @@ module C = struct
      (no expansion necessary), whereas ${$X} in a pattern is the expansion
      of any variable represented by the metavariable $X.
   *)
-  let expand loc = mk loc AST_generic_helpers.shell_expand
+  let expand = id AST_generic_helpers.Expand
 
   (* Concatenate two string fragments e.g.
        foo"$bar"
   *)
-  let concat loc = mk loc "concat"
+  let concat = id AST_generic_helpers.Concat
 
   (* Concatenate two string fragments within double-quotes e.g.
        "foo $bar"
   *)
-  let quoted_concat loc = mk loc AST_generic_helpers.shell_quoted_concat
+  let quoted_concat = id AST_generic_helpers.Quoted_concat
 
   (* Command substitution: $(...) *)
-  let cmd_subst loc = mk loc "cmd_subst"
+  let cmd_subst = id AST_generic_helpers.Cmd_subst
 
   (* Process substitution: <(...) *)
-  let proc_subst loc = mk loc "proc_subst"
+  let proc_subst = id AST_generic_helpers.Proc_subst
 
-  (* Subshell: (...) *)
-  let subshell loc = mk loc "subshell"
+  (* Process substitution: >(...) *)
+  let proc_subst_out = id AST_generic_helpers.Proc_subst_out
+
+  (* Process substitution of zsh: =(...) *)
+  let proc_subst_temp = id AST_generic_helpers.Proc_subst_temp
+
+  (* Redirections of a statement whose command is not a simple command:
+       while read -r x; do ...; done < file
+  *)
+  let redirect = id AST_generic_helpers.Redirect
+
+  (* Arithmetic expansion: $((...)) *)
+  let arithm_exp = id AST_generic_helpers.Arithm_exp
+
+  (* Arithmetic command: ((...)) *)
+  let arithm_cmd = id AST_generic_helpers.Arithm_cmd
+
+  (* Test command: [[ ... ]] *)
+  let test = id AST_generic_helpers.Test
+
+  (* time cmd *)
+  let time = id AST_generic_helpers.Time
+
+  (* coproc NAME cmd *)
+  let coproc = id AST_generic_helpers.Coproc
+
+  (* Locale-specific translation: $"..." *)
+  let translate = id AST_generic_helpers.Translate
+
+  (* The names of the variables that start with a prefix: ${!prefix*} *)
+  let var_names = id AST_generic_helpers.Var_names
+
+  (* The keys of an array: ${!a[@]} *)
+  let array_keys = id AST_generic_helpers.Array_keys
+
+  (* Brace expansion: {a,b} and {1..9} *)
+  let brace_exp = id AST_generic_helpers.Brace_exp
+  let brace_seq = id AST_generic_helpers.Brace_seq
 end
 
-(*
-   Constructors used to represent bash expressions that don't have
-   an equivalent in the generic AST.
+(* A call of the hidden function [id]. Its brackets are the tokens of the
+   construct that are not tokens of its arguments: its two delimiters, as
+   '$(' and ')'; its keyword and [unbracketed] end, as for 'time'; or else
+   [unbracketed] at its first token, as for a simple command. *)
+let call_args ((start, end_) : tok * tok) (id : string) (args : G.argument list)
+    : G.expr =
+  G.Call (C.mk start id, (start, args, end_)) |> G.e
 
-   Usage: call C.cmd args
-*)
-let call loc name exprs =
-  G.Call (name loc, bracket loc (List_.map (fun e -> G.Arg e) exprs)) |> G.e
+(* A statement whose generic form has no token for the keyword that ends it,
+   'esac' or 'fi', with the range up to that keyword *)
+let ending_at (end_tok : tok) (st : G.stmt) : G.stmt =
+  st.s_range <-
+    AST_generic_helpers.range_of_any_opt (G.Anys [ G.S st; G.Tk end_tok ]);
+  st
 
-let todo_tokens ((start, end_) : loc) =
-  let wrap tok = (Tok.content_of_tok tok, tok) in
-  if start =*= end_ then [ G.TodoK (wrap start) ]
-  else [ G.TodoK (wrap start); G.TodoK (wrap end_) ]
+(* The brackets of a call whose source text is that of its arguments, at
+   [tok] *)
+let unbracketed (tok : tok) : tok * tok =
+  (Tok.fake_tok tok "", Tok.fake_tok tok "")
 
-let _todo_stmt (loc : loc) : G.stmt =
-  G.s (G.OtherStmt (G.OS_Todo, todo_tokens loc))
+(* The brackets of a call that starts with the keyword [tok] *)
+let keyword_bracketed (tok : tok) : tok * tok = (tok, snd (unbracketed tok))
 
-let todo_expr (loc : loc) : G.expr =
-  let t = fst loc in
-  G.e (G.OtherExpr (("BashTodo", t), todo_tokens loc))
+let call (loc : tok * tok) (id : string) (exprs : G.expr list) : G.expr =
+  call_args loc id (List_.map (fun (e : G.expr) -> G.Arg e) exprs)
 
-let todo_expr2 (loc : loc) : stmt_or_expr = Expr (loc, todo_expr loc)
+(* The kind of an OtherExpr, OtherCond or OtherPat, which is not in the
+   source: a fake token located at [tok] *)
+let kind (name : string) (tok : tok) : G.todo_kind =
+  (name, Tok.fake_tok tok name)
+
+(* An optional keyword argument whose key is not in the source, a fake
+   token located at [tok] *)
+let kwd_arg (tok : tok) (key : string) (value : G.expr) : G.argument =
+  G.ArgKwdOptional ((key, Tok.fake_tok tok key), value)
+
+let flag_arg (tok : tok) (key : string) : G.argument =
+  kwd_arg tok key (true_expr (Tok.fake_tok tok key))
+
+(* A flag that is the token [tok] of the source, as '|&' *)
+let token_flag_arg (tok : tok) : G.argument =
+  G.ArgKwdOptional ((Tok.content_of_tok tok, tok), true_expr tok)
+
+(* The statements that run in a subshell, whose assignments do not reach the
+   shell that runs it, in a block with the brackets [loc]: '(' and ')' for
+   '( ... )', the delimiters of a substitution belonging to its call *)
+let subshell ((lbrace, rbrace) : tok * tok) (body : stmt_or_expr list) : G.stmt
+    =
+  G.OtherStmtWithStmt
+    ( G.OSWS_Subshell,
+      [],
+      G.Block (lbrace, List_.map as_stmt body, rbrace) |> G.s )
+  |> G.s
+
+let negate_expr (neg_tok : tok) (e : G.expr) : G.expr =
+  G.opcall (G.Not, neg_tok) [ e ]
+
+(* The parser builds an assignment without a name only for a word argument
+   of a declaration, as in 'declare "$x"'. *)
+let assign_name (x : assign) : lit =
+  match x.name with
+  | Some name -> name
+  | None -> raise Impossible
+
+(* Whether a ':' is followed by a '~' in [str] *)
+let colon_tilde (str : string) : bool =
+  let rec from (i : int) : bool =
+    match String.index_from_opt str i ':' with
+    | Some j ->
+        (j + 1 < String.length str && Char.equal str.[j + 1] '~') || from (j + 1)
+    | None -> false
+  in
+  from 0
+
+(* The value of an unquoted literal: its text without the backslashes that
+   quote the next character *)
+let remove_quoting_backslashes (quotes : char -> bool) (str : string) : string =
+  match String.index_opt str '\\' with
+  | None -> str
+  | Some _ ->
+      let len = String.length str in
+      let buf = Buffer.create len in
+      let rec copy (i : int) : unit =
+        if i < len then
+          if Char.equal str.[i] '\\' && i + 1 < len && quotes str.[i + 1] then (
+            (* a quoted newline is a line continuation, removed *)
+            if not (Char.equal str.[i + 1] '\n') then
+              Buffer.add_char buf str.[i + 1];
+            copy (i + 2))
+          else (
+            Buffer.add_char buf str.[i];
+            copy (i + 1))
+      in
+      copy 0;
+      Buffer.contents buf
+
+let unquote_backslashes (str : string) : string =
+  remove_quoting_backslashes (fun (_ : char) -> true) str
+
+(* Whether an unquoted literal has a character of filename expansion that is
+   not escaped: '*', '?', or a '[' that a ']' closes. *)
+let has_glob (str : string) : bool =
+  let len = String.length str in
+  let rec scan (i : int) (bracket : bool) : bool =
+    if i >= len then false
+    else
+      match str.[i] with
+      | '\\' -> scan (i + 2) bracket
+      | '*'
+      | '?' ->
+          true
+      | '[' -> scan (i + 1) true
+      | ']' when bracket -> true
+      | _ -> scan (i + 1) bracket
+  in
+  scan 0 false
+
+(* A part of the body of a '<<-' here-document without the tabs that start
+   its lines, which bash removes: those after each newline, and at its
+   start when it is the [first] part *)
+let strip_leading_tabs (first : bool) (part : word_part) : word_part =
+  match part with
+  | Lit (str, tok) ->
+      Lit (String_.lstrip_tabs_of_lines ~first_line:first str, tok)
+  | _ -> part
+
+(*****************************************************************************)
+(* Locations *)
+(*****************************************************************************)
+
+(* An extended glob '@(a|b)' is one token, from its operator through the
+   closing ')' *)
+let ext_glob_tok (x : ext_glob) : tok =
+  Tok.tok_add_s (fst x.pattern ^ ")") x.op_pos
+
+let rec word_toks (w : word) : tok * tok =
+  match w.parts with
+  | [] -> (G.fake "", G.fake "")
+  | first :: rest ->
+      let start, _ = word_part_toks first in
+      let _, end_ = word_part_toks (last_of first rest) in
+      (start, end_)
+
+and word_part_toks (part : word_part) : tok * tok =
+  match part with
+  | Lit (_, tok) -> (tok, tok)
+  | SglQuoted x -> (x.left, x.right)
+  | DblQuoted x -> (x.left, x.right)
+  | ParamExp x -> param_exp_toks x
+  | CmdSubst x -> (x.left, x.right)
+  | ArithmExp x -> (x.left, x.right)
+  | ProcSubst x -> (x.op_pos, x.rparen)
+  | ExtGlob x -> (ext_glob_tok x, ext_glob_tok x)
+  | BraceExp x -> (x.lbrace, x.rbrace)
+  | Ellipsis tok -> (tok, tok)
+  | Metavar (_, tok) -> (tok, tok)
+  | Named_ellipsis (_, tok) -> (tok, tok)
+  | Deep_ellipsis (open_, _, close) -> (open_, close)
+
+and param_exp_toks (x : param_exp) : tok * tok =
+  let param_toks =
+    match (x.param, x.nested_param) with
+    | Some (_, tok), _ -> Some (tok, tok)
+    | None, Some part -> Some (word_part_toks part)
+    | None, None -> None
+  in
+  let start =
+    match (x.dollar, param_toks, x.rbrace) with
+    | Some tok, _, _ -> tok
+    | None, Some (tok, _), _ -> tok
+    | None, None, Some tok -> tok
+    | None, None, None -> G.fake "$"
+  in
+  let end_ =
+    match (x.rbrace, x.index, param_toks) with
+    | Some tok, _, _ -> tok
+    | None, Some index, _ -> snd (arithm_toks index)
+    | None, None, Some (_, tok) -> tok
+    | None, None, None -> start
+  in
+  (start, end_)
+
+and arithm_toks (x : arithm_expr) : tok * tok =
+  match x with
+  | BinaryArithm b -> (fst (arithm_toks b.x), snd (arithm_toks b.y))
+  | UnaryArithm u ->
+      if u.post then (fst (arithm_toks u.x), u.op_pos)
+      else (u.op_pos, snd (arithm_toks u.x))
+  | ParenArithm p -> (p.lparen, p.rparen)
+  (* zsh's subscript flags, which the parser does not build for bash *)
+  | FlagsArithm _ -> raise Impossible
+  | CallArithm c -> (snd c.name, c.rparen)
+  | Word w -> word_toks w
+
+(* The value of the text of an ANSI-C string $'...', whose backslash
+   escapes are those of bash: a backslash followed by another character is
+   kept. *)
+let ansi_c_decode (text : string) : string =
+  let len = String.length text in
+  let buf = Buffer.create len in
+  let digit_value (base : int) (c : char) : int option =
+    let v =
+      match c with
+      | '0' .. '9' -> Char.code c - Char.code '0'
+      | 'a' .. 'f' -> Char.code c - Char.code 'a' + 10
+      | 'A' .. 'F' -> Char.code c - Char.code 'A' + 10
+      | _ -> base
+    in
+    if v < base then Some v else None
+  in
+  (* the value of at most [max] digits of [base] from [i], and the index
+     after them *)
+  let rec number (base : int) (max : int) (i : int) (acc : int) : int * int =
+    if max > 0 && i < len then
+      match digit_value base text.[i] with
+      | Some v -> number base (max - 1) (i + 1) ((acc * base) + v)
+      | None -> (acc, i)
+    else (acc, i)
+  in
+  let add_code_point (code : int) : unit =
+    if Uchar.is_valid code then Buffer.add_utf_8_uchar buf (Uchar.of_int code)
+  in
+  let rec decode (i : int) : unit =
+    if i >= len then ()
+    else if Char.equal text.[i] '\\' && i + 1 < len then (
+      let escaped (c : char) : unit =
+        Buffer.add_char buf c;
+        decode (i + 2)
+      in
+      match text.[i + 1] with
+      | 'a' -> escaped '\007'
+      | 'b' -> escaped '\b'
+      | 'e'
+      | 'E' ->
+          escaped '\027'
+      | 'f' -> escaped '\012'
+      | 'n' -> escaped '\n'
+      | 'r' -> escaped '\r'
+      | 't' -> escaped '\t'
+      | 'v' -> escaped '\011'
+      | ('\\' | '\'' | '"' | '?') as c -> escaped c
+      | '0' .. '7' ->
+          let code, next = number 8 3 (i + 1) 0 in
+          Buffer.add_char buf (Char.chr (code land 0xff));
+          decode next
+      | ('x' | 'u' | 'U') as kind -> (
+          let max =
+            match kind with
+            | 'x' -> 2
+            | 'u' -> 4
+            | _ -> 8
+          in
+          match number 16 max (i + 2) 0 with
+          | _, next when Int.equal next (i + 2) ->
+              Buffer.add_string buf (String.sub text i 2);
+              decode next
+          | code, next ->
+              if Char.equal kind 'x' then Buffer.add_char buf (Char.chr code)
+              else add_code_point code;
+              decode next)
+      | 'c' when i + 2 < len ->
+          Buffer.add_char buf
+            (Char.chr (Char.code (Char.uppercase_ascii text.[i + 2]) lxor 0x40));
+          decode (i + 3)
+      | _ ->
+          Buffer.add_char buf '\\';
+          decode (i + 1))
+    else (
+      Buffer.add_char buf text.[i];
+      decode (i + 1))
+  in
+  decode 0;
+  Buffer.contents buf
+
+(* The value of a word that is one unquoted literal *)
+let literal_word (w : word) : string option =
+  match w.parts with
+  | [ Lit (str, _) ] -> Some (unquote_backslashes str)
+  | _ -> None
 
 (*****************************************************************************)
 (* Positional parameters *)
@@ -234,8 +719,8 @@ let todo_expr2 (loc : loc) : stmt_or_expr = Expr (loc, todo_expr loc)
    bound to the whole list.
 *)
 
-(* The variables a command expands, and whether it runs a command that
-   renumbers the positional parameters, outside the functions it defines. *)
+(* The parameters a statement expands, and whether it runs a command that
+   renumbers the positional parameters, outside the functions it defines *)
 type parameter_use = { expanded : string list; renumbers : bool }
 
 let no_parameter_use = { expanded = []; renumbers = false }
@@ -249,13 +734,14 @@ let is_set_option_cluster (word : string) : bool =
 (* 'set' replaces the positional parameters when an argument follows its
    options, when '--' ends them (with no argument, it unsets them), or when
    '-' ends them and an argument follows. Each 'o' of an option cluster
-   takes the next word as an option name: 'set -euo pipefail'. *)
-let rec sets_positional_parameters (words : expression list) : bool =
+   takes the next word as an option name: 'set -euo pipefail'. The words
+   are their values when they are literals. *)
+let rec sets_positional_parameters (words : string option list) : bool =
   match words with
   | [] -> false
-  | Word ("--", _) :: _ -> true
-  | Word ("-", _) :: rest -> not (List_.null rest)
-  | Word (word, _) :: rest when is_set_option_cluster word ->
+  | Some "--" :: _ -> true
+  | Some "-" :: rest -> not (List_.null rest)
+  | Some word :: rest when is_set_option_cluster word ->
       let option_names =
         String.fold_left
           (fun (count : int) (c : char) ->
@@ -265,162 +751,181 @@ let rec sets_positional_parameters (words : expression list) : bool =
       sets_positional_parameters (List.drop option_names rest)
   | _ :: _ -> true
 
-let renumbers_positional_parameters (arguments : expression list) : bool =
-  match arguments with
-  | Word ("shift", _) :: _ -> true
-  | Word ("set", _) :: words -> sets_positional_parameters words
+let renumbers_positional_parameters (args : word list) : bool =
+  match List_.map literal_word args with
+  | Some "shift" :: _ -> true
+  | Some "set" :: words -> sets_positional_parameters words
   | _ -> false
 
-let rec use_of_blist (acc : parameter_use) (l : blist) : parameter_use =
-  match l with
-  | Seq (_loc, left, right) -> use_of_blist (use_of_blist acc left) right
-  | Pipelines (_loc, pl) -> List.fold_left use_of_pipeline acc pl
-  | Empty _loc -> acc
+let rec use_of_stmts (acc : parameter_use) (l : stmt list) : parameter_use =
+  List.fold_left use_of_stmt acc l
 
-and use_of_pipeline (acc : parameter_use) (x : pipeline) : parameter_use =
-  match x with
-  | Command cmd_r -> use_of_cmd_redir acc cmd_r
-  | Pipeline (_loc, pip, _bar, cmd_r) ->
-      use_of_cmd_redir (use_of_pipeline acc pip) cmd_r
-  | Control_operator (_loc, pip, _op) -> use_of_pipeline acc pip
-
-and use_of_cmd_redir (acc : parameter_use) (x : cmd_redir) : parameter_use =
-  List.fold_left use_of_redirect (use_of_command acc x.command) x.redirects
+and use_of_stmt (acc : parameter_use) (x : stmt) : parameter_use =
+  let acc = List.fold_left use_of_redirect acc x.redirs in
+  match x.cmd with
+  | Some cmd -> use_of_command acc cmd
+  | None -> acc
 
 and use_of_redirect (acc : parameter_use) (x : redirect) : parameter_use =
-  match x with
-  | File_redirect (_loc, (Read (_, File e) | Write (_, _, File e))) ->
-      use_of_expression acc e
-  | Read_heredoc _
-  | Read_herestring _
-  | File_redirect _ ->
-      acc
+  let acc = use_of_word acc x.word in
+  match x.hdoc with
+  | Some body -> use_of_word acc body
+  | None -> acc
 
 and use_of_command (acc : parameter_use) (cmd : command) : parameter_use =
   match cmd with
-  | Simple_command { loc = _; assignments; arguments } ->
-      let acc = List.fold_left use_of_assignment acc assignments in
-      let acc = List.fold_left use_of_expression acc arguments in
-      if renumbers_positional_parameters arguments then
+  | CallExpr x ->
+      let acc = List.fold_left use_of_assign acc x.assigns in
+      let acc = List.fold_left use_of_word acc x.args in
+      if renumbers_positional_parameters x.args then
         { acc with renumbers = true }
       else acc
-  | And (_loc, left, _tok, right)
-  | Or (_loc, left, _tok, right) ->
-      use_of_pipeline (use_of_pipeline acc left) right
-  | Subshell (_loc, (_, bl, _))
-  | Command_group (_loc, (_, bl, _)) ->
-      use_of_blist acc bl
-  | Sh_test (_loc, (_, test, _))
-  | Bash_test (_loc, (_, test, _)) ->
-      use_of_test acc test
-  | Arithmetic_expression _ -> acc
-  | For_loop_c_style (_loc, bl) -> use_of_blist acc bl
-  | For_loop (_loc, _for, _var, opt_in, _do, body, _done)
-  | Select (_loc, _for, _var, opt_in, _do, body, _done) ->
-      use_of_loop acc opt_in body
-  | Case (_loc, _case, subject, _in, clauses, _esac) ->
-      List.fold_left
-        (fun (acc : parameter_use)
-             ((_loc, patterns, _paren, body, _term) : case_clause) ->
-          use_of_blist (List.fold_left use_of_expression acc patterns) body)
-        (use_of_expression acc subject)
-        clauses
-  | If (_loc, _if, cond, _then, body, elifs, else_, _fi) ->
-      let acc = use_of_blist (use_of_blist acc cond) body in
+  | IfClause x -> use_of_if acc x
+  | WhileClause x -> use_of_stmts (use_of_stmts acc x.cond) x.do_
+  | ForClause x ->
       let acc =
-        List.fold_left
-          (fun (acc : parameter_use)
-               ((_loc, _elif, cond, _then, body) : elif) ->
-            use_of_blist (use_of_blist acc cond) body)
-          acc elifs
+        match x.loop with
+        (* Without 'in', the loop iterates over "$@". *)
+        | WordIter { in_pos = None; lparen = None; _ } ->
+            { acc with expanded = "@" :: acc.expanded }
+        | WordIter iter -> List.fold_left use_of_word acc iter.items
+        | CStyleLoop loop ->
+            List.fold_left use_of_arithm_opt acc [ loop.init; loop.cond; loop.post ]
       in
-      (match else_ with
-      | Some (_loc, _else, body) -> use_of_blist acc body
+      use_of_stmts acc x.do_
+  | RepeatClause x -> use_of_stmts (use_of_word acc x.count) x.do_
+  | CaseClause x ->
+      List.fold_left
+        (fun (acc : parameter_use) (entry : case_entry) ->
+          match entry with
+          | Case_item item ->
+              use_of_stmts (List.fold_left use_of_word acc item.patterns)
+                item.stmts
+          | Case_ellipsis _ -> acc)
+        (use_of_word acc x.word) x.items
+  | Block x -> use_of_stmts acc x.stmts
+  | TryClause x -> use_of_stmts (use_of_stmts acc x.try_.stmts) x.always.stmts
+  | Subshell x -> use_of_stmts acc x.stmts
+  | BinaryCmd x -> use_of_stmt (use_of_stmt acc x.x) x.y
+  (* A function defined here has positional parameters of its own; the
+     arguments of a zsh anonymous function are expanded here. *)
+  | FuncDecl x -> List.fold_left use_of_word acc x.args
+  | ArithmCmd x -> use_of_arithm_opt acc x.x
+  | TestClause x -> use_of_test acc x.x
+  | DeclClause x ->
+      List.fold_left use_of_assign
+        (List.fold_left use_of_assign acc x.args)
+        x.assigns
+  | LetClause x -> List.fold_left use_of_arithm acc x.exprs
+  | TimeClause x -> (
+      match x.stmt with
+      | Some st -> use_of_stmt acc st
       | None -> acc)
-  | While_loop (_loc, _, cond, _do, body, _done)
-  | Until_loop (_loc, _, cond, _do, body, _done) ->
-      use_of_blist (use_of_blist acc cond) body
-  | Coprocess (_loc, _, cmd)
-  | Negated_command (_loc, _, cmd) ->
-      use_of_command acc cmd
-  | Assignment ass -> use_of_assignment acc ass
-  (* The conversion drops the arguments of a declaration that are not
-     assignments. *)
-  | Declaration x ->
-      let acc = List.fold_left use_of_assignment acc x.assignments in
-      List.fold_left use_of_expression acc x.unknowns
-  (* A function defined here has positional parameters of its own. *)
-  | Function_definition _ -> acc
+  | CoprocClause x ->
+      let acc =
+        match x.name with
+        | Some name -> use_of_word acc name
+        | None -> acc
+      in
+      use_of_stmt acc x.stmt
+  | TestDecl x -> use_of_stmt (use_of_word acc x.description) x.body
 
-and use_of_loop (acc : parameter_use)
-    (opt_in : (tok * expression list) option) (body : blist) : parameter_use =
+and use_of_if (acc : parameter_use) (x : if_clause) : parameter_use =
+  let acc = use_of_stmts (use_of_stmts acc x.cond) x.then_ in
+  match x.else_ with
+  | Some else_ -> use_of_if acc else_
+  | None -> acc
+
+and use_of_assign (acc : parameter_use) (x : assign) : parameter_use =
+  let acc = use_of_arithm_opt acc x.index in
   let acc =
-    match opt_in with
-    | Some (_in, values) -> List.fold_left use_of_expression acc values
-    (* Without 'in', the loop iterates over "$@". *)
-    | None -> { acc with expanded = "@" :: acc.expanded }
+    match x.value with
+    | Some w -> use_of_word acc w
+    | None -> acc
   in
-  use_of_blist acc body
+  match x.array with
+  | Some array ->
+      List.fold_left
+        (fun (acc : parameter_use) (elem : array_elem) ->
+          let acc = use_of_arithm_opt acc elem.index in
+          match elem.value with
+          | Some w -> use_of_word acc w
+          | None -> acc)
+        acc array.elems
+  | None -> acc
 
-and use_of_assignment (acc : parameter_use) (ass : assignment) : parameter_use =
-  use_of_expression acc ass.rhs
+and use_of_word (acc : parameter_use) (w : word) : parameter_use =
+  List.fold_left use_of_word_part acc w.parts
 
-and use_of_test (acc : parameter_use) (x : test_expression) : parameter_use =
+and use_of_word_opt (acc : parameter_use) (w : word option) : parameter_use =
+  match w with
+  | Some w -> use_of_word acc w
+  | None -> acc
+
+and use_of_word_part (acc : parameter_use) (part : word_part) : parameter_use
+    =
+  match part with
+  | Lit _
+  | SglQuoted _
+  | ExtGlob _
+  | Ellipsis _
+  | Metavar _
+  | Named_ellipsis _ ->
+      acc
+  | DblQuoted x -> List.fold_left use_of_word_part acc x.parts
+  | ParamExp x -> use_of_param_exp acc x
+  | CmdSubst x -> use_of_stmts acc x.stmts
+  | ArithmExp x -> use_of_arithm_opt acc x.x
+  | ProcSubst x -> use_of_stmts acc x.stmts
+  | BraceExp x -> List.fold_left use_of_word acc x.elems
+  | Deep_ellipsis (_, w, _) -> use_of_word acc w
+
+and use_of_param_exp (acc : parameter_use) (x : param_exp) : parameter_use =
+  let acc =
+    match (x.param, x.nested_param) with
+    | Some (name, _), _ -> { acc with expanded = name :: acc.expanded }
+    | None, Some part -> use_of_word_part acc part
+    | None, None -> acc
+  in
+  let acc =
+    List.fold_left use_of_arithm acc (Option.to_list x.index @ x.subscripts)
+  in
+  let acc =
+    match x.slice with
+    | Some { offset; length } ->
+        use_of_arithm_opt (use_of_arithm_opt acc offset) length
+    | None -> acc
+  in
+  let acc =
+    match x.repl with
+    | Some { orig; with_; _ } -> use_of_word_opt (use_of_word_opt acc orig) with_
+    | None -> acc
+  in
+  match x.exp with
+  | Some { word; _ } -> use_of_word_opt acc word
+  | None -> acc
+
+and use_of_arithm (acc : parameter_use) (x : arithm_expr) : parameter_use =
   match x with
-  | T_expr (_loc, e)
-  | T_unop (_loc, _, e) ->
-      use_of_expression acc e
-  | T_binop (_loc, left, _, right) ->
-      use_of_expression (use_of_expression acc left) right
-  | T_not (_loc, _, test) -> use_of_test acc test
-  | T_and (_loc, left, _, right)
-  | T_or (_loc, left, _, right) ->
-      use_of_test (use_of_test acc left) right
-  | T_todo _loc -> acc
+  | BinaryArithm b -> use_of_arithm (use_of_arithm acc b.x) b.y
+  | UnaryArithm u -> use_of_arithm acc u.x
+  | ParenArithm p -> use_of_arithm acc p.x
+  | FlagsArithm f -> use_of_arithm_opt acc f.x
+  | CallArithm c -> List.fold_left use_of_arithm acc c.args
+  | Word w -> use_of_word acc w
 
-and use_of_expression (acc : parameter_use) (e : expression) : parameter_use =
-  match e with
-  | Word _
-  | Special_character _
-  | Raw_string _
-  | Ansii_c_string _
-  | Expr_semgrep_ellipsis _
-  | Expr_semgrep_metavar _
-  | Empty_expression _
-  | Equality_test (_, _, Regexp _) ->
-      acc
-  | String (_, frags, _) -> List.fold_left use_of_string_fragment acc frags
-  | String_fragment (_loc, frag) -> use_of_string_fragment acc frag
-  | Concatenation (_loc, el)
-  | Array (_loc, (_, el, _)) ->
-      List.fold_left use_of_expression acc el
-  | Expr_semgrep_deep_ellipsis (_, (_, e, _))
-  | Equality_test (_, _, Literal (_, e)) ->
-      use_of_expression acc e
-  | Process_substitution (_loc, (_, bl, _)) -> use_of_blist acc bl
-
-and use_of_string_fragment (acc : parameter_use) (frag : string_fragment) :
+and use_of_arithm_opt (acc : parameter_use) (x : arithm_expr option) :
     parameter_use =
-  match frag with
-  | String_content _
-  | Frag_semgrep_metavar _
-  | Frag_semgrep_named_ellipsis _ ->
-      acc
-  | Expansion (_loc, Simple_expansion (_, var)) -> use_of_variable acc var
-  | Expansion (_loc, Complex_expansion (_, Variable (_, var, words), _)) ->
-      List.fold_left use_of_expression (use_of_variable acc var) words
-  | Expansion
-      (_loc, Complex_expansion (_, Complex_expansion_TODO (_, words), _)) ->
-      List.fold_left use_of_expression acc words
-  | Command_substitution (_, bl, _) -> use_of_blist acc bl
+  match x with
+  | Some x -> use_of_arithm acc x
+  | None -> acc
 
-and use_of_variable (acc : parameter_use) (var : variable_name) :
-    parameter_use =
-  match var with
-  | Simple_variable_name (name, _)
-  | Special_variable_name (name, _) ->
-      { acc with expanded = name :: acc.expanded }
-  | Var_semgrep_metavar _ -> acc
+and use_of_test (acc : parameter_use) (x : test_expr) : parameter_use =
+  match x with
+  | BinaryTest b -> use_of_test (use_of_test acc b.x) b.y
+  | UnaryTest u -> use_of_test acc u.x
+  | ParenTest p -> use_of_test acc p.x
+  | Word w -> use_of_word acc w
 
 (* $1 to $9; $0 is the script, not a positional parameter. *)
 let single_digit_position (name : string) : int option =
@@ -430,9 +935,8 @@ let single_digit_position (name : string) : int option =
   | _ -> None
 
 (* A name that reads the positional parameters: a position, "@" or "*". A
-   name that begins with a digit and has more than one character, such as
-   the "10" of '${10}' or the "10" and "1x" of '$10' and '$1x', which bash
-   reads as '${1}0' and '${1}x', is not a single-digit position. *)
+   name that begins with a digit and has more than one character, the "10"
+   of '${10}', is not a single-digit position. *)
 let is_positional_name (name : string) : bool =
   match name with
   | "@"
@@ -446,45 +950,38 @@ let is_positional_name (name : string) : bool =
    every read at the top level of the body, or not known statically. *)
 type renumbering = Shifted_by of int | Not_static
 
-let top_level_pipelines (body : command) : pipeline list =
-  let rec pipelines (l : blist) (acc : pipeline list) : pipeline list =
-    match l with
-    | Seq (_loc, left, right) -> pipelines left (pipelines right acc)
-    | Pipelines (_loc, pl) -> pl @ acc
-    | Empty _loc -> acc
-  in
-  match body with
-  | Command_group (_loc, (_, bl, _)) -> pipelines bl []
-  | _ ->
-      let loc = AST_bash_loc.command_loc body in
-      [ Command { loc; command = body; redirects = [] } ]
+let top_level_stmts (body : stmt) : stmt list =
+  match body.cmd with
+  | Some (Block x) when List_.null body.redirs -> x.stmts
+  | Some _
+  | None ->
+      [ body ]
 
-(* 'shift' or 'shift N' with N a single digit. *)
-let rec literal_shift (x : pipeline) : int option =
+(* 'shift' or 'shift N' with N a single digit, in the foreground *)
+let literal_shift (x : stmt) : int option =
   match x with
-  | Control_operator (_loc, pip, (Foreground _, _)) -> literal_shift pip
-  | Command { command = Simple_command { arguments; _ }; _ } -> (
-      match arguments with
-      | [ Word ("shift", _) ] -> Some 1
-      | [ Word ("shift", _); Word (count, _) ] -> single_digit_position count
+  | { cmd = Some (CallExpr { args; _ }); background = false; coprocess = false;
+      disown = false; _ } -> (
+      match List_.map literal_word args with
+      | [ Some "shift" ] -> Some 1
+      | [ Some "shift"; Some count ] -> single_digit_position count
       | _ -> None)
   | _ -> None
 
-let renumbering_of_body (body : command) : renumbering =
+let renumbering_of_body (body : stmt) : renumbering =
   let renumbering, _read =
     List.fold_left
-      (fun ((renumbering, read) : renumbering * bool) (x : pipeline) ->
+      (fun ((renumbering, read) : renumbering * bool) (x : stmt) ->
         match (renumbering, literal_shift x) with
         | Not_static, _ -> (Not_static, read)
         | Shifted_by _, Some _ when read -> (Not_static, read)
         | Shifted_by offset, Some count -> (Shifted_by (offset + count), read)
         | Shifted_by _, None ->
-            let use = use_of_pipeline no_parameter_use x in
+            let use = use_of_stmt no_parameter_use x in
             if use.renumbers then (Not_static, read)
             else
-              ( renumbering,
-                read || List.exists is_positional_name use.expanded ))
-      (Shifted_by 0, false) (top_level_pipelines body)
+              (renumbering, read || List.exists is_positional_name use.expanded))
+      (Shifted_by 0, false) (top_level_stmts body)
   in
   renumbering
 
@@ -495,9 +992,9 @@ let renumbering_of_body (body : command) : renumbering =
    single-digit position is read, the names bound to the whole list are
    bound instead to the list without its first N elements, in a rest
    pattern [...] (see Dataflow_tainting.pattern_leaves_with_offsets). *)
-let positional_parameters_pattern (body : command) : G.pattern =
+let positional_parameters_pattern (body : stmt) : G.pattern =
   let names =
-    (use_of_command no_parameter_use body).expanded
+    (use_of_stmt no_parameter_use body).expanded
     |> List.filter is_positional_name
     |> List.sort_uniq String.compare
   in
@@ -550,345 +1047,1355 @@ let positional_parameters_pattern (body : command) : G.pattern =
   bind_names (G.PatList (fb elements)) whole_list_names
 
 (*****************************************************************************)
-(* Converter from bash AST to generic AST *)
+(* Converter from the shell syntax tree to the generic AST *)
 (*****************************************************************************)
 
-let negate_expr (neg_tok : tok) (_cmd_loc : loc) (cmd : G.expr) : G.expr =
-  G.opcall (G.Not, neg_tok) [ cmd ]
-
-(*
-   Redirect stderr in the last command of the pipeline.
-*)
-let redirect_pipeline_stderr_to_stdout pip =
-  (* TODO: don't ignore redirects *)
-  pip
-
-let rec blist (env : env) (l : blist) : stmt_or_expr list =
+(* [next] is the token that follows a list of statements in its construct,
+   as the 'fi' of an 'if' or the '|' after a pipeline element, if any: a
+   statement followed by a token before the body of one of its
+   here-documents is not the whole text of the lines it spans. *)
+let rec stmts (env : env) (next : tok option) (l : stmt list) :
+    stmt_or_expr list =
   match l with
-  | Seq (_loc, left, right) -> blist env left @ blist env right
-  | Pipelines (_loc, pl) -> List_.map (fun x -> pipeline env x) pl
-  | Empty _loc -> []
+  | [] -> []
+  | [ x ] -> [ stmt env next x ]
+  | x :: (y :: _ as rest) -> stmt env (Some y.position) x :: stmts env next rest
 
-and pipeline (env : env) (x : pipeline) : stmt_or_expr =
-  match x with
-  | Command cmd_r -> cmd_redir env cmd_r
-  | Pipeline (loc, pip, pipe_op, cmd_r) ->
-      let pip, bar_tok =
-        match pipe_op with
-        | Bar, tok -> (pip, tok)
-        | Bar_ampersand, tok ->
-            (* Transpile:
+(* A shell statement is one generic statement, the command or its
+   redirections that wrap it. *)
+and stmt (env : env) (next : tok option) (x : stmt) : stmt_or_expr =
+  let env = in_command_word env in
+  let redirected =
+    match (x.cmd, x.redirs) with
+    | None, [] -> block []
+    | None, first :: rest -> Expr (redirections env None first rest)
+    | Some cmd, [] -> command env next cmd
+    | Some cmd, first :: rest ->
+        let command = as_stmt (command env next cmd) in
+        let script = script_heredoc cmd x.redirs in
+        let redirected =
+          G.OtherStmtWithStmt
+            ( G.OSWS_Redirection,
+              [ G.E (redirections env script first rest) ],
+              command )
+          |> G.s
+        in
+        (* the ';' or '&' that ends the statement follows its command *)
+        let follower =
+          match x.semicolon with
+          | Some semicolon -> Some semicolon
+          | None -> next
+        in
+        heredoc_range follower x.redirs command redirected;
+        Stmt redirected
+  in
+  (* the redirections apply to the command, and '!' and '&' to the
+     command with its redirections *)
+  negation_and_background x redirected
 
-                 a |& b
+(* A statement in a pipeline or a list *)
+and stmt_expr (env : env) (next : tok option) (x : stmt) : G.expr =
+  stmt env next x |> as_expr
 
-               -->
-
-                 a 2>&1 | b
-            *)
-            (redirect_pipeline_stderr_to_stdout pip, tok)
+(* The bodies of here-documents are on the lines after the command line.
+   When the statement is followed by no token before the end of its bodies,
+   its range runs to the last terminator; otherwise it is that of its
+   command line, and each body has its own range. *)
+and heredoc_range (next : tok option) (redirs : redirect list)
+    (command : G.stmt) (redirected : G.stmt) : unit =
+  match heredocs_end redirs with
+  | None -> ()
+  | Some last ->
+      let whole =
+        match next with
+        | None -> true
+        | Some next -> (
+            match (Tok.loc_of_tok next, Tok.loc_of_tok last) with
+            | Ok next, Ok last -> next.pos.bytepos > last.pos.bytepos
+            | Error _, _
+            | _, Error _ ->
+                false)
       in
-      let left = pipeline env pip |> as_expr in
-      let right = cmd_redir env cmd_r |> as_expr in
-      Expr (loc, G.opcall (G.Pipe, bar_tok) [ left; right ])
-  | Control_operator (loc, pip, control_op) -> (
-      match control_op with
-      | Foreground _, _tok -> pipeline env pip
-      | Background, amp_tok ->
-          let arg = pipeline env pip |> as_expr in
-          Expr (loc, G.opcall (G.Background, amp_tok) [ arg ]))
+      redirected.s_range <-
+        AST_generic_helpers.range_of_any_opt
+          (G.Anys
+             (if whole then [ G.S redirected; G.Tk last ]
+              else G.S command :: List.concat_map redirect_line_toks redirs))
 
-and cmd_redir (env : env) (x : cmd_redir) : stmt_or_expr =
-  (* TODO: don't ignore redirects *)
-  let { loc = _; command = cmd; redirects } = x in
-  ignore redirects;
-  command env cmd
+(* The last token of the here-documents of redirections, their last
+   terminator or the end of the last body, if they have any *)
+and heredocs_end (redirs : redirect list) : tok option =
+  redirs
+  |> List.filter_map (fun (r : redirect) ->
+      match (r.hdoc, r.close_pos) with
+      | Some _, Some close -> Some close
+      | Some body, None -> Some (snd (word_toks body))
+      | None, _ -> None)
+  |> List_.last_opt
+
+and negation_and_background (x : stmt) (converted : stmt_or_expr) : stmt_or_expr
+    =
+  let converted =
+    if x.negated then
+      (* '! ! cmd' negates twice; the first '!' is the outermost *)
+      let negated =
+        List.fold_right negate_expr x.repeated_negations (as_expr converted)
+      in
+      Expr (negate_expr x.position negated)
+    else converted
+  in
+  (* '&' runs the command in the background, and zsh's '&|' and '&!' also
+     disown it, which the call carries as a flag; mksh's 'cmd |&' runs the
+     command as a coprocess, as bash's 'coproc cmd' *)
+  let amp_tok = Option.value ~default:x.position x.semicolon in
+  let background (flags : G.argument list) : stmt_or_expr =
+    Expr
+      (G.Call
+         ( G.IdSpecial (G.Op G.Background, amp_tok) |> G.e,
+           fb (G.Arg (as_expr converted) :: flags) )
+      |> G.e)
+  in
+  match (x.background, x.disown, x.coprocess) with
+  | true, _, _ -> background []
+  | false, true, _ -> background [ flag_arg amp_tok "disown" ]
+  | false, false, true ->
+      Expr (call (unbracketed amp_tok) C.coproc [ as_expr converted ])
+  | false, false, false -> converted
+
+(* The redirections of a statement, of which the one at the index [script],
+   if any, is the here-document that a shell reads as its script *)
+and redirections (env : env) (script : int option) (first : redirect)
+    (rest : redirect list) : G.expr =
+  call_args (unbracketed first.op_pos) C.redirect
+    (List.mapi
+       (fun (i : int) (x : redirect) ->
+         match script with
+         | Some index when Int.equal i index -> (
+             match heredoc_script env x with
+             | Some script -> heredoc_arg x script
+             | None -> redirect env x)
+         | Some _
+         | None ->
+             redirect env x)
+       (first :: rest))
+
+(* The index of the here-document that the command [cmd] with the
+   redirections [redirs] reads as its script: a POSIX shell, possibly run by
+   wrappers, that reads its script from its standard input, whose last
+   redirection is that here-document *)
+and script_heredoc (cmd : command) (redirs : redirect list) : int option =
+  match cmd with
+  | CallExpr { args; _ } -> (
+      let words = List_.map literal_word args in
+      let wrapped = AST_generic_helpers.shell_wrapper_length words in
+      match List.filteri (fun (i : int) _ -> i >= wrapped) words with
+      | Some name :: args
+        when AST_generic_helpers.shell_interpreter name
+             && AST_generic_helpers.shell_reads_script_from_stdin args -> (
+          let reads_stdin (x : redirect) : bool =
+            (match x.n with
+              | None -> true
+              | Some (fd, _) -> String.equal fd "0")
+            &&
+            match x.op with
+            | RdrIn
+            | RdrInOut
+            | DplIn
+            | Hdoc
+            | DashHdoc
+            | WordHdoc ->
+                true
+            | RdrOut
+            | AppOut
+            | DplOut
+            | RdrClob
+            | AppClob
+            | RdrAll
+            | RdrAllClob
+            | AppAll
+            | AppAllClob ->
+                false
+          in
+          let last =
+            List.fold_left
+              (fun ((i, last) : int * (int * redirect) option) (x : redirect) ->
+                (i + 1, if reads_stdin x then Some (i, x) else last))
+              (0, None) redirs
+            |> snd
+          in
+          match last with
+          | Some (i, { op = Hdoc | DashHdoc; _ }) -> Some i
+          | Some _
+          | None ->
+              None)
+      | _ -> None)
+  | _ -> None
+
+(* The body of a here-document parsed as a script, which runs in a shell of
+   its own, when it parses *)
+and heredoc_script (env : env) (x : redirect) : G.expr option =
+  match x.hdoc with
+  | Some ({ parts = _ :: _; _ } as body) -> (
+      let start, end_ = word_toks body in
+      match (Tok.loc_of_tok start, Tok.loc_of_tok end_) with
+      | Ok start_loc, Ok end_loc -> (
+          let src =
+            Bash_source.make ~file:env.src.file ~text:env.src.text
+              ~converters:env.src.converters
+              ~segments:
+                [|
+                  {
+                    start = start_loc.pos.bytepos;
+                    end_ = end_loc.pos.bytepos + String.length end_loc.str;
+                  };
+                |]
+          in
+          match Parse_bash.parse_source env.kind src with
+          | script, [] ->
+              Some
+                (G.stmt_to_expr
+                   (subshell (start, end_)
+                      (stmts { env with src } (Some end_) script.stmts)))
+          | _, _ :: _ -> None)
+      | Ok _, Error _
+      | Error _, _ ->
+          None)
+  | Some { parts = []; _ }
+  | None ->
+      None
+
+(* The argument of a here-document of value [value] *)
+and heredoc_arg (x : redirect) (value : G.expr) : G.argument =
+  G.ArgKwdOptional ((redirection_key x, x.op_pos), value)
+
+(* The key of a redirection, its descriptor and its operator *)
+and redirection_key (x : redirect) : string =
+  let operator : AST_generic_helpers.shell_redirection_operator =
+    match x.op with
+    | RdrOut -> Rdr_out
+    | AppOut -> Rdr_append
+    | RdrIn -> Rdr_in
+    | RdrInOut -> Rdr_in_out
+    | DplIn -> Rdr_dup_in
+    | DplOut -> Rdr_dup_out
+    | RdrClob -> Rdr_clobber
+    | AppClob -> Rdr_append_clobber
+    | Hdoc -> Rdr_heredoc
+    | DashHdoc -> Rdr_heredoc_tabs
+    | WordHdoc -> Rdr_herestring
+    | RdrAll -> Rdr_all
+    | RdrAllClob -> Rdr_all_clobber
+    | AppAll -> Rdr_append_all
+    | AppAllClob -> Rdr_append_all_clobber
+  in
+  AST_generic_helpers.shell_redirection_key (Option.map fst x.n) operator
+
+(* The tokens of a redirection on the line of its command: those of its
+   descriptor, operator and word, which is the delimiter of a
+   here-document. *)
+and redirect_line_toks (x : redirect) : G.any list =
+  let start, end_ = word_toks x.word in
+  (Option.to_list x.n |> List_.map (fun ((_, tok) : lit) -> G.Tk tok))
+  @ [ G.Tk x.op_pos; G.Tk start; G.Tk end_ ]
+
+(* The key of a redirection is its file descriptor followed by its operator,
+   e.g. '2>', and its value is its word or, for a here-document, its body:
+   the delimiter of a here-document only ends the body. *)
+and redirect (env : env) (x : redirect) : G.argument =
+  let key = redirection_key x in
+  match x.op with
+  | Hdoc
+  | DashHdoc ->
+      heredoc_arg x (heredoc_body env x)
+  (* bash expands a here-string as the value of an assignment *)
+  | WordHdoc ->
+      G.ArgKwdOptional ((key, x.op_pos), word (in_literal_word env) x.word)
+  | RdrOut
+  | AppOut
+  | RdrIn
+  | RdrInOut
+  | DplIn
+  | DplOut
+  | RdrClob
+  | AppClob
+  | RdrAll
+  | RdrAllClob
+  | AppAll
+  | AppAllClob ->
+      G.ArgKwdOptional ((key, x.op_pos), word env x.word)
+
+(* The body of a here-document, with the range of its own lines. In a
+   pattern, a body that is the line '...' is an ellipsis, and one that is
+   the line of a metavariable is the metavariable. The leading tabs of the
+   lines of a '<<-' body are removed. *)
+and heredoc_body (env : env) (x : redirect) : G.expr =
+  match x.hdoc with
+  | None when is_pattern env && Option.is_none x.close_pos ->
+      (* a pattern that ends with the line of the operator does not
+         constrain the body *)
+      let delimiter = snd (word_toks x.word) in
+      G.Ellipsis (Tok.fake_tok delimiter "...") |> G.e
+  | None -> empty_string_expr (snd (word_toks x.word))
+  | Some body ->
+      let parts =
+        match x.op with
+        | DashHdoc ->
+            List.mapi
+              (fun (i : int) (part : word_part) ->
+                strip_leading_tabs (Int.equal i 0) part)
+              body.parts
+        | _ -> body.parts
+      in
+      let value =
+        match parts with
+        | [ Lit ("...\n", tok) ]
+        | [ Ellipsis tok ]
+        | [ Ellipsis tok; Lit ("\n", _) ]
+          when is_pattern env ->
+            G.Ellipsis tok |> G.e
+        | [ Metavar mv ]
+        | [ Metavar mv; Lit ("\n", _) ]
+          when is_pattern env ->
+            id_expr mv
+        | parts ->
+            (* the body of a quoted delimiter is literal *)
+            let delimiter_quoted =
+              List.exists
+                (fun (part : word_part) ->
+                  match part with
+                  | SglQuoted _
+                  | DblQuoted _ ->
+                      true
+                  | Lit (str, _) -> String.contains str '\\'
+                  | _ -> false)
+                x.word.parts
+            in
+            let quotes =
+              if delimiter_quoted then fun (_ : char) -> false
+              else quoted_in_heredoc
+            in
+            quoted_parts env quotes
+              (Tok.unsafe_fake_tok "", Tok.unsafe_fake_tok "")
+              parts
+      in
+      value
+
+and is_ellipsis_word (env : env) (w : word) : bool =
+  match w.parts with
+  | [ Ellipsis _ ]
+  | [ Named_ellipsis _ ] ->
+      true
+  | [ Lit (str, _) ] -> is_pattern_ellipsis env str
+  | _ -> false
+
+and call_expr (env : env) (x : call_expr) : stmt_or_expr =
+  match (x.args, x.assigns) with
+  | [], assigns ->
+      List_.map
+        (fun (a : assign) ->
+          Expr (assignment env in_literal_word (assign_name a) a))
+        assigns
+      |> block
+  | [ arg ], [] when is_ellipsis_word env arg -> Expr (word env arg)
+  | (first :: rest as args), assigns ->
+      let args =
+        match first.parts with
+        | [ Lit ("alias", _) ] ->
+            G.Arg (word env first)
+            :: List_.map (fun (w : word) -> G.Arg (alias_argument env w)) rest
+        | _ -> List_.map (fun (w : word) -> G.Arg (word env w)) args
+      in
+      let assigns = List_.map (prefix_assign env) assigns in
+      Expr
+        (call_args (unbracketed (fst (word_toks first))) C.cmd (args @ assigns))
+
+(* An assignment that prefixes a simple command, as 'a=b' in 'a=b cmd',
+   sets a variable of the environment of the command only. *)
+and prefix_assign (env : env) (x : assign) : G.argument =
+  let name, name_tok = assign_name x in
+  let value = assign_value (in_literal_word env) name_tok x in
+  let value =
+    match x.index with
+    | None -> value
+    | Some index -> indexed_value env index value
+  in
+  let key = if x.append then name ^ "+" else name in
+  G.ArgKwdOptional ((key, name_tok), value)
 
 (*
   The preference between stmt or expr depends on whether the most fitting
   construct of the generic AST is an stmt or an expr. For the todos, it
   may be little arbitrary.
 *)
-and command (env : env) (cmd : command) : stmt_or_expr =
+and command (env : env) (next : tok option) (cmd : command) : stmt_or_expr =
   match cmd with
-  | Simple_command { loc = _; assignments; arguments = [] | [ Word ("", _) ] }
-    ->
-      (* TODO: fix the tree-sitter grammar so it doesn't insert a "MISSING"
-         node set to the empty string when there's no command following
-         multiple assignments. *)
-      List_.map (assignment env) assignments |> block
-  | Simple_command { loc; assignments = _; arguments } -> (
-      match arguments with
-      | [ (Expr_semgrep_ellipsis tok as e) ] ->
-          Expr ((tok, tok), expression env e)
-      | [ (String_fragment (loc, Frag_semgrep_named_ellipsis _) as e) ] ->
-          Expr (loc, expression env e)
-      | arguments ->
-          let args = List_.map (expression env) arguments in
-          Expr (loc, call loc C.cmd args))
-  | And (loc, left, and_tok, right) ->
-      let left = pipeline env left |> as_expr in
-      let right = pipeline env right |> as_expr in
-      Expr (loc, G.opcall (G.And, and_tok) [ left; right ])
-  | Or (loc, left, or_tok, right) ->
-      let left = pipeline env left |> as_expr in
-      let right = pipeline env right |> as_expr in
-      Expr (loc, G.opcall (G.Or, or_tok) [ left; right ])
-  | Subshell (loc, (_open_, bl, _close)) ->
-      let args = [ stmt_group env loc (blist env bl) |> as_expr ] in
-      Expr (loc, call loc C.subshell args)
-  | Command_group (loc, (_open_, bl, _close)) ->
-      stmt_group env loc (blist env bl)
-  | Sh_test (loc, _) -> todo_expr2 loc
-  | Bash_test (loc, _) -> todo_expr2 loc
-  | Arithmetic_expression (loc, _) -> todo_expr2 loc
-  | For_loop (loc, for_, loop_var, opt_in, do_, body, _done_) ->
-      let header =
-        let in_tk, expr =
-          match opt_in with
-          | Some (in_tk, vals) ->
-              ( in_tk,
-                G.Container
-                  (List, fb (List_.map (fun x -> expression env x) vals))
-                |> G.e )
-          | None ->
-              (*
-                 Pretend there's a '"$@"', which is semantically correct
-                 and avoids exception in IL_to_AST raised when the list
-                 is empty.
-              *)
-              let fake_arg_array =
-                let tok = do_ in
-                let loc = (tok, tok) in
-                let var_name = Special_variable_name ("@", tok) in
-                let frag = Expansion (loc, Simple_expansion (loc, var_name)) in
-                String (tok, [ frag ], tok)
-              in
-              (G.fake "", expression env fake_arg_array)
-        in
-        match loop_var with
-        | Simple_variable_name var
-        | Special_variable_name var
-        | Var_semgrep_metavar var ->
-            let entity = G.basic_entity var in
-            let pat =
-              match entity.name with
-              | EN (Id (id, idinfo)) -> G.PatId (id, idinfo) |> G.p
-              | EPattern pat -> pat
-              | _ -> G.OtherPat (("PatEnt", G.fake "PatEnt"), [ G.En entity ])
-            in
-            G.ForEach (pat, in_tk, expr)
+  | CallExpr x -> call_expr env x
+  | IfClause x -> Stmt (if_clause env x)
+  | WhileClause x ->
+      let cond = stmts env x.do_pos x.cond |> block |> as_expr in
+      (* 'until' runs the body while its condition fails; a 'while'
+         pattern does not match it *)
+      let cond =
+        if x.until then
+          G.OtherCond
+            (kind AST_generic_helpers.shell_until_kind x.while_pos, [ G.E cond ])
+        else G.Cond cond
       in
-      let body = stmt_group env loc (blist env body) |> as_stmt in
-      Stmt (loc, G.For (for_, header, body) |> G.s)
-  | For_loop_c_style (loc, bl) ->
-      (* TODO: loop *) stmt_group env loc (blist env bl)
-  | Select (loc, _select, _loop_var, _opt_in, _do_, body, _done_) ->
-      (* TODO *)
-      stmt_group env loc (blist env body)
-  | Case (loc, case, subject, _in_, clauses, _esac) ->
-      let subject = expression env subject in
+      let body = loop_body env x.while_pos x.do_pos x.done_pos x.do_ in
+      Stmt (G.While (x.while_pos, cond, body) |> G.s)
+  | ForClause x -> for_clause env x
+  | CaseClause x ->
+      let subject = word (in_literal_word env) x.word in
       let clauses =
         List_.map
-          (fun (_loc, patterns, _paren, stmts, _opt_term) ->
-            (* TODO: handle the different kinds of terminators. Insert breaks. *)
-            let patterns =
-              List_.map
-                (fun e ->
-                  let tok, _ = AST_bash_loc.expression_loc e in
-                  let pat =
-                    (* TODO: convert bash expression to generic pattern *)
-                    G.OtherPat (("", tok), [ G.E (expression env e) ])
-                  in
-                  G.Case (tok, pat))
-                patterns
-            in
-            G.CasesAndBody (patterns, blist env stmts |> block |> as_stmt))
-          clauses
+          (fun (entry : case_entry) ->
+            match entry with
+            | Case_ellipsis tok -> G.CaseEllipsis tok
+            | Case_item item ->
+                let patterns =
+                  List_.map
+                    (fun (w : word) ->
+                      let tok, _ = word_toks w in
+                      (* a pattern of bash's pattern matching *)
+                      let pat =
+                        G.OtherPat
+                          ( kind AST_generic_helpers.shell_pattern_kind tok,
+                            [ G.E (word (in_pattern_word env) w) ] )
+                      in
+                      G.Case (tok, pat))
+                    item.patterns
+                in
+                (* ';&' runs the next body, as Go's fallthrough; ';;&' and ';|'
+                   go on testing the patterns of the next clauses *)
+                let fallthrough =
+                  match (item.op, item.op_pos) with
+                  | Bash_token.Fallthrough, Some op_tok ->
+                      [
+                        Stmt
+                          (G.OtherStmt (G.OS_Fallthrough, [ G.Tk op_tok ])
+                          |> G.s);
+                      ]
+                  | (Resume | ResumeKorn), Some op_tok ->
+                      [
+                        Stmt
+                          (G.OtherStmt (G.OS_CaseResume, [ G.Tk op_tok ]) |> G.s);
+                      ]
+                  | (Fallthrough | Resume | ResumeKorn), None
+                  | Break, _ ->
+                      []
+                in
+                G.CasesAndBody
+                  ( patterns,
+                    stmts env
+                      (Some (Option.value ~default:x.esac item.op_pos))
+                      item.stmts
+                    @ fallthrough
+                    |> block |> as_stmt ))
+          x.items
       in
-      Stmt (loc, G.Switch (case, Some (Cond subject), clauses) |> G.s)
-  | If (loc, if_, cond, then_, body, elifs, else_, _fi) ->
-      let ifs = (loc, if_, cond, then_, body) :: elifs in
-      let else_stmt =
-        match else_ with
-        | None -> None
-        | Some (_loc, _else_tok, body) ->
-            Some (blist env body |> block |> as_stmt)
+      Stmt
+        (G.Switch (x.case, Some (G.Cond subject), clauses)
+        |> G.s |> ending_at x.esac)
+  | Block x ->
+      stmt_group (x.lbrace, x.rbrace) (stmts env (Some x.rbrace) x.stmts)
+  | TryClause x ->
+      let try_ = block_stmt env x.try_ in
+      let always = block_stmt env x.always in
+      Stmt
+        (G.Try (x.try_.lbrace, try_, [], None, Some (x.always_pos, always))
+        |> G.s)
+  | Subshell x ->
+      Stmt (subshell (x.lparen, x.rparen) (stmts env (Some x.rparen) x.stmts))
+  | BinaryCmd x ->
+      let op, flags =
+        match x.op with
+        | Bash_token.AndStmt -> (G.And, [])
+        | OrStmt -> (G.Or, [])
+        | Pipe -> (G.Pipe, [])
+        (* 'a |& b' is 'a 2>&1 | b': a pipe that also carries the standard
+           error of 'a' *)
+        | PipeAll -> (G.Pipe, [ token_flag_arg x.op_pos ])
       in
-      let opt_stmt =
-        List_.fold_right
-          (fun if_ (else_stmt : G.stmt option) ->
-            let _loc1, if_, cond, _then_, body = if_ in
-            (* pad: TODO:  use more complex CondDecl when ready? *)
-            let cond_expr = blist env cond |> block |> as_expr in
-            let body_stmt = blist env body |> block |> as_stmt in
-            Some (G.s (G.If (if_, G.Cond cond_expr, body_stmt, else_stmt))))
-          ifs else_stmt
+      let left = stmt_expr env (Some x.op_pos) x.x in
+      let right = stmt_expr env next x.y in
+      Expr
+        (G.Call
+           ( G.IdSpecial (G.Op op, x.op_pos) |> G.e,
+             fb ([ G.Arg left; G.Arg right ] @ flags) )
+        |> G.e)
+  | FuncDecl x -> func_decl env next x
+  | ArithmCmd x ->
+      Expr
+        (call (x.left, x.right) C.arithm_cmd
+           (Option.to_list x.x |> List_.map (arithm env)))
+  | TestClause x ->
+      Expr
+        (call (x.left, x.right) C.test [ test_expr (in_literal_word env) x.x ])
+  | DeclClause x ->
+      (* The builtin ('declare', 'local', 'export', ...) is a command whose
+         arguments are its flags, the names it declares and its assignments,
+         as in 'declare -r a=b c'. An assignment is an Assign, which a
+         pattern of an assignment matches, and a name is the variable; an
+         argument of 'alias' is a word. *)
+      let variant, variant_tok = x.variant in
+      let arg (a : assign) : G.argument =
+        match (a.naked, a.name, a.index, a.value) with
+        | _ when String.equal variant "alias" ->
+            G.Arg (alias_word env variant_tok a)
+        | false, Some name, _, _ ->
+            G.Arg (assignment env in_declaration_value name a)
+        | true, Some name, None, _ -> G.Arg (id_expr name)
+        | true, Some name, Some index, _ -> G.Arg (array_element env name index)
+        | _, None, _, Some w -> G.Arg (word env w)
+        | _, None, _, None -> G.Arg (empty_string_expr variant_tok)
       in
-      let stmt =
-        match opt_stmt with
-        | None -> (* there's at least one 'if ... then ...' *) assert false
-        | Some stmt -> stmt
+      let args =
+        (G.Arg (string_expr (variant, variant_tok)) :: List_.map arg x.args)
+        @ List_.map (prefix_assign env) x.assigns
       in
-      Stmt (loc, stmt)
-  | While_loop (loc, while_, cond, _do_, body, _done_) ->
-      let cond = stmt_group env loc (blist env cond) |> as_expr in
-      let body = stmt_group env loc (blist env body) |> as_stmt in
-      Stmt (loc, G.While (while_, G.Cond cond, body) |> G.s)
-  | Until_loop (loc, until, cond, _do_, body, _done_) ->
-      let cond_loc = AST_bash_loc.blist_loc cond in
-      let neg_cond =
-        blist env cond |> stmt_group env loc |> as_expr
-        |> negate_expr until cond_loc
+      Expr (call_args (unbracketed variant_tok) C.cmd args)
+  | LetClause x ->
+      (* 'let' is a builtin command whose arguments are arithmetic
+         expressions. *)
+      let args =
+        string_expr (Tok.content_of_tok x.let_, x.let_)
+        :: List_.map (arithm env) x.exprs
       in
-      let body = stmt_group env loc (blist env body) |> as_stmt in
-      Stmt (loc, G.While (until, G.Cond neg_cond, body) |> G.s)
-  | Coprocess (_loc, _opt_name, cmd) -> (* TODO: coproc *) command env cmd
-  | Assignment ass -> assignment env ass
-  | Declaration x ->
-      let assignments = List_.map (assignment env) x.assignments in
-      (* TODO: don't ignore the "unknown" arguments that contain variables
-         and such. *)
-      assignments |> block
-  | Negated_command (loc, excl_tok, cmd) ->
-      let cmd_loc = AST_bash_loc.command_loc cmd in
-      let cmd = command env cmd |> as_expr in
-      let e = negate_expr excl_tok cmd_loc cmd in
-      Expr (loc, e)
-  | Function_definition (loc, def) ->
-      let first_tok =
-        match def.function_ with
-        | Some function_tok -> function_tok
-        | None -> fst (AST_bash_loc.variable_name_loc def.name)
+      Expr (call (unbracketed x.let_) C.cmd args)
+  | TimeClause x ->
+      let args =
+        Option.to_list x.stmt
+        |> List_.map (fun (st : stmt) -> G.Arg (stmt_expr env next st))
       in
-      (* A pattern does not constrain the positional parameters, which the
-         source never declares, nor the output of the function, which
-         depends on the body. *)
-      let fparams, fattrs =
-        match env with
-        | Program ->
-            ( [
-                G.ParamPattern
-                  ( positional_parameters_pattern def.body,
-                    G.implicit_param_classic first_tok );
-              ],
-              [ AST_generic_helpers.command_output_attribute first_tok ] )
-        | Pattern -> ([ G.ParamEllipsis (Tok.fake_tok first_tok "...") ], [])
+      let flags = if x.posix_format then [ flag_arg x.time "-p" ] else [] in
+      Expr (call_args (keyword_bracketed x.time) C.time (args @ flags))
+  | CoprocClause x ->
+      (* the command runs asynchronously, connected to the shell by pipes
+         whose file descriptors are in the array NAME *)
+      let args =
+        (Option.to_list x.name
+        |> List_.map (fun (w : word) -> G.Arg (word env w)))
+        @ [ G.Arg (stmt_expr env next x.stmt) ]
       in
-      let def_kind =
-        G.FuncDef
-          {
-            G.fkind = (G.Function, first_tok);
-            fparams = fb fparams;
-            frettype = None;
-            fbody = G.FBStmt (command env def.body |> as_stmt);
-            fattrs;
-          }
-      in
-      (* Function names are in another namespace than ordinary variables.
-         They can't be accessed with the '$' notation. No need to prepend
-         a '$' to the name like for variables. *)
-      let def = (G.basic_entity (get_var_name def.name), def_kind) in
-      Stmt (loc, G.DefStmt def |> G.s)
+      Expr (call_args (keyword_bracketed x.coproc) C.coproc args)
+  (* zsh's repeat and bats' @test, which the parser does not build for
+     bash *)
+  | RepeatClause _
+  | TestDecl _ ->
+      raise Impossible
 
-and assignment (env : env) ass =
-  let var = G.N (mk_name ass.lhs) |> G.e in
-  let value = expression env ass.rhs in
-  let e =
-    match ass.assign_op with
-    | Set, tok -> G.Assign (var, tok, value)
-    | Add, tok -> G.AssignOp (var, (G.Plus, tok), value)
+and block_stmt (env : env) (x : block) : G.stmt =
+  stmt_group (x.lbrace, x.rbrace) (stmts env (Some x.rbrace) x.stmts) |> as_stmt
+
+and if_clause (env : env) (x : if_clause) : G.stmt =
+  (* pad: TODO:  use more complex CondDecl when ready? *)
+  let cond_expr = stmts env x.then_pos x.cond |> block |> as_expr in
+  let then_next =
+    match x.else_ with
+    | Some else_ -> else_.position
+    | None -> x.fi_pos
   in
-  Expr (ass.loc, G.e e)
+  let body_stmt = stmts env (Some then_next) x.then_ |> block |> as_stmt in
+  let else_stmt =
+    match x.else_ with
+    | None -> None
+    | Some ({ then_pos = None; _ } as else_) ->
+        Some (stmts env (Some x.fi_pos) else_.then_ |> block |> as_stmt)
+    | Some ({ then_pos = Some _; _ } as elif) -> Some (if_clause env elif)
+  in
+  G.s (G.If (x.position, G.Cond cond_expr, body_stmt, else_stmt))
+  |> ending_at x.fi_pos
 
-(* This returns a Block on purpose e.g. for the body of a 'for' loop, which
-   is needed for matching. We can't simplify it into a single expression
-   if there's only one statement. *)
-and stmt_group (_env : env) (loc : loc) (l : stmt_or_expr list) : stmt_or_expr =
-  let stmts = List_.map as_stmt l in
-  let start, end_ = loc in
-  Stmt (loc, G.s (G.Block (start, stmts, end_)))
+(* The body of a loop, between 'do' and 'done', or at the keyword of the loop
+   when the parser recovered without them *)
+and loop_body (env : env) (keyword : tok) (do_pos : tok option)
+    (done_pos : tok option) (body : stmt list) : G.stmt =
+  let loc =
+    ( Option.value ~default:keyword do_pos,
+      Option.value ~default:keyword done_pos )
+  in
+  stmt_group loc (stmts env done_pos body) |> as_stmt
 
-and expression (env : env) (e : expression) : G.expr =
-  match e with
-  | Word ("...", tok) when env =*= Pattern ->
-      (* occurs in unquoted concatenations e.g. ...$x or $x... *)
-      G.Ellipsis tok |> G.e
-  | Word str -> G.L (G.String (fb str)) |> G.e
-  | String (* "foo" *) (open_, frags, close) -> (
-      match frags with
-      | [ String_content ((str, _) as wrap) ]
-        when not (env =*= Pattern && str = "...") ->
-          (* normalization to enable matching of e.g. "foo" against foo *)
-          G.L (G.String (fb wrap)) |> G.e
-      | _ ->
-          let loc = (open_, close) in
-          List_.map (string_fragment env) frags |> call loc C.quoted_concat)
-  | String_fragment (_loc, frag) -> string_fragment env frag
-  | Raw_string (* 'foo' *) (str, tok) ->
-      (* normalization to enable matching of e.g. 'foo' against foo *)
-      let without_quotes =
-        let len = String.length str in
-        if len >= 2 && str.[0] =$= '\'' && str.[len - 1] =$= '\'' then
-          String.sub str 1 (len - 2)
-        else (* it's a bug but let's not fail *)
-          str
+and for_clause (env : env) (x : for_clause) : stmt_or_expr =
+  let body = loop_body env x.for_pos x.do_pos x.done_pos x.do_ in
+  match x.loop with
+  | WordIter iter ->
+      let items () : G.expr =
+        G.Container (G.List, fb (List_.map (word env) iter.items)) |> G.e
       in
-      G.L (G.String (fb (without_quotes, tok))) |> G.e
-  | Ansii_c_string str -> G.L (G.String (fb str)) |> G.e
-  | Special_character str -> G.L (G.String (fb str)) |> G.e
-  | Concatenation (loc, el) ->
-      List_.map (expression env) el |> call loc C.concat
-  | Expr_semgrep_ellipsis tok -> G.Ellipsis tok |> G.e
-  | Expr_semgrep_deep_ellipsis (_loc, (open_, e, close)) ->
-      G.DeepEllipsis (open_, expression env e, close) |> G.e
-  | Expr_semgrep_metavar mv -> G.N (mk_name mv) |> G.e
-  | Equality_test (loc, _, _) -> (* don't know what this is *) todo_expr loc
-  | Empty_expression loc -> G.L (G.String (fb ("", fst loc))) |> G.e
-  | Array (_loc, (open_, elts, close)) ->
-      let elts = List_.map (expression env) elts in
-      G.Container (G.Array, (open_, elts, close)) |> G.e
-  | Process_substitution (loc, (_open_, x, _close)) ->
-      let arg = blist env x |> block |> as_expr in
-      call loc C.proc_subst [ arg ]
+      let in_tk, expr =
+        match (iter.in_pos, iter.lparen) with
+        | Some tok, _
+        | None, Some tok ->
+            (tok, items ())
+        | None, None ->
+            (* 'for x; do' iterates over the positional parameters, "$@",
+               which it does not write: an OtherExpr that a 'for x in "$@"'
+               pattern does not match, with the expansion of '@', which
+               is not in the source: its range is the name that receives the
+               parameters *)
+            let tok = Option.value ~default:x.for_pos x.do_pos in
+            let name_tok =
+              match (iter.name, iter.names) with
+              | Some (_, name_tok), _
+              | None, (_, name_tok) :: _ ->
+                  name_tok
+              | None, [] -> x.for_pos
+            in
+            (* In a program, the token of '@' is a token of the source at
+               the name, so that a metavariable bound to '@' has a range; in
+               a pattern, it is a fake token, which the prefilter
+               (Analyze_pattern) does not require in a target *)
+            let at_tok =
+              match env.kind with
+              | Program -> Tok.rewrap_str "@" name_tok
+              | Pattern -> Tok.fake_tok name_tok "@"
+            in
+            let positional =
+              call (name_tok, name_tok) C.quoted_concat
+                [ call (name_tok, name_tok) C.expand [ id_expr ("@", at_tok) ] ]
+            in
+            ( Tok.fake_tok tok "in",
+              G.OtherExpr (kind "positional_parameters" tok, [ G.E positional ])
+              |> G.e )
+      in
+      let pat_of_name (name : lit) : G.pattern =
+        G.PatId (name, G.empty_id_info ()) |> G.p
+      in
+      let pat =
+        match (iter.name, iter.names) with
+        | Some name, _ -> pat_of_name name
+        | None, [ name ] -> pat_of_name name
+        | None, names -> G.PatTuple (fb (List_.map pat_of_name names)) |> G.p
+      in
+      (* 'select' binds the name to the item that the user chooses, in a
+         loop that ends at a 'break' *)
+      let expr =
+        if x.select then
+          G.OtherExpr (kind "select" x.for_pos, [ G.E expr ]) |> G.e
+        else expr
+      in
+      Stmt (G.For (x.for_pos, G.ForEach (pat, in_tk, expr), body) |> G.s)
+  | CStyleLoop loop ->
+      let header =
+        match (loop.init, loop.cond, loop.post) with
+        | Some (Word w), None, None when is_ellipsis_word env w ->
+            G.ForEllipsis (fst (word_toks w))
+        | init, cond, post ->
+            let init =
+              Option.to_list init
+              |> List_.map (fun (e : arithm_expr) ->
+                  G.ForInitExpr (arithm env e))
+            in
+            G.ForClassic
+              (init, Option.map (arithm env) cond, Option.map (arithm env) post)
+      in
+      Stmt (G.For (x.for_pos, header, body) |> G.s)
 
-and string_fragment (env : env) (frag : string_fragment) : G.expr =
-  match frag with
-  | String_content ("...", tok) when env =*= Pattern ->
-      (* convert the '...' in '"${foo}...${bar}"' into an ellipsis *)
+and func_decl (env : env) (next : tok option) (x : func_decl) : stmt_or_expr =
+  (* Each definition converts the body anew, so that no two definitions
+     share the nodes of the generic AST. *)
+  (* A pattern does not constrain the positional parameters, which the
+     source never declares, nor the output of the function, which depends
+     on the body. *)
+  let fdef () : G.function_definition =
+    let fparams, output_attrs =
+      match env.kind with
+      | Program ->
+          ( [
+              G.ParamPattern
+                ( positional_parameters_pattern x.body,
+                  G.implicit_param_classic x.position );
+            ],
+            [ AST_generic_helpers.command_output_attribute x.position ] )
+      | Pattern -> ([ G.ParamEllipsis (Tok.fake_tok x.position "...") ], [])
+    in
+    {
+      G.fkind = (G.Function, x.position);
+      fparams = fb fparams;
+      frettype = None;
+      fbody = G.FBStmt (stmt env next x.body |> as_stmt);
+      (* the keyword form 'function f' has the attribute 'function', which
+         a pattern 'f()' does not require *)
+      fattrs =
+        (if x.rsrv_word then [ G.OtherAttribute (("function", x.position), []) ]
+         else [])
+        @ output_attrs;
+    }
+  in
+  (* Function names are in another namespace than ordinary variables.
+     They can't be accessed with the '$' notation. No need to prepend
+     a '$' to the name like for variables. *)
+  let def (name : lit) : stmt_or_expr =
+    Stmt (G.DefStmt (G.basic_entity name, G.FuncDef (fdef ())) |> G.s)
+  in
+  match Option.to_list x.name @ x.names with
+  | [ name ] -> def name
+  | [] ->
+      (* A zsh anonymous function runs at once with its arguments, its
+         positional parameters. *)
+      let args = G.Container (G.List, fb (List_.map (word env) x.args)) |> G.e in
+      Expr (G.Call (G.Lambda (fdef ()) |> G.e, fb [ G.Arg args ]) |> G.e)
+  | names -> List_.map def names |> block
+
+(* The definition of an alias 'name=value', OtherExpr ("alias", [name;
+   value]), the name an identifier of the namespace of aliases or a
+   metavariable *)
+and alias_definition (eq_tok : tok) (name : G.expr) (value : G.expr) : G.expr =
+  G.OtherExpr (kind "alias" eq_tok, [ G.E name; G.E value ]) |> G.e
+
+(* An argument of 'alias': the definition of an alias when it has a '=',
+   else the word, the name of an alias to print *)
+and alias_argument (env : env) (w : word) : G.expr =
+  (* the parts before and after the first '=' of a literal *)
+  let rec split (before : word_part list) (parts : word_part list) :
+      (word_part list * tok * word_part list) option =
+    match parts with
+    | Lit (str, tok) :: rest
+      when String.contains str '=' && Tok.is_origintok tok ->
+        let i = String.index str '=' in
+        let name, rest_tok = Tok.split_tok_at_bytepos i tok in
+        let eq_tok, value_tok = Tok.split_tok_at_bytepos 1 rest_tok in
+        let name_part =
+          if i > 0 then [ Lit (String.sub str 0 i, name) ] else []
+        in
+        let value_part =
+          if i + 1 < String.length str then
+            [
+              Lit (String.sub str (i + 1) (String.length str - i - 1), value_tok);
+            ]
+          else []
+        in
+        Some (List.rev before @ name_part, eq_tok, value_part @ rest)
+    | part :: rest -> split (part :: before) rest
+    | [] -> None
+  in
+  match split [] w.parts with
+  | Some (name_parts, eq_tok, value_parts) ->
+      let name =
+        match name_parts with
+        | [ Lit name ] -> id_expr name
+        | [ Metavar mv ] -> id_expr mv
+        | parts -> split_word env { parts }
+      in
+      let value =
+        match value_parts with
+        | [] -> empty_string_expr (Tok.empty_tok_after eq_tok)
+        | parts -> split_word env { parts }
+      in
+      alias_definition eq_tok name value
+  | None -> word env w
+
+(* An argument of 'alias' that bash reads as a compound assignment, as
+   'alias a=(b c)': the definition of the alias 'a' of the value '(b c)',
+   whose literals adjacent in the source are one String, '(b', 'c)' *)
+and alias_word (env : env) (variant_tok : tok) (x : assign) : G.expr =
+  let lit_part ((str, tok) : lit) : word_part = Lit (str, tok) in
+  let elem_parts (elem : array_elem) : G.expr list =
+    Option.to_list (Option.map (arithm env) elem.index)
+    @ Option.to_list (Option.map (word env) elem.value)
+  in
+  let value_parts : G.expr list =
+    match (x.array, x.value) with
+    | Some array, _ ->
+        word_part env (lit_part ("(", array.lparen))
+        :: List.concat_map elem_parts array.elems
+        @ [ word_part env (lit_part (")", array.rparen)) ]
+    | None, Some w -> [ word env w ]
+    | None, None -> []
+  in
+  let eq_tok = Option.value ~default:variant_tok x.eq_pos in
+  let value =
+    match adjacent_strings value_parts with
+    | [] -> empty_string_expr (Tok.empty_tok_after eq_tok)
+    | [ part ] -> part
+    | parts -> call (unbracketed eq_tok) C.concat parts
+  in
+  match x.name with
+  | Some name -> alias_definition eq_tok (id_expr name) value
+  | None -> value
+
+(* [parts] where a String that ends where the next one starts in the source
+   is joined with it *)
+and adjacent_strings (parts : G.expr list) : G.expr list =
+  List.fold_right
+    (fun (part : G.expr) (acc : G.expr list) ->
+      match (part.e, acc) with
+      | ( G.L (G.String (_, (str1, tok1), _)),
+          { e = G.L (G.String (_, (str2, tok2), _)); _ } :: rest )
+        when Tok.is_origintok tok1 && Tok.is_origintok tok2
+             && Int.equal
+                  (Tok.bytepos_of_tok tok1
+                  + String.length (Tok.content_of_tok tok1))
+                  (Tok.bytepos_of_tok tok2) ->
+          string_expr (str1 ^ str2, Tok.combine_toks tok1 [ tok2 ]) :: rest
+      | _ -> part :: acc)
+    parts []
+
+(* The value of 'a[i]=v' or of the element '[i]=v' of an array, (i, v) *)
+and indexed_value (env : env) (index : arithm_expr) (value : G.expr) : G.expr =
+  G.Container (G.Tuple, fb [ arithm env index; value ]) |> G.e
+
+(* The element 'a[i]' of an array *)
+and array_element (env : env) (name : lit) (index : arithm_expr) : G.expr =
+  G.ArrayAccess (id_expr name, fb (arithm env index)) |> G.e
+
+(* An assignment, whose value is a word of the context [value_context] *)
+and assignment (env : env) (value_context : env -> env) (name : lit)
+    (x : assign) : G.expr =
+  let _, name_tok = name in
+  let var =
+    match x.index with
+    | None -> id_expr name
+    | Some index -> array_element env name index
+  in
+  let value = assign_value (value_context env) name_tok x in
+  let eq_tok = assign_tok name_tok x in
+  let e =
+    if x.append then G.AssignOp (var, (G.Plus, eq_tok), value)
+    else G.Assign (var, eq_tok, value)
+  in
+  G.e e
+
+(* The token of '=' or '+='; a naked assignment has none. *)
+and assign_tok (name_tok : tok) (x : assign) : tok =
+  match x.eq_pos with
+  | Some tok -> tok
+  | None -> Tok.fake_tok name_tok (if x.append then "+=" else "=")
+
+and assign_value (env : env) (name_tok : tok) (x : assign) : G.expr =
+  match (x.array, x.value) with
+  | Some array, _ -> array_expr env array
+  | None, Some w ->
+      (* a '~' after a ':' of the value is expanded too *)
+      let tilde_expansion =
+        match env.tilde_expansion with
+        | Tilde_none -> Tilde_none
+        | Tilde_leading
+        | Tilde_assignment
+        | Tilde_after_colon ->
+            Tilde_assignment
+      in
+      word { env with tilde_expansion } w
+  | None, None ->
+      empty_string_expr (Tok.empty_tok_after (assign_tok name_tok x))
+
+(* An array, whose elements are command words *)
+and array_expr (env : env) (x : array_expr) : G.expr =
+  let env = in_command_word env in
+  let elem (elem : array_elem) : G.expr =
+    let value =
+      match elem.value with
+      | Some w -> word env w
+      | None -> empty_string_expr (Tok.fake_tok x.rparen "")
+    in
+    match elem.index with
+    | None -> value
+    | Some index -> indexed_value env index value
+  in
+  G.Container (G.Array, (x.lparen, List_.map elem x.elems, x.rparen)) |> G.e
+
+(* A word, whose brace expansions are BraceExp parts where bash performs
+   brace expansion *)
+and word (env : env) (w : word) : G.expr =
+  match env.context with
+  | Command_word
+  | Declaration_value -> (
+      match Bash_braces.split_braces env.src w with
+      | Some split -> split_word env split
+      | None -> split_word env w)
+  | Pattern_word
+  | Regex_word
+  | Literal_word
+  | Quoted_word _ ->
+      split_word env w
+
+(* A word whose braces are split *)
+and split_word (env : env) (w : word) : G.expr =
+  (* a leading '~' starts the word *)
+  let later_parts_env =
+    match env.tilde_expansion with
+    | Tilde_leading -> { env with tilde_expansion = Tilde_none }
+    | Tilde_assignment -> { env with tilde_expansion = Tilde_after_colon }
+    | Tilde_none
+    | Tilde_after_colon ->
+        env
+  in
+  match w.parts with
+  | [] -> empty_string_expr (G.fake "")
+  | [ part ] -> word_part env part
+  | first :: rest ->
+      word_part env first :: List_.map (word_part later_parts_env) rest
+      |> call (unbracketed (fst (word_toks w))) C.concat
+
+(* A word of the kind [kind_name] of the text [lit]: a glob is the String
+   of its text, which a string pattern matches (see the header); a pattern
+   of pattern matching, a regular expression and a tilde word carry their
+   text as a Str, which is not an expression that a pattern reaches *)
+and text_word (kind_name : string) ((_, tok) as lit : lit) : G.expr =
+  let text =
+    if String.equal kind_name AST_generic_helpers.shell_glob_kind then
+      G.E (string_expr lit)
+    else G.Str (fb lit)
+  in
+  G.OtherExpr (kind kind_name tok, [ text ]) |> G.e
+
+and word_part (env : env) (part : word_part) : G.expr =
+  match part with
+  | Lit (str, tok) when is_pattern_ellipsis env str ->
+      (* occurs in unquoted concatenations e.g. ...$x or $x... and, in a
+         double-quoted string, '"${foo}...${bar}"' *)
       G.Ellipsis tok |> G.e
-  | String_content ((_, _tok) as wrap) -> G.e (G.L (G.String (fb wrap)))
-  | Expansion (_loc, ex) -> expansion env ex
-  | Command_substitution (open_, x, close) ->
-      let loc = (open_, close) in
-      let arg = blist env x |> block |> as_expr in
-      call loc C.cmd_subst [ arg ]
-  | Frag_semgrep_metavar mv -> G.N (mk_name mv) |> G.e
-  | Frag_semgrep_named_ellipsis x -> G.N (mk_name x) |> G.e
+  | Lit ((str, tok) as lit) -> (
+      (* an unquoted pattern of filename expansion or of pattern matching,
+         a regular expression, or a word that starts with a tilde, is not
+         the string it is made of; the value of another literal is its
+         text without the backslashes that quote *)
+      let wrapped (kind_name : string) : G.expr = text_word kind_name lit in
+      let tilde () : bool =
+        match env.tilde_expansion with
+        | Tilde_none -> false
+        | Tilde_leading -> String.starts_with ~prefix:"~" str
+        | Tilde_assignment ->
+            String.starts_with ~prefix:"~" str || colon_tilde str
+        | Tilde_after_colon -> colon_tilde str
+      in
+      match env.context with
+      | Command_word when has_glob str ->
+          wrapped AST_generic_helpers.shell_glob_kind
+      | Pattern_word when has_glob str ->
+          wrapped AST_generic_helpers.shell_pattern_kind
+      | Regex_word -> wrapped AST_generic_helpers.shell_regex_kind
+      | Command_word
+      | Declaration_value
+      | Pattern_word
+      | Literal_word
+        when tilde () ->
+          wrapped AST_generic_helpers.shell_tilde_kind
+      | Command_word
+      | Declaration_value
+      | Pattern_word
+      | Literal_word ->
+          string_expr (unquote_backslashes str, tok)
+      | Quoted_word quotes ->
+          string_expr (remove_quoting_backslashes quotes str, tok))
+  | SglQuoted x ->
+      (* normalization to enable matching of e.g. 'foo' against foo. The
+         value of an ANSI-C string $'...' is the text with its escapes
+         decoded. *)
+      let value, value_tok = x.value in
+      let value = if x.dollar then ansi_c_decode value else value in
+      G.L (G.String (x.left, (value, value_tok), x.right)) |> G.e
+  | DblQuoted x when x.dollar ->
+      call (unbracketed x.left) C.translate [ dbl_quoted env x ]
+  | DblQuoted x -> dbl_quoted env x
+  | ParamExp x -> param_exp env x
+  | CmdSubst x ->
+      let body = stmts env (Some x.right) x.stmts in
+      (* '${ cmd;}' and its form that sets REPLY run in the shell itself: a
+         variant whose meaning differs from that of the construct has a
+         flag and its own shape *)
+      let arg =
+        if x.temp_file || x.reply_var then block body |> as_expr
+        else G.stmt_to_expr (subshell (unbracketed x.left) body)
+      in
+      let flags =
+        match (x.backquotes, x.temp_file, x.reply_var) with
+        | true, _, _
+        | false, true, _ ->
+            [ token_flag_arg x.left ]
+        | false, false, true -> [ flag_arg x.left "${|" ]
+        | false, false, false -> []
+      in
+      call_args (x.left, x.right) C.cmd_subst (G.Arg arg :: flags)
+  | ArithmExp x ->
+      call (x.left, x.right) C.arithm_exp
+        (Option.to_list x.x |> List_.map (arithm env))
+  | ProcSubst x ->
+      let name =
+        match x.op with
+        | Bash_token.CmdIn -> C.proc_subst
+        | CmdOut -> C.proc_subst_out
+        | CmdInTemp -> C.proc_subst_temp
+      in
+      let arg =
+        G.stmt_to_expr
+          (subshell (unbracketed x.op_pos) (stmts env (Some x.rparen) x.stmts))
+      in
+      call (x.op_pos, x.rparen) name [ arg ]
+  | ExtGlob x -> (
+      let tok = ext_glob_tok x in
+      let lit = (Tok.content_of_tok tok, tok) in
+      match env.context with
+      | Command_word -> text_word AST_generic_helpers.shell_glob_kind lit
+      | Pattern_word -> text_word AST_generic_helpers.shell_pattern_kind lit
+      | Regex_word -> text_word AST_generic_helpers.shell_regex_kind lit
+      | Declaration_value
+      | Literal_word
+      | Quoted_word _ ->
+          string_expr lit)
+  | BraceExp x ->
+      let name = if x.sequence then C.brace_seq else C.brace_exp in
+      call (x.lbrace, x.rbrace) name (List_.map (split_word env) x.elems)
+  | Ellipsis tok -> G.Ellipsis tok |> G.e
+  | Metavar mv -> id_expr mv
+  | Named_ellipsis mv -> id_expr mv
+  | Deep_ellipsis (open_, w, close) ->
+      G.DeepEllipsis (open_, word env w, close) |> G.e
+
+(* The parts of a double-quoted string or of the body of a here-document. *)
+and dbl_quoted (env : env) (x : dbl_quoted) : G.expr =
+  match x.parts with
+  | [ Lit (str, tok) ] when not (is_pattern_ellipsis env str) ->
+      (* normalization to enable matching of e.g. "foo" against foo *)
+      G.L
+        (G.String
+           ( x.left,
+             (remove_quoting_backslashes quoted_in_double_quotes str, tok),
+             x.right ))
+      |> G.e
+  | parts -> quoted_parts env quoted_in_double_quotes (x.left, x.right) parts
+
+(* The parts of a double-quoted string or of the body of a here-document,
+   where a backslash quotes the characters that [quotes] holds of *)
+and quoted_parts (env : env) (quotes : char -> bool) (loc : tok * tok)
+    (parts : word_part list) : G.expr =
+  let env = in_quotes quotes env in
+  match parts with
+  | [ Lit (str, tok) ] when not (is_pattern_ellipsis env str) ->
+      (* normalization to enable matching of e.g. "foo" against foo *)
+      string_expr (remove_quoting_backslashes quotes str, tok)
+  | parts -> List_.map (word_part env) parts |> call loc C.quoted_concat
 
 (*
    '$' followed by a variable to transform and expand into a list.
    We treat this as a function call.
 *)
-and expansion (_env : env) (x : expansion) : G.expr =
+and param_exp (env : env) (x : param_exp) : G.expr =
+  (* zsh's modifiers and '${=a}', '${~a}', '${^a}', which the parser does
+     not build for bash *)
+  (match (x.modifiers, x.split, x.glob_subst, x.rc_expand) with
+  | [], OptUnset, OptUnset, OptUnset -> ()
+  | _ :: _, _, _, _
+  | _, (OptOn | OptOff), _, _
+  | _, _, (OptOn | OptOff), _
+  | _, _, _, (OptOn | OptOff) ->
+      raise Impossible);
+  let start, _ = param_exp_toks x in
+  let param =
+    match (x.param, x.nested_param) with
+    | Some name, _ -> id_expr name
+    | None, Some part -> word_part env part
+    | None, None -> empty_string_expr (Tok.fake_tok start "")
+  in
+  let param =
+    List.fold_left
+      (fun (e : G.expr) (index : arithm_expr) ->
+        G.ArrayAccess (e, fb (arithm env index)) |> G.e)
+      param
+      (Option.to_list x.index @ x.subscripts)
+  in
+  (* '${#a}' expands to the length of the value of 'a', not to that value.
+     The '#' immediately follows the '${'. *)
+  let param =
+    if x.length then
+      let hash_tok =
+        match x.dollar with
+        | Some dollar -> Tok.tok_add_s "#" (Tok.empty_tok_after dollar)
+        | None -> Tok.fake_tok start "#"
+      in
+      G.opcall (G.Length, hash_tok) [ param ]
+    else param
+  in
+  (* '${!a}' expands to the value of the variable whose name is the value
+     of 'a', except in '${!prefix*}', the names of the variables that
+     start with 'prefix', and '${!a[@]}', the keys of the array 'a' *)
+  let callee, param =
+    match (x.names, x.excl, x.param, x.index) with
+    | Some _, _, Some name, _ -> (C.var_names, string_expr name)
+    | None, true, _, Some (Word { parts = [ Lit (("@" | "*"), _) ] }) ->
+        (C.array_keys, param)
+    | _, true, _, _ ->
+        let bang_tok =
+          match x.dollar with
+          | Some dollar -> Tok.tok_add_s "!" (Tok.empty_tok_after dollar)
+          | None -> Tok.fake_tok start "!"
+        in
+        (C.expand, G.DeRef (bang_tok, param) |> G.e)
+    | _, false, _, _ -> (C.expand, param)
+  in
+  (* the brackets of the call are '$' or '${' and '}', which are not
+     tokens of its arguments *)
+  let brackets =
+    ( Option.value ~default:(fst (unbracketed start)) x.dollar,
+      Option.value ~default:(snd (unbracketed start)) x.rbrace )
+  in
+  if naked_index x then param
+  else call_args brackets callee (G.Arg param :: param_exp_operators env start x)
+
+and param_exp_operators (env : env) (tok : tok) (x : param_exp) :
+    G.argument list =
+  let flag (set : bool) (key : string) : G.argument list =
+    if set then [ flag_arg tok key ] else []
+  in
+  (* the words of the operators, in which bash performs no brace
+     expansion *)
+  let opt_word (context : env -> env) (w : word option) : G.expr =
+    match w with
+    | Some w -> split_word (context env) w
+    | None -> empty_string_expr (Tok.fake_tok tok "")
+  in
+  (* a word that is the value of the expansion, which bash expands as the
+     word that the expansion is in: a pattern of filename expansion in an
+     unquoted command word, of pattern matching in a pattern *)
+  let in_result_word (env : env) : env =
+    match env.context with
+    | Command_word
+    | Pattern_word ->
+        env
+    | Declaration_value
+    | Regex_word
+    | Literal_word
+    | Quoted_word _ ->
+        in_literal_word env
+  in
+  let opt_arithm (e : arithm_expr option) : G.expr =
+    match e with
+    | Some e -> arithm env e
+    | None -> empty_string_expr (Tok.fake_tok tok "")
+  in
+  let flags =
+    match x.flags with
+    | Some (flags, flags_tok) -> [ flag_arg flags_tok ("(" ^ flags ^ ")") ]
+    | None -> []
+  in
+  let slice =
+    match x.slice with
+    | None -> []
+    | Some { offset; length = None } -> [ kwd_arg tok ":" (opt_arithm offset) ]
+    | Some { offset; length = Some length } ->
+        let value =
+          G.Container (G.Tuple, fb [ opt_arithm offset; arithm env length ])
+          |> G.e
+        in
+        [ kwd_arg tok ":" value ]
+  in
+  let repl =
+    match x.repl with
+    | None -> []
+    | Some { all; orig; with_ } ->
+        let value =
+          G.Container
+            ( G.Tuple,
+              fb
+                [ opt_word in_pattern_word orig; opt_word in_result_word with_ ]
+            )
+          |> G.e
+        in
+        [ kwd_arg tok (if all then "//" else "/") value ]
+  in
+  let names =
+    match x.names with
+    | None -> []
+    | Some op ->
+        [
+          flag_arg tok
+            (Bash_token.to_string (Bash_token.token_of_par_names_operator op));
+        ]
+  in
+  let exp =
+    match x.exp with
+    | None -> []
+    | Some { op; word } ->
+        let key =
+          Bash_token.to_string (Bash_token.token_of_par_exp_operator op)
+        in
+        let context =
+          match op with
+          | RemSmallSuffix
+          | RemLargeSuffix
+          | RemSmallPrefix
+          | RemLargePrefix
+          | MatchEmpty
+          | UpperFirst
+          | UpperAll
+          | LowerFirst
+          | LowerAll ->
+              in_pattern_word
+          | AlternateUnset
+          | AlternateUnsetOrNull
+          | DefaultUnset
+          | DefaultUnsetOrNull
+          | AssignUnset
+          | AssignUnsetOrNull ->
+              in_result_word
+          | ErrorUnset
+          | ErrorUnsetOrNull
+          | ArrayExclude
+          | ArrayIntersect
+          | OtherParamOps
+          | Star ->
+              in_literal_word
+        in
+        [ kwd_arg tok key (opt_word context word) ]
+  in
+  flags @ flag x.width "%" @ flag x.is_set "+" @ slice @ repl @ names @ exp
+
+and arithm (env : env) (x : arithm_expr) : G.expr =
   match x with
-  | Simple_expansion (loc, var_name) -> expand loc (mk_var_expr var_name)
-  | Complex_expansion (_open_, x, _close) -> (
-      match x with
-      | Variable (loc, var, []) -> expand loc (mk_var_expr var)
-      (* '${v:-word}', '${@:2}': an operator makes the value other than that
-         of the variable. The parser keeps the words of the operator but not
-         the operator, so the words are not given. *)
-      | Variable (loc, var, _ :: _) ->
-          expand loc
-            (G.OtherExpr
-               ( (AST_generic_helpers.shell_expansion_with_operator, fst loc),
-                 [ G.E (mk_var_expr var) ] )
-            |> G.e)
-      | Complex_expansion_TODO (loc, _words) -> todo_expr loc)
+  | BinaryArithm b -> binary_arithm env b
+  | UnaryArithm u -> (
+      let operand = arithm env u.x in
+      let incr_decr (kind : G.incr_decr) : G.expr =
+        let fix = if u.post then G.Postfix else G.Prefix in
+        G.Call
+          ( G.IdSpecial (G.IncrDecr (kind, fix), u.op_pos) |> G.e,
+            fb [ G.Arg operand ] )
+        |> G.e
+      in
+      match u.op with
+      | Bash_token.Not -> G.opcall (G.Not, u.op_pos) [ operand ]
+      | BitNegation -> G.opcall (G.BitNot, u.op_pos) [ operand ]
+      | Inc -> incr_decr G.Incr
+      | Dec -> incr_decr G.Decr
+      | Plus -> G.opcall (G.Plus, u.op_pos) [ operand ]
+      | Minus -> G.opcall (G.Minus, u.op_pos) [ operand ])
+  | ParenArithm p -> arithm env p.x
+  (* zsh's subscript flags, which the parser does not build for bash *)
+  | FlagsArithm _ -> raise Impossible
+  | CallArithm c ->
+      let args =
+        List_.map (fun (e : arithm_expr) -> G.Arg (arithm env e)) c.args
+      in
+      G.Call (id_expr c.name, (c.lparen, args, c.rparen)) |> G.e
+  | Word w -> arithm_word env w
 
-and expand loc (var_expr : G.expr) : G.expr = call loc C.expand [ var_expr ]
+(* In an arithmetic expression, a bare word is a variable or a number. *)
+and arithm_word (env : env) (w : word) : G.expr =
+  match w.parts with
+  | [ Lit (str, tok) ]
+    when (not (String.equal str ""))
+         && Bash_parser_state.ascii_digit (Char.code str.[0]) ->
+      (* 'base#n' has no generic representation of its value. *)
+      let value =
+        if String.contains str '#' then (None, tok)
+        else Parsed_int.parse_c_octal (str, tok)
+      in
+      G.L (G.Int value) |> G.e
+  | [ Lit ((str, _) as name) ] when Bash_parser_state.valid_name str ->
+      id_expr name
+  | _ -> word env w
 
-let program_with_env (env : env) x = blist (env : env) x |> List_.map as_stmt
+and binary_arithm (env : env) (b : binary_arithm) : G.expr =
+  let x = arithm env b.x in
+  let assign_op (op : G.operator) : G.expr =
+    G.AssignOp (x, (op, b.op_pos), arithm env b.y) |> G.e
+  in
+  let binary (op : G.operator) : G.expr =
+    G.opcall (op, b.op_pos) [ x; arithm env b.y ]
+  in
+  match b.op with
+  | Bash_token.Add -> binary G.Plus
+  | Sub -> binary G.Minus
+  | Mul -> binary G.Mult
+  | Quo -> binary G.Div
+  | Rem -> binary G.Mod
+  | Pow -> binary G.Pow
+  | Eql -> binary G.Eq
+  | Gtr -> binary G.Gt
+  | Lss -> binary G.Lt
+  | Neq -> binary G.NotEq
+  | Leq -> binary G.LtE
+  | Geq -> binary G.GtE
+  | And -> binary G.BitAnd
+  | Or -> binary G.BitOr
+  | Xor -> binary G.BitXor
+  | Shr -> binary G.ASR
+  | Shl -> binary G.LSL
+  | AndArit -> binary G.And
+  | OrArit -> binary G.Or
+  | XorBool -> binary G.Xor
+  | Comma -> G.Seq [ x; arithm env b.y ] |> G.e
+  (* 'a ? b : c' is a '?' whose right operand is a ':' *)
+  | TernQuest -> (
+      match b.y with
+      | BinaryArithm { op = TernColon; x = y1; y = y2; _ } ->
+          G.Conditional (x, arithm env y1, arithm env y2) |> G.e
+      | y -> G.OtherExpr (("?", b.op_pos), [ G.E x; G.E (arithm env y) ]) |> G.e
+      )
+  | TernColon ->
+      G.OtherExpr ((":", b.op_pos), [ G.E x; G.E (arithm env b.y) ]) |> G.e
+  | Assgn -> G.Assign (x, b.op_pos, arithm env b.y) |> G.e
+  | AddAssgn -> assign_op G.Plus
+  | SubAssgn -> assign_op G.Minus
+  | MulAssgn -> assign_op G.Mult
+  | QuoAssgn -> assign_op G.Div
+  | RemAssgn -> assign_op G.Mod
+  | AndAssgn -> assign_op G.BitAnd
+  | OrAssgn -> assign_op G.BitOr
+  | XorAssgn -> assign_op G.BitXor
+  | ShlAssgn -> assign_op G.LSL
+  | ShrAssgn -> assign_op G.ASR
+  | AndBoolAssgn -> assign_op G.And
+  | OrBoolAssgn -> assign_op G.Or
+  | XorBoolAssgn -> assign_op G.Xor
+  | PowAssgn -> assign_op G.Pow
+
+(* The logical operators and '=~' have a generic equivalent. The other
+   operators of a test are carried as the kind of an OtherExpr. *)
+and test_expr (env : env) (x : test_expr) : G.expr =
+  match x with
+  | BinaryTest b -> (
+      let left = test_expr env b.x in
+      let right =
+        match b.op with
+        | Bash_token.TsMatch
+        | TsMatchShort
+        | TsNoMatch ->
+            test_expr (in_pattern_word env) b.y
+        | TsReMatch -> test_expr (in_regex_word env) b.y
+        | TsNewer
+        | TsOlder
+        | TsDevIno
+        | TsEql
+        | TsNeq
+        | TsLeq
+        | TsGeq
+        | TsLss
+        | TsGtr
+        | AndTest
+        | OrTest
+        | TsBefore
+        | TsAfter ->
+            test_expr env b.y
+      in
+      match b.op with
+      | Bash_token.AndTest -> G.opcall (G.And, b.op_pos) [ left; right ]
+      | OrTest -> G.opcall (G.Or, b.op_pos) [ left; right ]
+      | TsReMatch -> G.opcall (G.RegexpMatch, b.op_pos) [ left; right ]
+      | op ->
+          let kind =
+            Bash_token.to_string (Bash_token.token_of_bin_test_operator op)
+          in
+          G.OtherExpr ((kind, b.op_pos), [ G.E left; G.E right ]) |> G.e)
+  | UnaryTest u -> (
+      let operand = test_expr env u.x in
+      match u.op with
+      | Bash_token.TsNot -> negate_expr u.op_pos operand
+      | op ->
+          let kind =
+            Bash_token.to_string (Bash_token.token_of_un_test_operator op)
+          in
+          G.OtherExpr ((kind, u.op_pos), [ G.E operand ]) |> G.e)
+  | ParenTest p -> test_expr env p.x
+  | Word w -> word env w
+
+let program_with_env (kind : AST_bash.input_kind) (src : Bash_source.t)
+    (x : file) : G.program =
+  stmts
+    { kind; context = Command_word; tilde_expansion = Tilde_leading; src }
+    None x.stmts
+  |> List_.map as_stmt
 
 (*****************************************************************************)
 (* Entry points *)
@@ -902,19 +2409,36 @@ let program_with_env (env : env) x = blist (env : env) x |> List_.map as_stmt
    ('If' condition). Unwrapping into an expr allows the expr to match those
    cases.
 *)
-let any (x : blist) =
-  let env = Pattern in
-  match AST_bash_builder.blist_as_expression x with
-  | Some e -> G.E (expression env e)
-  (* TODO: simply | None -> G.Ss (program env x) but got regressions
-   * problem with Parse_pattern.normalize_any probably
-   *)
-  | None -> (
-      match program_with_env env x with
+let any (src : Bash_source.t) (x : file) : G.any =
+  let env =
+    {
+      kind = Pattern;
+      context = Command_word;
+      tilde_expansion = Tilde_leading;
+      src;
+    }
+  in
+  match x.stmts with
+  | [
+   {
+     cmd = Some (CallExpr { assigns = []; args = [ w ] });
+     redirs = [];
+     negated = false;
+     background = false;
+     coprocess = false;
+     disown = false;
+     semicolon = None;
+     _;
+   };
+  ] ->
+      (* This is necessary so that a pattern 'foo' is not translated into
+         a function/command call. *)
+      G.E (word env w)
+  | _ -> (
+      match program_with_env env.kind src x with
       | [ { G.s = G.ExprStmt (e, _semicolon); _ } ] -> G.E e
       | [ stmt ] -> G.S stmt
       | stmts -> G.Ss stmts)
 
-let program x =
-  let env = Program in
-  program_with_env env x
+let program (src : Bash_source.t) (x : file) : G.program =
+  program_with_env Program src x

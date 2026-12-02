@@ -10,6 +10,17 @@ type t = {
   (* location info *)
   path : Target.path;
   range_loc : Tok.location * Tok.location;
+  (* For a match of a shell command with its redirections, the range of the
+     command, which a pattern without redirections matches (see
+     AST_generic_helpers.redirected_command). A pattern-not compares it with
+     the range of a match of the command. It is recorded with the match
+     because [ast_node] is kept only for as-metavariables. *)
+  redirected_command_range_loc : range_loc option;
+  (* Whether the match covers part of the node it reports, as the words of
+     a shell brace expansion or the statements of a Dockerfile program
+     (Matching_generic.tin), which an autofix, a rewrite of the text of the
+     match, cannot rewrite alone *)
+  partial_target : bool;
   enclosure : Enclosure.t option;
   ast_node : AST_generic.any option;
   tokens : Tok.t list Lazy.t;

@@ -352,29 +352,33 @@ let regex_fix ~fix_regexp:Rule.{ regexp; count; replacement } (start, end_)
 (* [target_contents] is the contents of the file of [pm] *)
 let render_fix (target_contents : string Lazy.t) (pm : Core_match.t) :
     Textedit.t option =
-  let fix =
-    (* We prefer the fix that is global to the entire rule if it exists.
-       Otherwise, we'll take the fix_text that we populated the pattern
-       match with during Match_search_mode.
-    *)
-    match (pm.rule_id.fix, pm.fix_text) with
+  (* a rewrite of the text of the match would rewrite the whole node of
+     which the match covers a part *)
+  if pm.partial_target then None
+  else
+    let fix =
+      (* We prefer the fix that is global to the entire rule if it exists.
+         Otherwise, we'll take the fix_text that we populated the pattern
+         match with during Match_search_mode.
+      *)
+      match (pm.rule_id.fix, pm.fix_text) with
+      | None, None -> None
+      | Some fix, _ -> Some fix
+      | _, Some fix -> Some fix
+    in
+    let fix_regex = pm.rule_id.fix_regexp in
+    let range =
+      let start, end_ = pm.range_loc in
+      let _, _, end_charpos = Tok.end_pos_of_loc end_ in
+      (start.Tok.pos.bytepos, end_charpos)
+    in
+    match (fix, fix_regex) with
     | None, None -> None
-    | Some fix, _ -> Some fix
-    | _, Some fix -> Some fix
-  in
-  let fix_regex = pm.rule_id.fix_regexp in
-  let range =
-    let start, end_ = pm.range_loc in
-    let _, _, end_charpos = Tok.end_pos_of_loc end_ in
-    (start.Tok.pos.bytepos, end_charpos)
-  in
-  match (fix, fix_regex) with
-  | None, None -> None
-  | Some fix, _ -> (
-      match ast_based_fix ~fix ~target_contents range pm with
-      | None -> Some (basic_fix ~fix range pm)
-      | Some fix -> Some fix)
-  | _, Some fix_regexp -> Some (regex_fix ~fix_regexp range pm)
+    | Some fix, _ -> (
+        match ast_based_fix ~fix ~target_contents range pm with
+        | None -> Some (basic_fix ~fix range pm)
+        | Some fix -> Some fix)
+    | _, Some fix_regexp -> Some (regex_fix ~fix_regexp range pm)
 
 (*****************************************************************************)
 (* Entry points *)

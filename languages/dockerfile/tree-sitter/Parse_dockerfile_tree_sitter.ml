@@ -26,14 +26,26 @@ let strict = true
 (* Helpers *)
 (*****************************************************************************)
 
-(* The 'extra' field indicates:
-   - if we're parsing a pattern or a program;
-   - the current shell, which can change when encountering a SHELL directive.
-*)
-type env = (AST_bash.input_kind * shell_compatibility) H.env
+(* The 'extra' field of the environment. [text] is the input as read, before
+   the preprocessing that tree-sitter parses, and [converters] are those of
+   [text]. *)
+type extra = {
+  (* whether we're parsing a pattern or a program *)
+  input_kind : AST_bash.input_kind;
+  (* the current shell, which can change when encountering a SHELL directive *)
+  shell : shell_compatibility;
+  text : string;
+  converters : Pos.bytepos_linecol_converters;
+}
+
+type env = extra H.env
 
 let token = H.token
 let str = H.str
+
+(* The end of a token in the input *)
+let end_bytepos (tok : tok) : int =
+  Tok.bytepos_of_tok tok + String.length (Tok.content_of_tok tok)
 
 let concat_tokens first_tok other_toks : string wrap =
   let tok = Tok.combine_toks first_tok other_toks in
@@ -134,6 +146,15 @@ let collapse_double_quoted_fragments
     ~reconstruct_collapsed_fragment:(fun s -> Dbl_string_content s)
     fragments
 
+(* The shell of a program, by its file name: the POSIX shells, which the bash
+   parser reads, are Sh *)
+let shell_of_program (path : string) : shell_compatibility =
+  match Filename.basename path with
+  | _ when AST_generic_helpers.shell_interpreter path -> Sh
+  | "cmd" -> Cmd
+  | "powershell" -> Powershell
+  | _ -> Other path
+
 (* best effort to extract the name of the shell *)
 let classify_shell ((_open, ar, _close) : string_array) :
     shell_compatibility option =
@@ -146,16 +167,11 @@ let classify_shell ((_open, ar, _close) : string_array) :
     | Arr_string (_, (_, (path, _), _)) :: _ -> Some path
     | _ -> None
   in
-  match command with
-  | Some ("/bin/bash" | "/bin/sh" | "bash" | "sh") -> Some Sh
-  | Some "cmd" -> Some Cmd
-  | Some "powershell" -> Some Powershell
-  | Some name -> Some (Other name)
-  | None -> None
+  Option.map shell_of_program command
 
 let is_metavar (env : env) (x : string wrap) =
-  match env.extra with
-  | Pattern, _ when AST_generic.is_metavar_name (fst x) -> true
+  match env.extra.input_kind with
+  | Pattern when AST_generic.is_metavar_name (fst x) -> true
   | _ -> false
 
 (*
@@ -215,7 +231,9 @@ let remove_blank_prefix (x : string wrap) : string wrap =
 type ellipsis_or_bash =
   | Semgrep_ellipsis of tok
   | Semgrep_named_ellipsis of string wrap
-  | Bash of AST_bash.blist option
+  | Bash of shell_program option
+  (* a script of another interpreter, which is not parsed *)
+  | Interpreted_script of string
 
 (* A plain ellipsis such as '...' (not e.g. '...;') is identified so
    that we can treat it as special dockerfile syntax rather than bash
@@ -242,35 +260,192 @@ let is_named_ellipsis =
     | Ok res -> res
     | Error _err -> false
 
-(* hack to obtain correct locations when parsing a string extracted from
-   a larger file. *)
-let shift_locations (str, tok) =
-  let line (* 0-based *) = max 0 (Tok.line_of_tok tok - 1) (* 1-based *) in
-  let column (* 0-based *) = max 0 (Tok.col_of_tok tok) in
-  String.make line '\n' ^ String.make column ' ' ^ str
+(* The shell program made of the fragments of an instruction, in the text
+   of the Dockerfile or of the pattern. As in BuildKit, a continuation line
+   keeps its leading blanks: the segment of each fragment after the first
+   starts at the beginning of its line. The line continuations, comment lines and
+   empty lines between the fragments, which Docker removes, are the gaps
+   between the segments. *)
+let fragments_source (env : env) (frags : tok list)
+    (heredocs : Bash_source.segment list) : Bash_source.t =
+  let { text; converters; _ } = env.extra in
+  let segment (i : int) (tok : tok) : Bash_source.segment =
+    let start = Tok.bytepos_of_tok tok in
+    let end_ = end_bytepos tok in
+    let start =
+      if Int.equal i 0 then start
+      else
+        match String.rindex_from_opt text (start - 1) '\n' with
+        | Some newline -> newline + 1
+        | None -> 0
+    in
+    { start; end_ }
+  in
+  Bash_source.make ~file:env.file ~text ~converters
+    ~segments:(Array.of_list (List.mapi segment frags @ heredocs))
 
-let parse_bash (env : env) shell_cmd : ellipsis_or_bash =
-  let input_kind, _ = env.extra in
+(* The text of a here-document of an instruction that the shell reads after
+   the command line, in the Dockerfile: from the newline that ends the
+   command line through the terminator *)
+let heredoc_input_segment (env : env) ((nl, _lines, end_) : CST.heredoc_block)
+    : Bash_source.segment =
+  {
+    start = Tok.bytepos_of_tok (token env nl);
+    end_ = end_bytepos (token env end_);
+  }
+
+(* The terminator of the last here-document of an instruction *)
+let heredocs_end (env : env) (heredocs : CST.heredoc_block list) : tok option =
+  List_.last_opt heredocs
+  |> Option.map (fun ((_, _, end_) : CST.heredoc_block) -> token env end_)
+
+(* The lines of the body of a here-document, which are the script of the
+   instruction *)
+let heredoc_script_segment (env : env)
+    ((nl, _lines, end_) : CST.heredoc_block) : Bash_source.segment =
+  {
+    start = end_bytepos (token env nl);
+    end_ = Tok.bytepos_of_tok (token env end_);
+  }
+
+(* What BuildKit runs for a RUN with here-documents (dockerfile2llb's
+   dispatchRun): when the command line is one here-document, as 'RUN <<EOT'
+   or 'RUN 3<<EOT', its body, by the interpreter of its '#!' line if it has
+   one, else by the shell; otherwise the command line and the bodies, which
+   are here-documents of the shell. *)
+type heredoc_role =
+  (* the bodies are the input of the commands of the command line *)
+  | Input
+  (* the body is the script of the instruction's shell, which is then the
+     program of the instruction; a shell of the command line that reads
+     its script from a here-document, as 'RUN <<EOT bash', reads it as a
+     here-document of the program (Bash_to_generic) *)
+  | Script of CST.heredoc_block
+  (* the body is a script of the interpreter of its '#!' line *)
+  | Interpreted of string
+
+(* The program of the '#!' line that starts a script, if any: its first
+   word or, for '#!/usr/bin/env [OPTION]... [NAME=VALUE]... PROGRAM', the
+   program *)
+let shebang_program (body : string) : string option =
+  match String.starts_with ~prefix:"#!" body with
+  | false -> None
+  | true ->
+      let line =
+        match String.index_opt body '\n' with
+        | Some newline -> String.sub body 2 (newline - 2)
+        | None -> String.sub body 2 (String.length body - 2)
+      in
+      let words =
+        String.map (fun (c : char) -> if Char.equal c '\t' then ' ' else c) line
+        |> String.split_on_char ' '
+        |> List.filter (fun (word : string) -> not (String.equal word ""))
+      in
+      let program =
+        match words with
+        | env :: args when String.equal (Filename.basename env) "env" ->
+            List.find_opt
+              (fun (word : string) ->
+                not
+                  (String.starts_with ~prefix:"-" word
+                  || String.contains word '='))
+              args
+        | program :: _ -> Some program
+        | [] -> None
+      in
+      Some (Option.value ~default:"" program)
+
+(* The text of the body of a here-document, without the leading tabs of its
+   lines for '<<-' *)
+let heredoc_body (env : env) (op : Bash_token.redir_operator)
+    (block : CST.heredoc_block) : string =
+  let { start; end_ } : Bash_source.segment =
+    heredoc_script_segment env block
+  in
+  let body = String.sub env.extra.text start (end_ - start) in
+  match op with
+  | DashHdoc -> String_.lstrip_tabs_of_lines ~first_line:true body
+  | _ -> body
+
+(* The role of the here-documents [heredocs] of an instruction whose command
+   line is [command_line] *)
+let heredoc_role (env : env) (command_line : AST_bash.file)
+    (heredocs : CST.heredoc_block list) : heredoc_role =
+  let is_heredoc (redir : AST_bash.redirect) : bool =
+    match redir.op with
+    | Hdoc
+    | DashHdoc ->
+        true
+    | _ -> false
+  in
+  let plain (st : AST_bash.stmt) : bool =
+    not (st.negated || st.background || st.coprocess || st.disown)
+  in
+  match (command_line.stmts, heredocs) with
+  | [ ({ cmd = None; redirs = [ redir ]; _ } as st) ], [ block ]
+    when plain st && is_heredoc redir -> (
+      match shebang_program (heredoc_body env redir.op block) with
+      | None -> Script block
+      | Some program -> (
+          match shell_of_program program with
+          | Sh -> Script block
+          | Cmd
+          | Powershell
+          | Other _ ->
+              Interpreted program))
+  | _ -> Input
+
+(* A shell pattern, which must parse without error. *)
+let parse_shell_pattern (src : Bash_source.t) : AST_bash.file option =
+  match Parse_bash.parse_source Pattern src with
+  | pattern, [] -> Some pattern
+  | _, _ :: _ -> None
+
+(* The shell program of a target keeps the statements that parse, as the
+   rest of the Dockerfile does, and its errors are those of the target. *)
+let parse_shell (env : env) (src : Bash_source.t) : shell_program option =
+  match env.extra.input_kind with
+  | Pattern ->
+      parse_shell_pattern src
+      |> Option.map (fun (program : AST_bash.file) ->
+             { source = src; program; errors = [] })
+  | Program -> (
+      match Parse_bash.parse_source Program src with
+      | { stmts = [] }, [] -> None
+      | program, errors -> Some { source = src; program; errors })
+
+let parse_bash (env : env) (frags : tok list)
+    (heredocs : CST.heredoc_block list) shell_cmd : ellipsis_or_bash =
+  let { input_kind; _ } = env.extra in
   let contents, tok = shell_cmd in
   match input_kind with
   | Pattern when is_plain_ellipsis contents -> Semgrep_ellipsis (snd shell_cmd)
   | Pattern when is_named_ellipsis contents ->
       Semgrep_named_ellipsis (String.trim contents, tok)
-  | _ ->
-      let ts_res =
-        H.wrap_parser
-          (fun () ->
-            let str = shift_locations shell_cmd in
-            Tree_sitter_bash.Parse.string str)
-          (fun cst _extras ->
-            let bash_env : Parse_bash_tree_sitter.env =
-              { env with extra = input_kind }
-            in
-            Parse_bash_tree_sitter.program bash_env ~tok:(snd shell_cmd) cst)
+  | Pattern
+  | Program -> (
+      let segments = List_.map (heredoc_input_segment env) heredocs in
+      let command_line =
+        parse_shell env (fragments_source env frags segments)
       in
-      (* TODO: don't ignore tree-sitter parsing errors. See Parsing_result
-         module of ocaml-tree-sitter-core. *)
-      Bash ts_res.program
+      match (command_line, heredocs) with
+      | None, _
+      | Some _, [] ->
+          Bash command_line
+      | Some { program; errors; _ }, _ :: _ -> (
+          match heredoc_role env program heredocs with
+          | Input -> Bash command_line
+          | Interpreted program -> Interpreted_script program
+          | Script block ->
+              let script =
+                Bash_source.make ~file:env.file ~text:env.extra.text
+                  ~converters:env.extra.converters
+                  ~segments:[| heredoc_script_segment env block |]
+              in
+              Bash
+                (parse_shell env script
+                |> Option.map (fun (script : shell_program) ->
+                       { script with errors = errors @ script.errors }))))
 
 (*****************************************************************************)
 (* Boilerplate converter *)
@@ -282,8 +457,8 @@ let parse_bash (env : env) shell_cmd : ellipsis_or_bash =
    The scope of an ARG is a stage, i.e. the section between a FROM instruction
    and the next FROM instruction or the end of the file.
 
-   The braceless syntax $FOO, like we do for Bash, is co-opted for Semgrep
-   metavariables when parsing a Semgrep pattern. In a pattern, ${FOO}
+   The braceless syntax $FOO, like we do for Bash, is co-opted for opengrep
+   metavariables when parsing an opengrep pattern. In a pattern, ${FOO}
    is the expansion of the FOO argument while ${$FOO} is the expansion
    of any argument represented by the metavariable $FOO.
 *)
@@ -294,8 +469,8 @@ let expansion (env : env) ((v1, v2) : CST.expansion) : docker_string_fragment =
       let name = str env tok (* pattern [a-zA-Z][a-zA-Z0-9_]* *) in
       let mv_tok = Tok.combine_toks dollar [ snd name ] in
       let mv_s = Tok.content_of_tok mv_tok in
-      match env.extra with
-      | Pattern, _ when AST_generic.is_metavar_name mv_s ->
+      match env.extra.input_kind with
+      | Pattern when AST_generic.is_metavar_name mv_s ->
           Frag_semgrep_metavar (mv_s, mv_tok)
       | _ ->
           let loc = (dollar, wrap_tok name) in
@@ -305,8 +480,8 @@ let expansion (env : env) ((v1, v2) : CST.expansion) : docker_string_fragment =
       let var_or_mv = str env v2 (* pattern [^\}]+ *) in
       let name, _tok = var_or_mv in
       let expansion =
-        match env.extra with
-        | Pattern, _ when AST_generic.is_metavar_name name ->
+        match env.extra.input_kind with
+        | Pattern when AST_generic.is_metavar_name name ->
             Expand_semgrep_metavar var_or_mv
         | _ -> Expand_var var_or_mv
       in
@@ -517,8 +692,8 @@ let generic_path (env : env) ((v1, v2) : generic_path) :
   first_fragment :: more_fragments |> collapse_unquoted_fragments
 
 let generic_path_or_ellipsis (env : env) (x : generic_path) : str_or_ellipsis =
-  match (env.extra, generic_path env x) with
-  | (Pattern, _), [ Unquoted ("...", tok) ] -> Str_semgrep_ellipsis tok
+  match (env.extra.input_kind, generic_path env x) with
+  | Pattern, [ Unquoted ("...", tok) ] -> Str_semgrep_ellipsis tok
   | _, fragments ->
       let loc = Tok_range.of_list docker_string_fragment_loc fragments in
       Str_str (loc, fragments)
@@ -657,19 +832,28 @@ let single_quoted_string (env : env) ((v1, v2, v3) : CST.single_quoted_string) :
   let loc = (open_, close) in
   Single_quoted (loc, (open_, contents, close))
 
+(* The text of a shell fragment is that of the input from its first token
+   to its last, with the blanks between them, which tree-sitter skips. *)
 let shell_fragment (env : env) (xs : CST.shell_fragment) : tok =
-  List_.filter_map
-    (fun x ->
-      match x with
-      | `Here_marker_pat_ea34a52 (v1, _v2) ->
-          Some (token env v1)
-      | `Pat_b1120d3 tok
-      | `Pat_7f1e397 tok
-      | `Pat_eda9032 tok
-      | `Pat_a667757 tok ->
-          Some (token env tok))
-    xs
-  |> unsafe_concat_tokens |> snd
+  let toks =
+    List_.map
+      (fun x ->
+        match x with
+        | `Here_marker_pat_ea34a52 (v1, _v2) -> token env v1
+        | `Pat_b1120d3 tok
+        | `Pat_7f1e397 tok
+        | `Pat_eda9032 tok
+        | `Pat_a667757 tok ->
+            token env tok)
+      xs
+  in
+  match (toks, List_.last_opt toks) with
+  | first :: _, Some last when Tok.is_origintok first && Tok.is_origintok last
+    ->
+      let start = Tok.bytepos_of_tok first in
+      let end_ = end_bytepos last in
+      Tok.rewrap_str (String.sub env.extra.text start (end_ - start)) first
+  | _ -> unsafe_concat_tokens toks |> snd
 
 let image_spec (env : env) ((v1, v2, v3) : CST.image_spec) : image_spec =
   let name = image_name env v1 in
@@ -863,16 +1047,23 @@ let spaced_label_pair (env : env) ((v1, v2, v3) : CST.spaced_label_pair) :
   let loc = key_or_metavar_loc key in
   Label_pair (loc, key, blank, value)
 
-let shell_command (env : env) (x : CST.shell_command) =
+let shell_command (env : env) (heredocs : CST.heredoc_block list)
+    (x : CST.shell_command) =
   match x with
   | `Semg_ellips tok -> Command_semgrep_ellipsis (token env tok)
   | `Shell_frag_rep_requ_line_cont_shell_frag (v1, v2) -> (
       (* Stitch back the fragments together, then parse using the correct
          shell language. *)
       let first_frag = shell_fragment env v1 in
-      let more_frags =
+      let continued_frags =
         v2
         |> List_.map (fun (v1, v2) ->
+               (* dockerfile's line continuation character without \n *)
+               (token env v1, shell_fragment env v2))
+      in
+      let more_frags =
+        continued_frags
+        |> List_.map (fun (dockerfile_line_cont, shell_frag) ->
                (* Keep the line continuation so as to preserve the original
                   locations when parsing the shell command.
 
@@ -881,39 +1072,39 @@ let shell_command (env : env) (x : CST.shell_command) =
                   the shell code to preserve locations, we must ensure that
                   we inject a backslash, not whatever dockerfile is using.
                *)
-               let dockerfile_line_cont =
-                 (* dockerfile's line continuation character without \n *)
-                 token env v1
-               in
                let shell_line_cont =
                  (* we would omit this if it weren't for preserving
                     line numbers *)
                  Tok.rewrap_str "\\\n" dockerfile_line_cont
                in
-               let shell_frag = shell_fragment env v2 in
                [ shell_line_cont; shell_frag ])
         |> List_.flatten
       in
       let raw_shell_code = concat_shell_fragments first_frag more_frags in
-      let _, shell_compat = env.extra in
-      match shell_compat with
+      let frags = first_frag :: List_.map snd continued_frags in
+      match env.extra.shell with
       | Sh -> (
-          match parse_bash env raw_shell_code with
+          match parse_bash env frags heredocs raw_shell_code with
           | Semgrep_ellipsis tok -> Command_semgrep_ellipsis tok
           | Semgrep_named_ellipsis x -> Command_semgrep_named_ellipsis x
-          | Bash (Some bash_program) ->
-              let loc = wrap_loc raw_shell_code in
-              Sh_command (loc, bash_program)
-          | Bash None -> Other_shell_command (Sh, raw_shell_code))
+          | Bash (Some shell_program) ->
+              let start, end_ = wrap_loc raw_shell_code in
+              Sh_command
+                ( (start, Option.value ~default:end_ (heredocs_end env heredocs)),
+                  shell_program )
+          | Bash None -> Other_shell_command (Sh, raw_shell_code)
+          | Interpreted_script program ->
+              Other_shell_command (Other program, raw_shell_code))
       | (Cmd | Powershell | Other _) as shell ->
           Other_shell_command (shell, raw_shell_code))
 
-let command (env : env) (x : CST.anon_choice_json_str_array_0106ace) =
+let command (env : env) (heredocs : CST.heredoc_block list)
+    (x : CST.anon_choice_json_str_array_0106ace) =
   match x with
   | `Json_str_array x ->
       let loc, ar = json_string_array env x in
       Argv (loc, ar)
-  | `Shell_cmd x -> shell_command env x
+  | `Shell_cmd x -> shell_command env heredocs x
 
 let mount_param_param (env : env) ((v1, v2, v3) : CST.mount_param_param) =
   let key = str env v1 in
@@ -945,7 +1136,8 @@ let mount_param (env : env) ((v1, v2, v3, v4, v5) : CST.mount_param) =
   let loc = (start, end_) in
   Mount_param (loc, mount, params)
 
-let runlike_instruction (env : env) name params cmd =
+let runlike_instruction (env : env) name params cmd
+    (heredocs : CST.heredoc_block list) =
   let name = str env name (* RUN, CMD, ... *) in
   let params =
     List_.map
@@ -955,8 +1147,10 @@ let runlike_instruction (env : env) name params cmd =
         | `Mount_param x -> mount_param env x)
       params
   in
-  let cmd = command env cmd in
+  let cmd = command env heredocs cmd in
   let _, end_ = command_loc cmd in
+  (* the instruction ends with the terminator of its last here-document *)
+  let end_ = Option.value ~default:end_ (heredocs_end env heredocs) in
   let loc = (wrap_tok name, end_) in
   (loc, name, params, cmd)
 
@@ -1011,15 +1205,14 @@ let rec instruction (env : env) (x : CST.instruction) : env * instruction =
             | None -> (None, loc)
           in
           (env, From (loc, name, param, image_spec, alias))
-      | `Run_inst (v1, v2, v3, _v4TODO) ->
-          (* TODO: heredocs *)
+      | `Run_inst (v1, v2, v3, v4) ->
           let loc, name, params, cmd =
-            runlike_instruction (env : env) v1 v2 v3
+            runlike_instruction (env : env) v1 v2 v3 v4
           in
           (env, Run (loc, name, params, cmd))
       | `Cmd_inst (v1, v2) ->
           let loc, name, params, cmd =
-            runlike_instruction (env : env) v1 [] v2
+            runlike_instruction (env : env) v1 [] v2 []
           in
           (env, Cmd (loc, name, params, cmd))
       | `Label_inst (v1, v2) ->
@@ -1065,7 +1258,7 @@ let rec instruction (env : env) (x : CST.instruction) : env * instruction =
           (env, Copy (add_or_copy env x))
       | `Entr_inst (v1, v2) ->
           let loc, name, _params, cmd =
-            runlike_instruction (env : env) v1 [] v2
+            runlike_instruction (env : env) v1 [] v2 []
           in
           (env, Entrypoint (loc, name, cmd))
       | `Volume_inst (v1, v2) ->
@@ -1173,7 +1366,7 @@ let rec instruction (env : env) (x : CST.instruction) : env * instruction =
                   Tok_range.of_list param_or_ellipsis_loc params
                 in
                 let cmd_loc, name, run_params, args =
-                  runlike_instruction env name [] args
+                  runlike_instruction env name [] args []
                 in
                 let loc = Tok_range.range params_loc cmd_loc in
                 Healthcheck_cmd (loc, params, (cmd_loc, name, run_params, args))
@@ -1190,8 +1383,7 @@ let rec instruction (env : env) (x : CST.instruction) : env * instruction =
             match classify_shell cmd with
             | None -> env
             | Some shell_compat ->
-                let input_kind, _cur_shell = env.extra in
-                { env with extra = (input_kind, shell_compat) }
+                { env with extra = { env.extra with shell = shell_compat } }
           in
           let _, end_tok = cmd_loc in
           let loc = (start_tok, end_tok) in
@@ -1467,25 +1659,84 @@ let preprocess_dockerfile (content : string) : string =
   in
   String.concat "\n" (List.rev rev_lines)
 
+(* The errors of the shell programs of an instruction, in the order of the
+   input *)
+let rec instruction_shell_errors (instr : instruction) : Parse_bash.error list
+    =
+  let command_errors (cmd : command) : Parse_bash.error list =
+    match cmd with
+    | Sh_command (_, { errors; _ }) -> errors
+    | Argv _
+    | Other_shell_command _
+    | Command_semgrep_ellipsis _
+    | Command_semgrep_named_ellipsis _ ->
+        []
+  in
+  match instr with
+  | Run (_, _, _, cmd)
+  | Cmd (_, _, _, cmd)
+  | Entrypoint (_, _, cmd)
+  | Healthcheck (_, _, Healthcheck_cmd (_, _, (_, _, _, cmd))) ->
+      command_errors cmd
+  | Onbuild (_, _, instr) -> instruction_shell_errors instr
+  | Healthcheck
+      ( _,
+        _,
+        ( Healthcheck_none _
+        | Healthcheck_ellipsis _
+        | Healthcheck_semgrep_metavar _ ) )
+  | From _
+  | Label _
+  | Expose _
+  | Env _
+  | Add _
+  | Copy _
+  | Volume _
+  | User _
+  | Workdir _
+  | Arg _
+  | Stopsignal _
+  | Shell _
+  | Maintainer _
+  | Cross_build_xxx _
+  | Instr_semgrep_ellipsis _
+  | Instr_semgrep_metavar _ ->
+      []
+
 let parse file =
-  H.wrap_parser
-    (fun () ->
-      let contents =
-        UFile.read_file file
-        |> normalize_line_endings
-        |> ensure_trailing_newline
-        |> preprocess_dockerfile
-      in
-      Tree_sitter_dockerfile.Parse.string ~src_file:!!file contents)
-    (fun cst _extras ->
-      let env =
-        {
-          H.file;
-          conv = H.line_col_to_pos file;
-          extra = (AST_bash.Program, Sh);
-        }
-      in
-      source_file env cst)
+  let text = UFile.read_file file in
+  let parsed =
+    H.wrap_parser
+      (fun () ->
+        let contents =
+          text
+          |> normalize_line_endings
+          |> ensure_trailing_newline
+          |> preprocess_dockerfile
+        in
+        Tree_sitter_dockerfile.Parse.string ~src_file:!!file contents)
+      (fun cst _extras ->
+        let env =
+          {
+            H.file;
+            conv = H.line_col_to_pos file;
+            extra =
+              {
+                input_kind = Program;
+                shell = Sh;
+                text;
+                converters = Pos.full_converters_str text;
+              };
+          }
+        in
+        source_file env cst)
+  in
+  let errors =
+    match parsed.program with
+    | Some program -> List.concat_map instruction_shell_errors program
+    | None -> []
+  in
+  (parsed, errors)
 
 let parse_pattern str =
   let input_kind = AST_bash.Pattern in
@@ -1497,11 +1748,20 @@ let parse_pattern str =
       |> Tree_sitter_dockerfile.Parse.string)
     (fun cst _extras ->
       let file = Fpath.v "<pattern>" in
+      (* the positions of the pattern are its offsets, which the shell
+         program of an instruction is read at *)
+      let converters = Pos.full_converters_str str in
       let env =
         {
           H.file;
-          conv = H.line_col_to_pos_pattern str;
-          extra = (input_kind, Sh);
+          conv = converters.linecol_to_bytepos_fun;
+          extra =
+            {
+              input_kind;
+              shell = Sh;
+              text = str;
+              converters;
+            };
         }
       in
       source_file env cst)
@@ -1520,11 +1780,12 @@ let parse_docker_or_bash_pattern str =
   let dockerfile_res = { dockerfile_res with program = any_opt } in
   if dockerfile_res.errors =*= [] then dockerfile_res
   else
-    let bash_res = Parse_bash_tree_sitter.parse_pattern str in
-    let any_opt =
-      match bash_res.program with
-      | None -> None
-      | Some program -> Some (Bash_to_generic.any program)
-    in
-    if bash_res.errors =*= [] then { bash_res with program = any_opt }
-    else dockerfile_res
+    let src = Bash_source.of_string ~file:(Fpath.v "<pattern>") str in
+    match parse_shell_pattern src with
+    | Some program ->
+        {
+          dockerfile_res with
+          program = Some (Bash_to_generic.any src program);
+          errors = [];
+        }
+    | None -> dockerfile_res

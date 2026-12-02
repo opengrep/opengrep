@@ -1,0 +1,10 @@
+if true; then
+cat <<EOT
+bye
+EOT
+fi
+if true; then
+cat <<EOT
+other
+EOT
+fi

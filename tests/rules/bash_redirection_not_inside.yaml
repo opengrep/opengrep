@@ -1,0 +1,8 @@
+rules:
+  - id: bash_redirection_not_inside
+    message: m
+    severity: INFO
+    languages: [bash]
+    patterns:
+      - pattern: curl $X
+      - pattern-not-inside: curl ... > /dev/null

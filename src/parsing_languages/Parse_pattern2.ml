@@ -42,6 +42,9 @@ let parse_pattern options lang str =
   | Lang.Scala ->
       let any = Parse_scala.any_of_string str in
       Scala_to_generic.any any
+  | Lang.Bash ->
+      let src, pattern = Parse_bash.parse_pattern str in
+      Bash_to_generic.any src pattern
   (* Use menhir and tree-sitter *)
   | Lang.Go ->
       let any = Parse_go.any_of_string str in
@@ -120,10 +123,6 @@ let parse_pattern options lang str =
       let any = Parse_json.any_of_string str in
       Json_to_generic.any any
   (* Tree-sitter only and use intermediate AST *)
-  | Lang.Bash ->
-      let res = Parse_bash_tree_sitter.parse_pattern str in
-      let program = extract_pattern_from_tree_sitter_result res in
-      Bash_to_generic.any program
   | Lang.Jsonnet ->
       let res = Parse_jsonnet_tree_sitter.parse_pattern str in
       let pattern = extract_pattern_from_tree_sitter_result res in

@@ -1,0 +1,14 @@
+--- begin input files ---
+bash-eval.yaml
+unclosed_brace.bash
+unterminated_quote.bash
+valid.bash
+--- end input files ---
+Initialized empty Git repository in <TMP>/<MASKED>/.git/
+[main (root-commit) <MASKED>] Add files
+ 4 files changed, 13 insertions(+)
+ create mode 100644 bash-eval.yaml
+ create mode 100644 unclosed_brace.bash
+ create mode 100644 unterminated_quote.bash
+ create mode 100644 valid.bash
+{"version":"<MASKED>","results":[{"check_id":"eval","path":"unclosed_brace.bash","start":{"line":2,"col":1,"offset":8},"end":{"line":2,"col":7,"offset":14},"extra":{"metavars":{},"message":"eval","metadata":{},"severity":"INFO","fingerprint":"5718a2d4414cc134a250ff1aa807dfba3c6e5cc4314e2914fa8ced003b54a33122baccb972348f95668398d6c6c194261b83f0b94bb336dff6d33b4b08aa122e_0","lines":"eval c","is_ignored":false,"validation_state":"NO_VALIDATOR","engine_kind":"Opengrep"}},{"check_id":"eval","path":"valid.bash","start":{"line":2,"col":3,"offset":10},"end":{"line":2,"col":9,"offset":16},"extra":{"metavars":{},"message":"eval","metadata":{},"severity":"INFO","fingerprint":"652b2f3afa02181b346b17a7e2c8a1b6d2882bb0926256aafaf1f54d57ee33ad802783c71fe40b075f2924a2b13c9aa249de37ed4f7da0b92f121e73177288f4_0","lines":"  eval c","is_ignored":false,"validation_state":"NO_VALIDATOR","engine_kind":"Opengrep"}}],"errors":[{"code":3,"level":"warn","type":["PartialParsing",[{"path":"unterminated_quote.bash","start":{"line":1,"col":6,"offset":5},"end":{"line":1,"col":10,"offset":9}}]],"message":"Syntax error at line unterminated_quote.bash:1:\n reached EOF without closing quote `\"`","path":"unterminated_quote.bash","spans":[{"file":"unterminated_quote.bash","start":{"line":1,"col":6,"offset":5},"end":{"line":1,"col":10,"offset":9}}]},{"code":3,"level":"warn","type":["PartialParsing",[{"path":"unclosed_brace.bash","start":{"line":1,"col":7,"offset":6},"end":{"line":1,"col":8,"offset":7}}]],"message":"Syntax error at line unclosed_brace.bash:1:\n reached EOF without matching `{` with `}`","path":"unclosed_brace.bash","spans":[{"file":"unclosed_brace.bash","start":{"line":1,"col":7,"offset":6},"end":{"line":1,"col":8,"offset":7}}]}],"paths":{"scanned":["unclosed_brace.bash","unterminated_quote.bash","valid.bash"]},"interfile_languages_used":[],"skipped_rules":[]}

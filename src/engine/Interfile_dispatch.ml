@@ -31,7 +31,7 @@ let timed (name : string) (f : unit -> 'a) : 'a =
   res
 
 let parse_file (lang : Lang.t) (file : Fpath.t)
-    : G.program * Tok.location list =
+    : G.program * Parsing_error.skipped list =
   let { Parsing_result2.ast; skipped_tokens; _ } =
     Parse_target.parse_and_resolve_name lang file
   in
@@ -1599,7 +1599,7 @@ let findings_of_rules (caps : < Cap.fork >) ~(ncores : int)
    parsed here, and the files whose parse raised, each with its error. *)
 type parsed_batch =
   Lang.t * (Fpath.t, G.program) Hashtbl.t
-  * (Fpath.t * Tok.location list) list * (Fpath.t * E.t) list
+  * (Fpath.t * Parsing_error.skipped list) list * (Fpath.t * E.t) list
 
 (* Reuse a [resolved] projidx AST when present (it carries the cross-file
    [id_callee_definition] stamps); otherwise fresh-parse. A failure is
@@ -1610,7 +1610,7 @@ let parse_file_batch
   let tbl = Hashtbl.create (List.length files) in
   let skipped_tokens, failures =
     List.fold_left
-      (fun ((skipped : (Fpath.t * Tok.location list) list),
+      (fun ((skipped : (Fpath.t * Parsing_error.skipped list) list),
             (failures : (Fpath.t * E.t) list)) (file : Fpath.t) ->
         let key = Fpath.to_string (Fpath.normalize file) in
         match Hashtbl.find_opt resolved key with
@@ -1642,7 +1642,7 @@ let batch_asts (batches : parsed_batch list)
   List_.map (fun ((lang, tbl, _, _) : parsed_batch) -> (lang, tbl)) batches
 
 let batch_skipped_tokens (batches : parsed_batch list)
-    : (Fpath.t * Tok.location list) list =
+    : (Fpath.t * Parsing_error.skipped list) list =
   List.concat_map
     (fun ((_, _, skipped_tokens, _) : parsed_batch) -> skipped_tokens)
     batches
@@ -1766,7 +1766,7 @@ let build_rule_states
     ~(scanning_roots : Scanning_root.directory list)
     ~(xconf : Match_env.xconfig)
     : rule_state list * Xlang.t list * E.t list
-      * (Fpath.t -> Tok.location list) =
+      * (Fpath.t -> Parsing_error.skipped list) =
   let lang_rules = interfile_taint_rules_by_lang valid_rules in
   match lang_rules with
   | [] -> ([], [], [], fun (_ : Fpath.t) -> [])
@@ -1806,7 +1806,7 @@ let build_rule_states
           (Hashtbl.length targets_by_root));
   (* Abs-path keys are globally unique, so merging across roots is safe. *)
   let projidx_asts : (string, G.program) Hashtbl.t = Hashtbl.create 1024 in
-  let skipped_tokens_by_file : (string, Tok.location list) Hashtbl.t =
+  let skipped_tokens_by_file : (string, Parsing_error.skipped list) Hashtbl.t =
     Hashtbl.create 16
   in
   (* Per language: the context (when the build is usable) and the build's
@@ -2035,23 +2035,29 @@ let build_rule_states
     parsed @ failed
   in
   List.iter
-    (fun ((file : Fpath.t), (locs : Tok.location list)) ->
+    (fun ((file : Fpath.t), (locs : Parsing_error.skipped list)) ->
       Hashtbl.replace skipped_tokens_by_file
         (Fpath.to_string (Fpath.normalize file)) locs)
     (batch_skipped_tokens parsed_target_batches);
-  let skipped_tokens_by_target : Tok.location list FpathMap.t =
+  let skipped_tokens_by_target : Parsing_error.skipped list FpathMap.t =
     FpathMap.fold
       (fun (canon : Fpath.t) ({ path; _ } : path_with_root)
-           (acc : Tok.location list FpathMap.t) ->
+           (acc : Parsing_error.skipped list FpathMap.t) ->
         match Hashtbl.find_opt skipped_tokens_by_file (Fpath.to_string canon) with
         | None -> acc
         | Some locs ->
             FpathMap.add path
-              (List_.map (rebase_loc (fun (_ : Fpath.t) -> Some path)) locs)
+              (List_.map
+                 (fun (skipped : Parsing_error.skipped) ->
+                   {
+                     skipped with
+                     loc = rebase_loc (fun (_ : Fpath.t) -> Some path) skipped.loc;
+                   })
+                 locs)
               acc)
       target_root_map FpathMap.empty
   in
-  let skipped_tokens_of_target (path : Fpath.t) : Tok.location list =
+  let skipped_tokens_of_target (path : Fpath.t) : Parsing_error.skipped list =
     match FpathMap.find_opt path skipped_tokens_by_target with
     | Some locs -> locs
     | None -> []

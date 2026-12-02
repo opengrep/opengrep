@@ -10,7 +10,7 @@ type error = Tree_sitter_error of Err.t
 type t = {
   ast : AST_generic.program;
   errors : error list;
-  skipped_tokens : Tok.location list;
+  skipped_tokens : Parsing_error.skipped list;
   inserted_tokens : Tok.location list;
   tolerated_errors : error list;
   stat : Parsing_stat.t;
@@ -51,6 +51,12 @@ let locs_of_tree_sitter_errors errs =
 let partial ast stat tree_sitter_errors =
   let skipped_tokens, inserted_tokens =
     locs_of_tree_sitter_errors tree_sitter_errors
+  in
+  let skipped_tokens =
+    List_.map
+      (fun (loc : Tok.location) : Parsing_error.skipped ->
+        { loc; message = None })
+      skipped_tokens
   in
   let errors = List_.map (fun x -> Tree_sitter_error x) tree_sitter_errors in
   { ast; errors; skipped_tokens; inserted_tokens; tolerated_errors = []; stat }

@@ -1,0 +1,13 @@
+# Targets filter_irrelevant_rules.
+#
+# The expansion of '@' that 'for x;' iterates over is not in the source:
+# the prefilter must not require it.
+rules:
+  - id: bash-positional
+    pattern: |
+      for x; do
+        foo
+      done
+    languages: [bash]
+    message: a loop over the positional parameters
+    severity: INFO

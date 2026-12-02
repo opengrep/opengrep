@@ -4,12 +4,12 @@
  (wrapped false)
  (libraries
    commons
-   lib_parsing
+   lib_parsing lib_parsing_tree_sitter
    parser_dockerfile.ast
    tree-sitter-lang.dockerfile
-   parser_bash.tree_sitter
+   parser_bash.parser
    ast_generic; TODO why not return AST_dockerfile?
-   parser_bash.ast_generic
+   parser_bash.parser_generic
    parser_dockerfile.ast_generic
  )
  (preprocess (pps ppx_deriving.show))

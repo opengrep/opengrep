@@ -278,7 +278,9 @@ let get_nested_metavar_pattern_bindings get_nested_formula_matches env r mvar
                                * created. *)
                               let skipped_tokens =
                                 skipped_tokens
-                                |> List_.map (fun tok -> revert_loc tok)
+                                |> List_.map
+                                     (fun (skipped : Parsing_error.skipped) ->
+                                       { skipped with loc = revert_loc skipped.loc })
                               in
                               if skipped_tokens <> [] then
                                 Log.warn (fun m ->

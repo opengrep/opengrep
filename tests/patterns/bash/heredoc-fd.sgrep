@@ -1,0 +1,3 @@
+cat 3<<EOF
+hello
+EOF

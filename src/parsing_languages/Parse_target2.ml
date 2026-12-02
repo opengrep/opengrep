@@ -44,6 +44,41 @@ let aspnet_handler_text (file : Fpath.t) : string option =
     Some (Aspnet_directive.blank_header (UFile.read_file file))
   else None
 
+(* The errors of the shell parser in a parsing result: each is an error and
+   a skipped region with its text, in the order of the input, and the lines
+   of the errors that start no other skipped region count as lines with an
+   error. *)
+let add_shell_errors (file : Fpath.t) (errors : Parse_bash.error list)
+    (res : Parsing_result2.t) : Parsing_result2.t =
+  match errors with
+  | [] -> res
+  | _ :: _ ->
+      let line (skipped : Parsing_error.skipped) : int = skipped.loc.pos.line in
+      let counted = List_.map line res.skipped_tokens in
+      res.stat.error_line_count <-
+        res.stat.error_line_count
+        + (List_.map line errors
+          |> List.filter (fun (l : int) ->
+                 not (List.exists (Int.equal l) counted))
+          |> List.sort_uniq Int.compare |> List.length);
+      {
+        res with
+        errors =
+          res.errors
+          @ List.filter_map
+              (fun (err : Parse_bash.error) ->
+                Option.map
+                  (fun (msg : string) ->
+                    Parsing_result2.Other_error (file, msg, err.loc.pos))
+                  err.message)
+              errors;
+        skipped_tokens =
+          List.stable_sort
+            (fun (a : Parsing_error.skipped) (b : Parsing_error.skipped) ->
+              Int.compare a.loc.pos.bytepos b.loc.pos.bytepos)
+            (res.skipped_tokens @ errors);
+      }
+
 (*****************************************************************************)
 (* Entry point *)
 (*****************************************************************************)
@@ -56,6 +91,19 @@ let just_parse_with_lang lang file : Parsing_result2.t =
       run file
         [ Pfff (throw_tokens Parse_scala.parse) ]
         Scala_to_generic.program
+  (* Neither pfff nor tree-sitter: the partial program and its errors, whose
+     locations are reported as skipped tokens like those of tree-sitter. *)
+  | Lang.Bash ->
+      let src, program, errors = Parse_bash.parse file in
+      add_shell_errors file errors
+        {
+          ast = Bash_to_generic.program src program;
+          errors = [];
+          skipped_tokens = [];
+          inserted_tokens = [];
+          tolerated_errors = [];
+          stat = Parsing_stat.correct_stat !!file;
+        }
   | Lang.Yaml ->
       {
         ast =
@@ -155,14 +203,17 @@ let just_parse_with_lang lang file : Parsing_result2.t =
         ]
         Python_to_generic.program
   (* Tree-sitter only *)
-  | Lang.Bash ->
-      run file
-        [ TreeSitter Parse_bash_tree_sitter.parse ]
-        Bash_to_generic.program
+  (* The shell programs of the instructions are parsed during the
+     conversion of the tree-sitter syntax tree, and their errors are
+     added to those of tree-sitter. *)
   | Lang.Dockerfile ->
-      run file
-        [ TreeSitter Parse_dockerfile_tree_sitter.parse ]
-        Dockerfile_to_generic.program
+      let parsed, shell_errors = Parse_dockerfile_tree_sitter.parse file in
+      let res =
+        run file
+          [ TreeSitter (fun (_ : Fpath.t) -> parsed) ]
+          Dockerfile_to_generic.program
+      in
+      add_shell_errors file shell_errors res
   | Lang.Jsonnet ->
       run file
         [ TreeSitter Parse_jsonnet_tree_sitter.parse ]

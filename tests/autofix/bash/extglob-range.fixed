@@ -1,0 +1,2 @@
+rm -i DONE
+rm !(other)
