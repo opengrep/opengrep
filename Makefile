@@ -179,6 +179,13 @@ core-test:
 build-core-test:
 	dune build $(BUILD_DEFAULT)/src/tests/test.exe
 
+# Builds the shell parser in languages/bash/parser and its conversion to the
+# generic AST in languages/bash/generic, and runs their tests.
+.PHONY: bash-parser-test
+bash-parser-test:
+	dune build @languages/bash/parser/all @languages/bash/generic/all
+	dune runtest -f --no-buffer languages/bash/parser languages/bash/generic
+
 ###############################################################################
 # External dependencies installation targets
 ###############################################################################

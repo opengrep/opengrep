@@ -1,0 +1,13 @@
+(library
+ (public_name parser_bash.parser)
+ (name parser_bash_parser)
+ (wrapped false)
+ (libraries
+   commons
+   lib_parsing
+   ast_generic
+   uucp
+ )
+ (inline_tests)
+ (preprocess (pps ppx_deriving.show ppx_deriving.eq ppx_inline_test))
+)
