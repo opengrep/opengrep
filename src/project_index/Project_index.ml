@@ -1120,7 +1120,7 @@ let run_pipeline (caps : < Cap.fork >)
     ~(lang : Lang.t) ~(project_root : Fpath.t) ~(ncores : int)
     ~(includes : string list) ~(excludes : string list) ()
   : entry list * Call_graph.G.t * int * int * file_info list
-    * (Fpath.t * Tok.location list) list * Core_error.t list =
+    * (Fpath.t * Parsing_error.skipped list) list * Core_error.t list =
   let cfg = Index_lang_rules.for_lang lang in
   (* Absolutize paths: interface dispatch's [family_key] needs consistent
      directory prefixes. *)
@@ -1315,7 +1315,7 @@ let collect_resolved (caps : < Cap.fork >)
     ~(lang : Lang.t) ~(project_root : Fpath.t) ~(ncores : int)
     ~(includes : string list) ~(excludes : string list) ()
   : Call_graph.G.t * (string, G.program) Hashtbl.t
-    * (string, Tok.location list) Hashtbl.t * Core_error.t list =
+    * (string, Parsing_error.skipped list) Hashtbl.t * Core_error.t list =
   let project_root_abs = project_root_abs_of project_root in
   let absnorm (file : Fpath.t) : string =
     fst (Fpath_.absolutify ~cwd:project_root_abs file) |> Fpath.to_string
@@ -1330,7 +1330,7 @@ let collect_resolved (caps : < Cap.fork >)
     Hashtbl.replace tbl (absnorm fi.fi_file) fi.fi_ast)
     all_files;
   let skipped_tokens_tbl = Hashtbl.create (List.length all_skipped_tokens) in
-  List.iter (fun ((file : Fpath.t), (locs : Tok.location list)) ->
+  List.iter (fun ((file : Fpath.t), (locs : Parsing_error.skipped list)) ->
     Hashtbl.replace skipped_tokens_tbl (absnorm file) locs)
     all_skipped_tokens;
   (graph, tbl, skipped_tokens_tbl, failures)

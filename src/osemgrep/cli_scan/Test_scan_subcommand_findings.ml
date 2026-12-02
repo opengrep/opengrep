@@ -256,6 +256,13 @@ let tests (caps : < Scan_subcommand.caps >) =
         ~normalize:normalise
         (json_findings caps ~rule:"rules/taint.yaml"
            ~targets:[ "targets/taint/taint_branches.py" ]);
+      (* A word of a RUN command continued on the next line: Docker
+         removes the continuation, and the finding and the binding of $X
+         end after 'ij' on line 3. *)
+      t "findings: a Dockerfile word continued on the next line"
+        ~checked_output:(Testo.stdout ()) ~normalize:normalise
+        (json_findings caps ~rule:"rules/dockerfile-continued-word.yaml"
+           ~targets:[ "targets/dockerfile/continued-word.dockerfile" ]);
       (* Two files with twenty matches each, one of them ignored by a
          nosemgrep comment: the lines of each finding are those of its own
          file, in the order of the findings. *)
@@ -430,9 +437,11 @@ let tests (caps : < Scan_subcommand.caps >) =
              [
                "targets/metavariable_propagation/metavariable-comparison-propagation.py";
              ]);
-      (* The content of the metavariable does not parse as Bash. The scan
-         reports it and --strict, which the Python harness always passes,
-         turns the warning into a fatal exit.
+      (* The content of the metavariable in the second step does not parse
+         as Bash. The scan reports the syntax error at its position and
+         --strict, which the Python harness always passes, turns the warning
+         into the exit code of invalid target code, as for a target that
+         does not parse.
          python: test1 of test_metavariable_pattern.py *)
       t "findings: metavariable-pattern on content that does not parse"
         ~checked_output:(Testo.stdout ()) ~normalize:normalise
@@ -440,7 +449,7 @@ let tests (caps : < Scan_subcommand.caps >) =
            ~rule:"rules/metavariable-pattern/test1.json"
            ~targets:[ "targets/metavariable-pattern/test1.yml" ]
            ~extra_args:[ "--strict"; "test1.yml" ]
-           ~check:Exit_code.Check.fatal);
+           ~check:Exit_code.Check.invalid_code);
       (* A metavariable-pattern whose inner language differs from the outer
          one. python: test2 of test_metavariable_pattern.py *)
       t "findings: metavariable-pattern in another language"
@@ -590,6 +599,31 @@ let tests (caps : < Scan_subcommand.caps >) =
          differs from the Python wrapper: the skipped path also carries a
          "details" field with the unexpected text
          python: test_file_parser__failure__error_messages, invalid_go.go *)
+      (* Bash targets with an unclosed construct: each partial-parsing
+         warning is at the opening token, with the parser's text, and the
+         statements that parse are scanned. The third target parses. *)
+      t "findings: bash targets with unclosed constructs"
+        ~checked_output:(Testo.stdout ()) ~normalize:normalise
+        (json_findings caps ~rule:"rules/bash-eval.yaml"
+           ~targets:
+             [
+               "targets/bad/unclosed_brace.bash";
+               "targets/bad/unterminated_quote.bash";
+               "targets/bad/valid.bash";
+             ]);
+      (* A Dockerfile whose shell program has an unterminated quote: the
+         partial-parsing warning is at the quote, with the text of the
+         shell parser, and the other instructions are scanned. *)
+      t "findings: a Dockerfile shell program with an unterminated quote"
+        ~checked_output:(Testo.stdout ()) ~normalize:normalise
+        (json_findings caps ~rule:"rules/dockerfile-eval.yaml"
+           ~targets:[ "targets/bad/unterminated_quote.dockerfile" ]);
+      (* The value of a metavariable bound to a bash word is the text of
+         the word, quotes and expansions included. *)
+      t "findings: the metavariables of bash words have the text of the words"
+        ~checked_output:(Testo.stdout ()) ~normalize:normalise
+        (json_findings caps ~rule:"rules/bash-echo.yaml"
+           ~targets:[ "targets/bash-words.bash" ]);
       t "findings: a Go target that does not parse"
         ~checked_output:(Testo.stdout ()) ~normalize:normalise
         (run_scan caps ~format_args:[ "--json" ] ~rule:"rules/eqeq-basic.yaml"

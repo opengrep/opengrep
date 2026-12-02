@@ -47,9 +47,15 @@ class ['self] extract_strings_and_mvars_visitor =
     object (_self : 'self)
       inherit ['self] AST_generic.iter_no_id_info as super
 
-      method! visit_ident (strings, mvars, lang as _env) (str, _tok) =
+      method! visit_ident (strings, mvars, lang as _env) (str, tok) =
         match () with
         | _ when Mvar.is_metavar_name str -> Stack_.push str mvars
+        (* An identifier with a fake token, which a converter synthesises,
+           as the '@' that Bash's 'for x;' iterates over, is not in the
+           source of the pattern, nor of the targets it matches. It is the
+           structural form of the identifiers that is_special_identifier
+           lists by text. *)
+        | _ when Tok.is_fake tok -> ()
         | _ when not (Pattern.is_special_identifier ?lang str) ->
             Stack_.push str strings
         | _ -> ()

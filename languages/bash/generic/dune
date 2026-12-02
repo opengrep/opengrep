@@ -1,13 +1,13 @@
 (library
- (public_name parser_bash.ast_generic)
- (name parser_bash_ast_generic)
+ (public_name parser_bash.parser_generic)
+ (name parser_bash_parser_generic)
  (wrapped false)
  (libraries
    commons
    lib_parsing
-   parser_bash.ast
-   tree-sitter-lang.bash
+   parser_bash.parser
    ast_generic
  )
- (preprocess (pps ppx_deriving.show))
+ (inline_tests)
+ (preprocess (pps ppx_deriving.show ppx_inline_test))
 )

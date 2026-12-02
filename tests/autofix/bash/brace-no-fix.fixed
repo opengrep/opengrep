@@ -1,0 +1,3 @@
+chmod 700 a
+chmod 777 {a,b}
+chmod 700 a

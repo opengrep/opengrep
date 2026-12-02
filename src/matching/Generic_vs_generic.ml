@@ -881,19 +881,14 @@ and m_expr ?(is_root = false) ?(arguments_have_changed = true) a b =
   in
   match (a.G.e, b.G.e) with
   (* the order of the matches matters! take care! *)
+  (* the words of a shell brace expansion that a word list does not list,
+   * which only an ellipsis of the list matches (see m_arguments) *)
+  | _, B.OtherExpr ((kind, _), []) when String.equal kind H.shell_brace_gap_kind
+    ->
+      fail ()
   (* alias: match on the expr inside *)
   | G.Alias (_alias, a1), _ -> m_expr a1 b
   | _, B.Alias (_alias, b1) -> m_expr a b1
-  (* equivalence: an expansion with an operator, as Bash's '${x:-d}', reads
-   * its variable, which a pattern without an operator matches *)
-  | _, B.OtherExpr ((kind, _), [ B.E b1 ])
-    when String.equal kind H.shell_expansion_with_operator
-         &&
-         match a.G.e with
-         | G.OtherExpr ((pattern_kind, _), _) ->
-             not (String.equal pattern_kind H.shell_expansion_with_operator)
-         | _ -> true ->
-      m_expr a b1
   (* equivalence: user-defined equivalence! *)
   | G.DisjExpr (a1, a2), _b -> m_expr a1 b >||> m_expr a2 b
   | G.LocalImportAll (a0, a1, a2), B.LocalImportAll (b0, b1, b2) ->
@@ -1061,6 +1056,13 @@ and m_expr ?(is_root = false) ?(arguments_have_changed = true) a b =
   (* metavar: typed! *)
   | G.TypedMetavar ((str, tok), _, t), _b when Mvar.is_metavar_name str ->
       with_lang (fun lang -> m_compatible_type lang (str, tok) t b)
+  (* equivalence: a pattern without redirections matches the command that
+   * the redirections of a shell command wrap, as in m_stmt;
+   * after the disjunctions, which see through it alternative by
+   * alternative, and the metavariables, which bind the wrapper *)
+  | _, B.StmtExpr { s = B.OtherStmtWithStmt (B.OSWS_Redirection, _, b1); _ }
+    when not (H.is_redirection_expr a) ->
+      m_expr a (G.stmt_to_expr b1)
   (* dots: should be patterned-match before in arguments, or statements,
    * but this is useful for keyword parameters, as in f(..., foo=..., ...)
    *)
@@ -1075,6 +1077,14 @@ and m_expr ?(is_root = false) ?(arguments_have_changed = true) a b =
       B.Call ({ e = B.IdSpecial (B.Op B.Minus, _); _ }, (_, [ B.Arg argb ], _))
     ) ->
       m_expr (G.L (G.Int (Parsed_int.neg int_lit)) |> G.e) argb
+  (* equivalence: a string pattern matches the shell word of its text that
+   * is a pattern of filename expansion, as "a?b=1" matches a?b=1: a pattern
+   * that matches no file is that word, when nullglob is off; a glob pattern
+   * matches only such a word. A '~' that starts a word is always expanded:
+   * a string does not match it. *)
+  | G.L (G.String _), B.OtherExpr ((kind, _), [ B.E b1 ])
+    when String.equal kind H.shell_glob_kind ->
+      m_expr a b1
   (* must be before constant propagation case below *)
   | G.L a1, B.L b1 -> m_literal a1 b1
   (* equivalence: constant propagation and evaluation!
@@ -1145,6 +1155,23 @@ and m_expr ?(is_root = false) ?(arguments_have_changed = true) a b =
   | ( G.Call ({ e = G.IdSpecial (G.Op aop, toka); _ }, aargs),
       B.Call ({ e = B.IdSpecial (B.Op bop, tokb); _ }, bargs) ) ->
       m_call_op aop toka aargs bop tokb bargs
+  (* equivalence: a shell command run by wrappers, as 'sudo rm -rf /' or
+   * 'exec cmd', matches a pattern of the command it runs, when the
+   * pattern starts with another word *)
+  | ( G.Call
+        ( a1,
+          ((_, G.Arg { e = G.L (G.String (_, (aname, _), _)); _ } :: _, _) as
+           a2) ),
+      B.Call (b1, ((lb, bargs, rb) as b2)) )
+    when match
+           (H.shell_construct_of_callee a1, H.shell_construct_of_callee b1)
+         with
+         | Some H.Command, Some H.Command -> true
+         | _ -> false -> (
+      match shell_unwrapped_command aname bargs with
+      | Some bargs ->
+          partial_target (m_expr a (B.Call (b1, (lb, bargs, rb)) |> B.e))
+      | None -> m_expr a1 b1 >>= fun () -> m_arguments a2 b2)
   (* boilerplate *)
   | G.Call (a1, a2), B.Call (b1, b2) ->
       m_expr a1 b1 >>= fun () -> m_arguments a2 b2
@@ -1633,11 +1660,16 @@ and m_container_operator a b =
       fail ()
 
 and m_container_ordered_elements a b =
-  m_list_with_dots m_expr
-    (function
-      | { e = G.Ellipsis _; _ } -> true
-      | _ -> false)
-    ~less_is_ok:false (* empty list can not match non-empty list *) a b
+  let elements a b =
+    m_list_with_dots m_expr
+      (function
+        | { e = G.Ellipsis _; _ } -> true
+        | _ -> false)
+      ~less_is_ok:false (* empty list can not match non-empty list *) a b
+  in
+  match brace_word_expansion a b with
+  | None -> elements a b
+  | Some words -> partial_target (elements a words)
 
 (* Poor's man typechecker. Note that some of the typing work is also
  * done in Naming_AST.get_resolved_type() (or in deepSemgrep in
@@ -1835,7 +1867,83 @@ and m_xml_body a b =
 and m_arguments a b =
   Trace_matching.(if on then print_arguments_pair a b);
   match (a, b) with
-  | a, b -> m_bracket m_list__m_argument a b
+  | (la, aargs, ra), (lb, bargs, rb) -> (
+      let positional (args : G.argument list) : G.expr list =
+        H.shell_arguments_of_call args
+      in
+      match brace_word_expansion (positional aargs) (positional bargs) with
+      | None -> m_bracket m_list__m_argument a b
+      | Some words ->
+          let options =
+            List.filter
+              (fun (arg : B.argument) ->
+                match arg with
+                | B.Arg _ -> false
+                | B.ArgKwd _
+                | B.ArgKwdOptional _
+                | B.ArgType _
+                | B.OtherArg _ ->
+                    true)
+              bargs
+          in
+          partial_target
+            (m_bracket m_list__m_argument (la, aargs, ra)
+               ( lb,
+                 List.map (fun (w : B.expr) -> B.Arg w) words @ options,
+                 rb )))
+
+(* The arguments of the command that a shell command of arguments [args]
+ * runs through wrappers (H.shell_wrapper_length), when it has wrappers and
+ * the pattern's command [name] is not the first of them *)
+and shell_unwrapped_command (name : string) (args : B.argument list) :
+    B.argument list option =
+  let words = H.shell_arguments_of_call args in
+  let literal (e : B.expr) : string option =
+    match e.e with
+    | B.L (B.String (_, (text, _), _)) -> Some text
+    | _ -> None
+  in
+  match (H.shell_wrapper_length (List_.map literal words), words) with
+  | 0, _ -> None
+  | _, first :: _ when Option.equal String.equal (literal first) (Some name) ->
+      None
+  | wrapped, _ ->
+      (* the positional arguments after the wrappers, and the others *)
+      let _, args =
+        List.fold_left
+          (fun ((skipped, acc) : int * B.argument list) (arg : B.argument) ->
+            match arg with
+            | B.Arg _ when skipped < wrapped -> (skipped + 1, acc)
+            | _ -> (skipped, arg :: acc))
+          (0, []) args
+      in
+      Some (List.rev args)
+
+(* equivalence: the words of a shell command, an array or a 'for' with brace
+ * expansions are the words that bash passes, as '/a /b' for '/{a,b}', unless
+ * the pattern has brace words, which it matches by form. A pattern of k
+ * elements other than ellipses matches k of the words at most, which
+ * bounds the words that H.shell_word_list_expansion lists. *)
+and brace_word_expansion (pattern : G.expr list) (target : B.expr list) :
+    B.expr list option =
+  if List.exists H.shell_list_element_with_braces pattern then None
+  else
+    let budget =
+      List.length
+        (List.filter
+           (fun (e : G.expr) ->
+             match e.e with
+             | G.Ellipsis _ -> false
+             | G.N (G.Id ((s, _), _)) -> not (Mvar.is_metavar_ellipsis s)
+             | _ -> true)
+           pattern)
+    in
+    H.shell_word_list_expansion budget target
+
+(* A matcher that covers part of the node it matches, which an autofix of
+ * its matches cannot rewrite *)
+and partial_target (matcher : tin -> tout) : tin -> tout =
+ fun tin -> matcher { tin with partial_target = true }
 
 (* less: factorize in m_list_with_dots? but also has unordered for kwd args *)
 and m_list__m_argument (xsa : G.argument list) (xsb : G.argument list) =
@@ -1903,24 +2011,28 @@ and m_list__m_argument (xsa : G.argument list) (xsb : G.argument list) =
         in
         aux candidates
       else
-        try
-          let before, there, after =
-            xsb
-            |> Common2.split_when (function
+        (* the arguments of the key, of which a shell command may have
+         * several, as the redirections '<<A <<B' *)
+        let candidates =
+          all_elem_and_rest_of_list xsb
+          |> List.filter (fun ((b, _) : G.argument * G.argument list Lazy.t) ->
+                 match b with
                  | G.ArgKwd ((s2, _), _)
-                 | G.ArgKwdOptional ((s2, _), _)
-                   when s = s2 ->
-                     true
+                 | G.ArgKwdOptional ((s2, _), _) ->
+                     String.equal s s2
                  | _ -> false)
-          in
-          match there with
-          | G.ArgKwd (idb, eb)
-          | G.ArgKwdOptional (idb, eb) ->
-              m_ident ida idb >>= fun () ->
-              m_expr ea eb >>= fun () -> m_list__m_argument xsa (before @ after)
-          | _ -> raise Impossible
-        with
-        | Not_found -> fail ())
+        in
+        let rec aux xs =
+          match xs with
+          | [] -> fail ()
+          | ((G.ArgKwd (idb, eb) | G.ArgKwdOptional (idb, eb)), xsb) :: xs ->
+              (m_ident ida idb >>= fun () ->
+               m_expr ea eb >>= fun () ->
+               m_list__m_argument xsa (lazy_rest_of_list xsb))
+              >||> aux xs
+          | _ :: xs -> aux xs
+        in
+        aux candidates)
   (* the general case *)
   | xa :: aas, xb :: bbs ->
       m_argument xa xb >>= fun () -> m_list__m_argument aas bbs
@@ -2758,6 +2870,13 @@ and m_stmt a b =
       | _ -> fail ())
   (* dots: '...' can to match any statememt *)
   | G.ExprStmt ({ e = G.Ellipsis _i; _ }, _), _b -> return ()
+  (* equivalence: a pattern without redirections matches the statement
+   * that the redirections of a shell command wrap; a deep ellipsis sees
+   * the wrapped statement, as on a statement that the matching visitor
+   * reaches *)
+  | _, B.OtherStmtWithStmt (B.OSWS_Redirection, _, b1)
+    when not (H.is_redirection_stmt a) ->
+      m_stmt a b1
   (* deep ellipsis as a statement should match any exprs in stmt *)
   | G.ExprStmt ({ e = G.DeepEllipsis (_, a, _); _ }, _), b ->
       let no_match _ _ = fail () in
@@ -2890,9 +3009,44 @@ and m_stmt a b =
       m_tok asc bsc
   | G.OtherStmt (a1, a2), B.OtherStmt (b1, b2) ->
       m_other_stmt_operator a1 b1 >>= fun () -> (m_list m_any) a2 b2
-  | G.OtherStmtWithStmt (a1, a2, a3), B.OtherStmtWithStmt (b1, b2, b3) ->
-      m_other_stmt_with_stmt_operator a1 b1 >>= fun () ->
-      m_list m_any a2 b2 >>= fun () -> m_stmt a3 b3
+  | G.OtherStmtWithStmt (a1, a2, a3), B.OtherStmtWithStmt (b1, b2, b3) -> (
+      match (a1, a3.s, b1, b3.s) with
+      (* a subshell of one command, as '$(cmd)', matches a subshell of one
+       * command, possibly redirected, at the root of the command:
+       * '$(curl $U)' is not '$(curl x | sh)' *)
+      | ( G.OSWS_Subshell,
+          G.Block (_, [ { s = G.ExprStmt (a_cmd, _); _ } ], _),
+          B.OSWS_Subshell,
+          B.Block
+            ( _,
+              [
+                ( { s = B.ExprStmt (b_cmd, _); _ }
+                | {
+                    s =
+                      B.OtherStmtWithStmt
+                        (B.OSWS_Redirection, _, { s = B.ExprStmt (b_cmd, _); _ });
+                    _;
+                  } );
+              ],
+              _ ) ) ->
+          m_expr_root a_cmd b_cmd
+      (* a Dockerfile program matches a program that contains its
+       * statements, as a block of statements matches the statements of a
+       * block: 'RUN curl $U | sh' matches 'RUN apt-get update; curl x | sh',
+       * with the range of the instruction and no autofix *)
+      | ( G.OSWS_Shell_program,
+          G.Block (l, a_stmts, r),
+          B.OSWS_Shell_program,
+          B.Block _ ) ->
+          let dots = G.ExprStmt (G.Ellipsis (G.fake "...") |> G.e, G.sc) |> G.s in
+          m_list m_any a2 b2 >>= fun () ->
+          m_stmt a3 b3
+          >!> fun () ->
+          partial_target
+            (m_stmt (G.Block (l, (dots :: a_stmts) @ [ dots ], r) |> G.s) b3)
+      | _ ->
+          m_other_stmt_with_stmt_operator a1 b1 >>= fun () ->
+          m_list m_any a2 b2 >>= fun () -> m_stmt a3 b3)
   | G.RawStmt a, B.RawStmt b -> m_raw_tree a b
   | G.WithUsingResource (a1, a2, a3), B.WithUsingResource (b1, b2, b3) ->
       m_tok a1 b1 >>= fun () ->
@@ -2980,6 +3134,10 @@ and m_multi_for_each a b =
 
 and m_block a b =
   match (a.s, b.s) with
+  (* see the equivalence for OSWS_Redirection in m_stmt *)
+  | _, B.OtherStmtWithStmt (B.OSWS_Redirection, _, b1)
+    when not (H.is_redirection_stmt a) ->
+      m_block a b1
   | G.Block _, B.Block _ -> m_stmt a b
   | G.Block (_, [ a_stmt ], _), _ -> m_stmt a_stmt b
   | _, B.Block (_, [ b_stmt ], _) -> m_stmt a b_stmt
@@ -3196,6 +3354,9 @@ and m_other_stmt_with_stmt_operator a b =
   | G.OSWS_Else_in_try, G.OSWS_Else_in_try
   | G.OSWS_Iterator, G.OSWS_Iterator
   | G.OSWS_SEH, G.OSWS_SEH
+  | G.OSWS_Redirection, G.OSWS_Redirection
+  | G.OSWS_Subshell, G.OSWS_Subshell
+  | G.OSWS_Shell_program, G.OSWS_Shell_program
   | G.OSWS_Todo, G.OSWS_Todo ->
       return ()
   | G.OSWS_Block a, G.OSWS_Block b -> m_todo_kind a b
@@ -3204,6 +3365,9 @@ and m_other_stmt_with_stmt_operator a b =
   | G.OSWS_Else_in_try, _
   | G.OSWS_Iterator, _
   | G.OSWS_SEH, _
+  | G.OSWS_Redirection, _
+  | G.OSWS_Subshell, _
+  | G.OSWS_Shell_program, _
   | G.OSWS_Todo, _ ->
       fail ()
 

@@ -1,0 +1,10 @@
+rules:
+  - id: shell-command-name
+    message: A function named !sh_cmd! in Clojure is an ordinary function
+    languages: [clojure]
+    severity: ERROR
+    mode: taint
+    pattern-sources:
+      - pattern: (source)
+    pattern-sinks:
+      - pattern: (sink $X)

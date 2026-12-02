@@ -1,0 +1,4 @@
+echo a > g &
+! echo b > g
+echo c > g
+echo d > h &

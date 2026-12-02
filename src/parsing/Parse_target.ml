@@ -36,14 +36,23 @@ module Log = Log_parsing.Log
 (*****************************************************************************)
 
 (* used by Match_search_mode and Match_tainting_mode *)
-let errors_from_skipped_tokens xs =
+(* One error for the skipped regions of a target, at the first one. Its
+   message is the parser's text for that region, or the text of the
+   region when the parser has none. *)
+let errors_from_skipped_tokens (xs : Parsing_error.skipped list) =
   match xs with
   | [] -> Core_error.ErrorSet.empty
   | x :: _ ->
-      let e = exn_of_loc x in
-      let err = E.exn_to_error ~file:x.Tok.pos.file e in
+      let err = E.exn_to_error ~file:x.loc.pos.file (exn_of_loc x.loc) in
+      let err =
+        match x.message with
+        | Some msg -> { err with msg }
+        | None -> err
+      in
       let locs =
-        xs |> List_.map Semgrep_output_utils.location_of_token_location
+        xs
+        |> List_.map (fun (x : Parsing_error.skipped) ->
+               Semgrep_output_utils.location_of_token_location x.loc)
       in
       Core_error.ErrorSet.singleton { err with typ = OutJ.PartialParsing locs }
 

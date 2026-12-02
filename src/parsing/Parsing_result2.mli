@@ -17,11 +17,12 @@ type error = Tree_sitter_error of Tree_sitter_run.Tree_sitter_error.t
  *)
 type t = {
   ast : AST_generic.program;
-  (* Partial-parsing errors tree-sitter was able to recover from: *)
+  (* Partial-parsing errors that the parser recovered from: *)
   errors : error list;
-  (* Tokens that were ignored by the tree-sitter parser, corresponding to
-     ERROR nodes. *)
-  skipped_tokens : Tok.location list;
+  (* The regions of the input that the parser skipped to recover from an
+     error, as the ERROR nodes of tree-sitter, with the parser's text for
+     the error when it gives one. *)
+  skipped_tokens : Parsing_error.skipped list;
   (* Empty tokens that were inserted by the tree-sitter parser,
      corresponding to MISSING nodes. *)
   inserted_tokens : Tok.location list;

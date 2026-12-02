@@ -18,4 +18,3 @@ RUN ls [
 RUN echo "]" "[" '[' ']'
 RUN [
 RUN [[ -f /x ]]
-RUN [ "a

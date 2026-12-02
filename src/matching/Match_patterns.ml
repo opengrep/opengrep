@@ -196,6 +196,8 @@ let match_rules_and_recurse
                         severity_override = None;
                         metadata_override = None;
                         sca_match = None;
+                        redirected_command_range_loc = None;
+                        partial_target = env.partial_target;
                         (* NOTE: the global rule fix and fix_regexp in rule_id
                          * will be applied _later_, in `Autofix.ml` *)
                         fix_text = None;
@@ -305,12 +307,37 @@ let get_facts_of_stmt stmt =
  * See also docs for {!check} in Match_pattern.mli.
  *)
 
+(* The range of the command of a matched shell command with its
+   redirections *)
+let redirected_command_range_loc (x : AST_generic.any) : PM.range_loc option =
+  Option.bind (AST_generic_helpers.redirected_command x)
+    (fun (inner : AST_generic.stmt) ->
+      AST_generic_helpers.range_of_any_opt (S inner))
+
 class ['self] check_visitor range_filter m_env has_as_metavariable
   mvar_context hook path mp_env track_enclosing_context expr_rules
   stmt_rules stmts_rules type_rules pattern_rules attribute_rules
   xml_attribute_rules fld_rules flds_rules partial_rules name_rules
   raw_rules
   =
+  (* The patterns tried on a shell command with its redirections: the
+     command they wrap is visited on its own, and the other patterns
+     match the wrapper only as they match that command, so that a match
+     is reported once, with the range of the command. *)
+  let redirection_expr_rules =
+    List.filter_map
+      (fun ((pattern : AST_generic.expr), rule) ->
+        AST_generic_helpers.redirection_expr_alternatives pattern
+        |> Option.map (fun (pattern : AST_generic.expr) -> (pattern, rule)))
+      expr_rules
+  in
+  let redirection_stmt_rules =
+    List.filter_map
+      (fun ((pattern : AST_generic.stmt), rule) ->
+        AST_generic_helpers.redirection_alternatives pattern
+        |> Option.map (fun (pattern : AST_generic.stmt) -> (pattern, rule)))
+      stmt_rules
+  in
   object (self : 'self)
     inherit [_] Matching_visitor.matching_visitor as super
 
@@ -327,6 +354,9 @@ class ['self] check_visitor range_filter m_env has_as_metavariable
 
     val expr_rules = expr_rules
     val stmt_rules = stmt_rules
+    val redirection_expr_rules = redirection_expr_rules
+    val redirection_stmt_rules = redirection_stmt_rules
+
     val stmts_rules = stmts_rules
     val type_rules = type_rules
     val pattern_rules = pattern_rules
@@ -344,7 +374,8 @@ class ['self] check_visitor range_filter m_env has_as_metavariable
       (* this could be quite slow ... we match many sgrep patterns
        * against an expression recursively
        *)
-      expr_rules
+      (if AST_generic_helpers.is_redirection_expr x then redirection_expr_rules
+       else expr_rules)
       |> List.iter (fun (pattern, rule) ->
              (* XXX: This code could be commuted partially outside of the iteration, no? *)
              match AST_generic_helpers.range_of_any_opt (E x) with (* [e_range] *)
@@ -388,6 +419,9 @@ class ['self] check_visitor range_filter m_env has_as_metavariable
                             severity_override = None;
                             metadata_override = None;
                             sca_match = None;
+                            redirected_command_range_loc =
+                              redirected_command_range_loc (E x);
+                            partial_target = env.partial_target;
                             fix_text = None;
                             facts = x.facts;
                           }
@@ -411,7 +445,8 @@ class ['self] check_visitor range_filter m_env has_as_metavariable
 
     (* mostly copy paste of expr code but with the _st functions *)
     method! visit_stmt env x =
-      stmt_rules
+      (if AST_generic_helpers.is_redirection_stmt x then redirection_stmt_rules
+       else stmt_rules)
       |> List.iter (fun (pattern, rule) ->
              let matches_with_env = match_st_st rule pattern x m_env in
              matches_with_env
@@ -449,6 +484,9 @@ class ['self] check_visitor range_filter m_env has_as_metavariable
                             severity_override = None;
                             metadata_override = None;
                             sca_match = None;
+                            redirected_command_range_loc =
+                              redirected_command_range_loc (S x);
+                            partial_target = env.partial_target;
                             fix_text = None;
                             facts;
                           }
@@ -494,6 +532,8 @@ class ['self] check_visitor range_filter m_env has_as_metavariable
                      severity_override = None;
                      metadata_override = None;
                      sca_match = None;
+                     redirected_command_range_loc = None;
+                        partial_target = env.partial_target;
                      fix_text = None;
                      facts = [];
                    }

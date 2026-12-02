@@ -1,0 +1,10 @@
+for i in 1; do
+cat <<EOT
+bye
+EOT
+done
+for i in 1; do
+cat <<EOT
+other
+EOT
+done

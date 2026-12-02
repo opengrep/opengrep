@@ -124,14 +124,18 @@ let run_conf (caps : < caps ; .. >) (conf : Show_CLI.conf) : Exit_code.t =
       UFormat.set_margin 120;
       let s = dump_any_to_format ~json:conf.json ~html:conf.html (AST_generic.Pr ast) in
       print s;
-      match (errors @ tolerated_errors, skipped_tokens @ inserted_tokens) with
+      let skipped_locs =
+        List_.map (fun (skipped : Parsing_error.skipped) -> skipped.loc)
+          skipped_tokens
+      in
+      match (errors @ tolerated_errors, skipped_locs @ inserted_tokens) with
       | [], [] -> Exit_code.ok ~__LOC__
       | _, _ ->
           Logs.err (fun m ->
               m "errors=%s\ntolerated errors=%s\nskipped=%s\ninserted=%s"
                 (Parsing_result2.format_errors errors)
                 (Parsing_result2.format_errors tolerated_errors)
-                (skipped_tokens
+                (skipped_locs
                 |> List_.map Tok.show_location
                 |> String.concat ", ")
                 (inserted_tokens

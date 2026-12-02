@@ -19,7 +19,7 @@ type t = {
   path : Target.path;
   xlang : Xlang.t;
   lazy_content : string lazy_t; (* TODO: Check concurrent usage; also below. *)
-  lazy_ast_and_errors : (AST_generic.program * Tok.location list) lazy_t;
+  lazy_ast_and_errors : (AST_generic.program * Parsing_error.skipped list) lazy_t;
   lazy_linecol : Pos.bytepos_linecol_converters lazy_t;
   project_root : Fpath.t option;
 }

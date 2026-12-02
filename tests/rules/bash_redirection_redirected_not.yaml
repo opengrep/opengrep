@@ -1,0 +1,8 @@
+rules:
+  - id: bash_redirection_redirected_not
+    message: m
+    severity: INFO
+    languages: [bash]
+    patterns:
+      - pattern: curl ... > $F
+      - pattern-not: curl c

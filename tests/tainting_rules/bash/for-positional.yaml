@@ -1,0 +1,10 @@
+rules:
+  - id: for-positional
+    message: eval runs a positional parameter
+    languages: [bash]
+    severity: ERROR
+    mode: taint
+    pattern-sources:
+      - pattern: '"$@"'
+    pattern-sinks:
+      - pattern: eval ...

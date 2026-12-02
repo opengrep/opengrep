@@ -50,7 +50,7 @@ val taint_config_of_rule :
   Match_env.xconfig ->
   Lang.t ->
   Fpath.t ->
-  AST_generic.program * Tok.location list ->
+  AST_generic.program * Parsing_error.skipped list ->
   Rule.taint_rule ->
   (Taint_rule_inst.t * spec_matches * Matching_explanation.t list) option
 
@@ -74,7 +74,7 @@ val taint_config_of_spec_matches :
 val xtarget_of_file :
   lazy_linecol:Pos.bytepos_linecol_converters Lazy.t ->
   Fpath.t ->
-  AST_generic.program * Tok.location list ->
+  AST_generic.program * Parsing_error.skipped list ->
   Rule.taint_rule ->
   Xtarget.t
 
@@ -105,7 +105,7 @@ val spec_matches_of_taint_rule :
   lazy_linecol:Pos.bytepos_linecol_converters Lazy.t ->
   Match_env.xconfig ->
   string ->
-  AST_generic.program * Tok.location list ->
+  AST_generic.program * Parsing_error.skipped list ->
   Rule.taint_rule ->
   spec_matches * Matching_explanation.t list
 

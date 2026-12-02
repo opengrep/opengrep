@@ -16,6 +16,189 @@ exception NotAnExpr
  * arguments: a Scala `using` parameter ([AST_generic.using_tag]). *)
 val is_context_param : AST_generic.parameter -> bool
 
+(* The constructs of the shell front ends that are calls of hidden
+   functions, as a simple command, a call of "!sh_cmd!" *)
+type shell_construct =
+  | Command
+  | Coproc
+  | Expand
+  | Var_names
+  | Array_keys
+  | Concat
+  | Quoted_concat
+  | Translate
+  | Cmd_subst
+  | Proc_subst
+  | Proc_subst_out
+  | Proc_subst_temp
+  | Redirect
+  | Arithm_exp
+  | Arithm_cmd
+  | Test
+  | Time
+  | Brace_exp
+  | Brace_seq
+
+val shell_constructs : shell_construct list
+
+(* The identifier of the hidden function of a construct *)
+val shell_callee_id : shell_construct -> string
+
+(* The construct whose hidden function [callee] is. The identifier must be
+   hidden: a function of another language of the same text is not one. *)
+val shell_construct_of_callee : AST_generic.expr -> shell_construct option
+
+(* The kinds of the OtherExpr and OtherCond of the shell front ends: a
+   pattern of filename expansion, a word that starts with '~', an 'until'
+   condition *)
+val shell_glob_kind : string
+val shell_tilde_kind : string
+val shell_until_kind : string
+
+(* The kinds of the OtherExpr of a word of pattern matching with a pattern
+   character, as a case pattern 'a*', and of an unquoted literal of a
+   regular expression, the right operand of '=~': neither stands for its
+   text *)
+val shell_pattern_kind : string
+val shell_regex_kind : string
+
+(* The operators of shell redirections *)
+type shell_redirection_operator =
+  | Rdr_out
+  | Rdr_append
+  | Rdr_in
+  | Rdr_in_out
+  | Rdr_dup_in
+  | Rdr_dup_out
+  | Rdr_clobber
+  | Rdr_append_clobber
+  | Rdr_heredoc
+  | Rdr_heredoc_tabs
+  | Rdr_herestring
+  | Rdr_all
+  | Rdr_all_clobber
+  | Rdr_append_all
+  | Rdr_append_all_clobber
+
+(* The key of a shell redirection, the keyword of its argument: its
+   descriptor, if any, followed by its operator, as "2>" *)
+val shell_redirection_key :
+  string option -> shell_redirection_operator -> string
+
+(* The descriptor and the operator of the key of a shell redirection, the
+   inverse of [shell_redirection_key] *)
+val shell_redirection_of_key :
+  string -> (string option * shell_redirection_operator) option
+
+(* What a shell redirection of key [key], its descriptor and operator, as
+   "0<" or "<<<", makes the standard input of its command: the value of its
+   here-string or here-document, a file, as '<f', or another descriptor, as
+   '<&3'; None for a redirection of another descriptor *)
+type shell_input =
+  | Shell_input_value
+  | Shell_input_file
+  | Shell_input_descriptor
+
+val shell_input_of_redirection : string -> shell_input option
+
+(* What a shell redirection of key [key] makes the standard output of its
+   command: a file, as '>f', '1>>f' and '&>f', or another descriptor, as
+   '>&2'; None for a redirection of another descriptor *)
+type shell_output = Shell_output_file | Shell_output_descriptor
+
+val shell_output_of_redirection : string -> shell_output option
+
+(* The bash builtins that do not read their standard input, as 'echo' *)
+val shell_builtin_ignores_stdin : string -> bool
+
+(* Shell facts about the words of commands, each its text when it is a
+   literal, None otherwise *)
+
+(* Whether a program, by its path, is a POSIX shell, which the bash parser
+   reads: sh, bash, dash, ash, ksh, mksh *)
+val shell_interpreter : string -> bool
+
+(* Whether a POSIX shell run with the arguments [args] reads its script
+   from its standard input: without '-c' and without an operand, which
+   would be a script file, unless '-s' makes the operands the positional
+   parameters. The options are bash's: '-eo pipefail', '--rcfile f'; '-'
+   ends them. *)
+val shell_reads_script_from_stdin : string option list -> bool
+
+(* The number of words of the wrappers that start the words [words] of a
+   command and run the rest as a command: 'sudo', 'env', 'command' (not
+   'command -v'), 'exec', 'builtin', 'nice', 'nohup', 'time', 'timeout',
+   with their options, the assignments of 'env' and the duration of
+   'timeout' *)
+val shell_wrapper_length : string option list -> int
+
+(* Whether the command [name] with the arguments [args] may write to its
+   standard output: not 'printf -v', a declaration builtin with operands
+   and without '-p', '-f' or '-F', 'set' with arguments other than '-o',
+   'alias' of assignments, 'cd' other than 'cd -', 'shift', 'unset',
+   'true', 'false', ':' *)
+val shell_command_writes_stdout : string -> string option list -> bool
+
+(* A brace expansion of a shell word, '{a,b}' or '{1..3}' *)
+val is_shell_brace_expansion : AST_generic.expr -> bool
+
+(* A shell word that is or has a brace expansion, as '/{a,b}' *)
+val is_shell_brace_word : AST_generic.expr -> bool
+
+(* The positional arguments of a call *)
+val shell_arguments_of_call : AST_generic.argument list -> AST_generic.expr list
+
+(* The number of words that a shell word expands to by brace expansion, at
+   most [max_int], computed without listing them *)
+val shell_word_count : AST_generic.expr -> int
+
+(* The kind of the OtherExpr that stands for the words of a brace expansion
+   that [shell_word_list_expansion] does not list *)
+val shell_brace_gap_kind : string
+
+(* The words of a word list, as the arguments of a shell command, as bash
+   passes them, when one has brace expansions: each brace word is the words
+   it expands to, in bash's order, each a String or a concatenation with the
+   range of the brace word. A pattern of [budget] elements other than
+   ellipses matches at most [budget] of them: a brace word of more than
+   [2 * budget] words is its first [budget] words, a gap of kind
+   [shell_brace_gap_kind] that only an ellipsis matches, and its last
+   [budget] words, which are produced lazily. Words that bash removes,
+   empty and unquoted, are kept. *)
+(* An element of a word list with brace expansions: a brace word, or the
+   assignment of a declaration builtin of a brace word, as 'declare
+   d={a,b}', which bash 5 runs as 'declare d=a d=b' *)
+val shell_list_element_with_braces : AST_generic.expr -> bool
+
+val shell_word_list_expansion :
+  int -> AST_generic.expr list -> AST_generic.expr list option
+
+(* The words of the arguments of a shell [Command], its name and
+   its arguments, and the values of its prefix assignments, its optional
+   keyword arguments. *)
+val shell_command_parts :
+  AST_generic.argument list -> AST_generic.expr list * AST_generic.expr list
+
+(* A shell command with its redirections ([AST_generic.OSWS_Redirection]). *)
+val is_redirection_stmt : AST_generic.stmt -> bool
+
+(* A shell command with its redirections in an expression context, as an
+   operand of a pipeline. *)
+val is_redirection_expr : AST_generic.expr -> bool
+
+(* The alternatives of a statement pattern that are shell commands with
+   their redirections, as a pattern: the pattern itself, or the
+   alternatives of a [DisjStmt] that are. *)
+val redirection_alternatives : AST_generic.stmt -> AST_generic.stmt option
+
+(* The same for an expression pattern and [DisjExpr], which equivalences
+   build *)
+val redirection_expr_alternatives : AST_generic.expr -> AST_generic.expr option
+
+(* The command of a shell command with its redirections, which a pattern
+   without redirections matches *)
+val redirected_command : AST_generic.any -> AST_generic.stmt option
+
 (* An argument that fills a context parameter, as `x` in Scala's
  * `f(using x)` ([AST_generic.using_tag]). *)
 val is_context_arg : AST_generic.argument -> bool
@@ -216,40 +399,22 @@ val ident_of_parameter_opt : AST_generic.parameter -> AST_generic.ident option
 
 val any_of_function_body : AST_generic.function_body -> AST_generic.any
 
-(* The identifier of the hidden function that represents a shell construct
-   without an equivalent in the generic AST, such as a simple command. *)
-val shell_marker : string -> string
-
-(* The construct a shell simple command is represented by: the command
-   [f a b] is a call of [shell_marker shell_command] with the arguments
-   [f], [a] and [b]. *)
-val shell_command : string
-
-(* The callee and arguments of a shell simple command whose first word is a
-   literal, as a call of that word with one argument, the list of the other
-   words. *)
+(* The callee and arguments of a shell simple command, a call of the hidden
+   function of [Command], whose first word is a literal: a call of that word
+   with one argument, the list of the other words, or the word ["$@"] when
+   it is the only one. In the list, a brace word is the words it expands to
+   while they are among the first nine, and the brace word that crosses
+   that bound is, with the words after it, one last element. *)
 val call_of_shell_command :
   AST_generic.expr ->
   AST_generic.argument list ->
   (AST_generic.expr * AST_generic.argument list) option
 
-(* The constructs of a variable expansion [$x] and of a double-quoted string
-   ["a $x"]: calls of [shell_marker shell_expand] with the variable, and of
-   [shell_marker shell_quoted_concat] with the fragments. *)
-val shell_expand : string
-val shell_quoted_concat : string
-
-(* The construct around the variable of an expansion with an operator, as
-   ['${v:-word}'] or ['${@:2}']: an [OtherExpr] of this kind holding the
-   variable, whose value the operator changes. The parser keeps no operator
-   of the prefix forms ['${#x}'] and ['${!x}'] or of a substitution
-   ['${x/a/b}'], which reach the generic AST as bare expansions. *)
-val shell_expansion_with_operator : string
-
 (* The variable of a double-quoted string that is one expansion, ["$x"] or
    ["$@"], which is the value of that variable: double quotes suppress word
    splitting and globbing, and ["$@"] is the positional parameters, one word
-   each. ["$*"] joins them into one word and is not one. *)
+   each. ["$*"] joins them into one word and is not one, nor is an
+   expansion with an operator, as ["${v:-word}"]. *)
 val variable_of_quoted_expansion :
   AST_generic.expr -> AST_generic.argument list -> AST_generic.expr option
 
@@ -257,7 +422,8 @@ val variable_of_quoted_expansion :
    its body runs together with its arguments (a shell function: [$(f)]
    reads what [f] writes). Bash variables have dynamic scope: a command of
    the body can read and assign the variables of its caller, through which
-   an argument can reach the output. *)
+   an argument can reach the output. The commands of the body read the
+   standard input of the caller. *)
 val command_output_attribute : Tok.t -> AST_generic.attribute
 
 (* Whether the attributes of a function carry [command_output_attribute]. *)

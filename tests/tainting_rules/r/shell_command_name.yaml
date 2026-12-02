@@ -1,0 +1,10 @@
+rules:
+  - id: shell-command-name
+    message: A function named !sh_cmd! in R is an ordinary function
+    languages: [r]
+    severity: ERROR
+    mode: taint
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

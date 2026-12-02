@@ -1,0 +1,10 @@
+rules:
+  - id: alias-word
+    message: sink gets the output of source_cmd
+    languages: [bash]
+    severity: ERROR
+    mode: taint
+    pattern-sources:
+      - pattern: $(source_cmd)
+    pattern-sinks:
+      - pattern: sink ...

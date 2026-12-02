@@ -2,7 +2,7 @@ type interfile_graph = Call_graph.G.t
 
 type resolved_asts = (string, AST_generic.program) Hashtbl.t
 
-type skipped_tokens = (string, Tok.location list) Hashtbl.t
+type skipped_tokens = (string, Parsing_error.skipped list) Hashtbl.t
 
 val load_interfile_graph :
   < Cap.fork > ->

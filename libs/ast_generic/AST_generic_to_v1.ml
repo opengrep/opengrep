@@ -841,6 +841,7 @@ and map_other_stmt_operator = function
   | OS_Go -> "Go"
   | OS_Defer -> "Defer"
   | OS_Fallthrough -> "Fallthrough"
+  | OS_CaseResume -> "CaseResume"
   | OS_GlobalComplex -> "GlobalComplex"
   | OS_Redo -> "Redo"
   | OS_Retry -> "Retry"
@@ -855,6 +856,10 @@ and map_other_stmt_with_stmt_operator = function
   | OSWS_Todo -> "S_Todo"
   | OSWS_Block _TODO -> "S_Todo"
   | OSWS_SEH -> "S_SEH"
+  | OSWS_Redirection
+  | OSWS_Subshell
+  | OSWS_Shell_program ->
+      "S_Todo"
 
 and map_condition = function
   | Cond v1 ->

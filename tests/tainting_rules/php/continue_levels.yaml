@@ -1,0 +1,10 @@
+rules:
+  - id: test-continue-levels
+    languages: [php]
+    message: Match Found!
+    mode: taint
+    pattern-sinks:
+      - pattern: sink(...)
+    pattern-sources:
+      - pattern: $source
+    severity: WARNING

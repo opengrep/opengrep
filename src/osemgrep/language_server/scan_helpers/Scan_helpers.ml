@@ -28,7 +28,7 @@ module Out = Semgrep_output_v1_t
 (*****************************************************************************)
 
 let parse_and_resolve_name (lang : Lang.t) (fpath : Fpath.t) :
-    AST_generic.program * Tok.location list =
+    AST_generic.program * Parsing_error.skipped list =
   let { Parsing_result2.ast; skipped_tokens; _ } =
     Parse_target.parse_and_resolve_name lang fpath
   in

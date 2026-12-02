@@ -8,7 +8,7 @@ type interfile_graph = Call_graph.G.t
 (* AST map (abs path -> AST) carrying cross-file callee [id_resolved]. *)
 type resolved_asts = (string, AST_generic.program) Hashtbl.t
 
-type skipped_tokens = (string, Tok.location list) Hashtbl.t
+type skipped_tokens = (string, Parsing_error.skipped list) Hashtbl.t
 
 (* The result is [None] on failure. The function runs once per (lang,
    project_root) per scan, since [Interfile_dispatch] puts all of a

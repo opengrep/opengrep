@@ -66,6 +66,10 @@ type t = {
   (* less: redundant with location? *)
   (* note that the two Tok.location can be equal *)
   range_loc : range_loc;
+  (* see Core_match.mli *)
+  redirected_command_range_loc : range_loc option; [@equal fun _a _b -> true]
+  (* see Core_match.mli *)
+  partial_target : bool; [@equal fun _a _b -> true]
   (* Why is this here?
      When we allow pattern matches to be embedded into metavariables, we want
      to be able to assign a faithful mvalue to the new metavariable.
