@@ -236,7 +236,7 @@ type instruction =
   | From of
       loc
       * string wrap
-      * param option
+      * param list
       * image_spec
       * (tok (* as *) * docker_string) option
   | Run of cmd_instr

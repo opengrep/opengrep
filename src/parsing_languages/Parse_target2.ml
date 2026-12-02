@@ -44,10 +44,10 @@ let aspnet_handler_text (file : Fpath.t) : string option =
     Some (Aspnet_directive.blank_header (UFile.read_file file))
   else None
 
-(* The errors of the shell parser in a parsing result: each is an error and
-   a skipped region with its text, in the order of the input, and the lines
-   of the errors that start no other skipped region count as lines with an
-   error. *)
+(* The errors of the shell parser or of the Dockerfile parser in a parsing
+   result: each is an error and a skipped region with its text, in the order
+   of the input, and the lines of the errors that start no other skipped
+   region count as lines with an error. *)
 let add_shell_errors (file : Fpath.t) (errors : Parse_bash.error list)
     (res : Parsing_result2.t) : Parsing_result2.t =
   match errors with
@@ -98,6 +98,17 @@ let just_parse_with_lang lang file : Parsing_result2.t =
       add_shell_errors file errors
         {
           ast = Bash_to_generic.program src program;
+          errors = [];
+          skipped_tokens = [];
+          inserted_tokens = [];
+          tolerated_errors = [];
+          stat = Parsing_stat.correct_stat !!file;
+        }
+  | Lang.Dockerfile ->
+      let program, errors = Parse_dockerfile.parse file in
+      add_shell_errors file errors
+        {
+          ast = Dockerfile_to_generic.program program;
           errors = [];
           skipped_tokens = [];
           inserted_tokens = [];
@@ -203,17 +214,6 @@ let just_parse_with_lang lang file : Parsing_result2.t =
         ]
         Python_to_generic.program
   (* Tree-sitter only *)
-  (* The shell programs of the instructions are parsed during the
-     conversion of the tree-sitter syntax tree, and their errors are
-     added to those of tree-sitter. *)
-  | Lang.Dockerfile ->
-      let parsed, shell_errors = Parse_dockerfile_tree_sitter.parse file in
-      let res =
-        run file
-          [ TreeSitter (fun (_ : Fpath.t) -> parsed) ]
-          Dockerfile_to_generic.program
-      in
-      add_shell_errors file shell_errors res
   | Lang.Jsonnet ->
       run file
         [ TreeSitter Parse_jsonnet_tree_sitter.parse ]

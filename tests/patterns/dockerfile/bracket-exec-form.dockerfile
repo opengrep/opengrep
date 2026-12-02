@@ -26,14 +26,16 @@ RUN ["echo", "[ok] a,b \"c\""]
 RUN ["a", \
      "b"]
 
-# Trailing blanks and a trailing continuation don't end the exec form.
+# Trailing blanks don't end the exec form.
 # MATCH:
 RUN ["a"]	
-
-# MATCH:
-RUN ["a"] \
 
 # Not arrays.
 RUN [ -f /x ]
 RUN ["a" "b"]
 RUN ["a"] && echo b
+
+# A continuation joins the next line that is neither empty nor a comment,
+# here none: the exec form ends at the end of the input.
+# MATCH:
+RUN ["a"] \
