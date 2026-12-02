@@ -1,0 +1,6 @@
+entries:
+  # MATCH:
+  - token: |-
+      ś😀
+  - token: |-
+      śX

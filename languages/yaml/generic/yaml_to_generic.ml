@@ -57,6 +57,8 @@ type env = {
   text : string;
   (* function *)
   bytepos_to_pos : (int -> int * int) option;
+  (* libyaml marks count Unicode characters; generic AST locations count bytes. *)
+  mark_to_bytepos : M.t -> M.t;
   (* From yaml.mli: "[parser] tracks the state of generating {!Event.t}
    * values" *)
   parser : S.parser;
@@ -176,7 +178,7 @@ let get_res (file : Fpath.t) = function
       raise (Parsing_error.Other_error (str, tok))
   | Result.Ok v -> v
 
-let do_parse env =
+let do_parse (env : env) =
   match S.do_parse env.parser with
   (* like get_res, but with better error location *)
   | Result.Error (`Msg str) ->
@@ -191,6 +193,12 @@ let do_parse env =
       in
       raise (Parsing_error.Other_error (prefix ^ str, tok))
   | Result.Ok (ev, pos) ->
+      let pos =
+        {
+          E.start_mark = env.mark_to_bytepos pos.start_mark;
+          end_mark = env.mark_to_bytepos pos.end_mark;
+        }
+      in
       env.last_event <- Some (ev, pos);
       (ev, pos)
 
@@ -596,35 +604,69 @@ let preprocess_yaml str =
   in
   String.concat "\n" (process_lines lines [] [])
 
-let mask_unicode str =
-  (* The YAML parser returns the charpos as the number of unicode (not 8-bit)
-     characters. However, the bytepos_to_pos function expects the bytepos
-     to be the number of 8-bit characters. This difference causes incorrect
-     line/col to be assigned to the end tokens of mappings after unicode
-     characters. *)
-  (* Note that the YAML parser does return a correct line and col, which we
-     use everywhere else. However, it gives an exclusive end when returning
-     the token that ends a mapping/sequence/other bracket, whereas Semgrep
-     expects an inclusive end. To adjust this, we currently need the bytepos *)
-  let char_range = 128 in
-  let control_char_start_range = 32 in
-  let control_char_end_range = 1 in
-  let available_range =
-    char_range - (control_char_end_range + control_char_start_range)
-  in
-  String.of_seq
-    (Seq.map
-       (fun c ->
-         let code = Char.code c in
-         if code < char_range then c
-         else Char.chr ((code mod available_range) + control_char_start_range))
-       (String.to_seq str))
+let mark_to_bytepos (str : string) : M.t -> M.t =
+  (* Parse the original text: replacing UTF-8 bytes can introduce YAML syntax
+     and conflate distinct scalar values. Only translate the resulting marks.
+     ASCII input needs no table. *)
+  if String.for_all (fun (c : char) -> Char.code c < 128) str then Fun.id
+  else
+    (* libyaml consumes an initial UTF-8 BOM without counting it in its marks. *)
+    let first_character =
+      if String.starts_with "\239\187\191" str then 1 else 0
+    in
+    let bom = 3 * first_character in
+    (* Store only character boundaries that add UTF-8 bytes. A mostly ASCII
+       file needs space proportional to its multibyte characters. *)
+    let multibyte_count =
+      Utf8.fold
+        (fun (count : int) (_ : int) (dec : Uchar.utf_decode) ->
+          if Uchar.utf_decode_length dec > 1 then count + 1 else count)
+        0 str
+    in
+    let boundaries = Array.make multibyte_count 0 in
+    let byte_deltas = Array.make multibyte_count 0 in
+    let character_index = ref 0 in
+    let byte_delta = ref 0 in
+    let next_boundary = ref 0 in
+    let () =
+      Utf8.fold
+        (fun () (_ : int) (dec : Uchar.utf_decode) ->
+          let width = Uchar.utf_decode_length dec in
+          if width > 1 then (
+            let slot = !next_boundary in
+            boundaries.(slot) <- !character_index + 1;
+            byte_delta := !byte_delta + width - 1;
+            byte_deltas.(slot) <- !byte_delta;
+            incr next_boundary);
+          incr character_index)
+        () str
+    in
+    let bytepos (index : int) : int =
+      let index = index + first_character in
+      let rec search (low : int) (high : int) (delta : int) : int =
+        if low > high then index + delta
+        else
+          let mid = (low + high) / 2 in
+          if boundaries.(mid) <= index then
+            search (mid + 1) high byte_deltas.(mid)
+          else search low (mid - 1) delta
+      in
+      search 0 (multibyte_count - 1) 0
+    in
+    fun ({ M.index; line; column } : M.t) ->
+      let byte_index = bytepos index in
+      let byte_column = byte_index - bytepos (index - column) in
+      {
+        M.index = byte_index;
+        line;
+        column = (byte_column + if Int.equal line 0 then bom else 0);
+      }
 
 (*****************************************************************************)
 (* Entry points *)
 (*****************************************************************************)
 
-let parse_yaml_file ~is_target (file : Fpath.t) str =
+let parse_yaml_file ~(is_target : bool) (file : Fpath.t) (str : string) =
   (* we do not preprocess the yaml here; ellipsis should be transformed
    * only in the pattern *)
   let bytepos_to_pos =
@@ -636,6 +678,7 @@ let parse_yaml_file ~is_target (file : Fpath.t) str =
       file;
       text = str;
       bytepos_to_pos;
+      mark_to_bytepos = mark_to_bytepos str;
       parser;
       anchors = Hashtbl.create 1;
       last_event = None;
@@ -647,15 +690,16 @@ let parse_yaml_file ~is_target (file : Fpath.t) str =
 
 (* The entry points for yaml-language parsing *)
 
-let any str =
+let any (str : string) =
   let file = Fpath.v "<pattern_file>" in
-  let str = preprocess_yaml (mask_unicode str) in
+  let str = preprocess_yaml str in
   let parser = get_res file (S.parser str) in
   let env =
     {
       file;
       text = str;
       bytepos_to_pos = None;
+      mark_to_bytepos = mark_to_bytepos str;
       parser;
       anchors = Hashtbl.create 1;
       last_event = None;
@@ -666,5 +710,5 @@ let any str =
   make_pattern_expr xs
 
 let program (file : Fpath.t) =
-  let str = mask_unicode (UFile.read_file file) in
+  let str = UFile.read_file file in
   parse_yaml_file ~is_target:true file str
