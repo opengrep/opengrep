@@ -11,6 +11,19 @@ let hash_fold_int64 = Ppx_hash_lib.Std.Hash.fold_int64
 
 type t = int64 [@@deriving hash, show, eq, sexp]
 
+let of_decimal_string_opt (s : string) : int64 option =
+  let digits_from (i : int) : bool =
+    i < String.length s
+    && String.for_all Char.Ascii.is_digit (String.sub s i (String.length s - i))
+  in
+  if
+    digits_from 0
+    || String.length s > 1
+       && (Char.equal s.[0] '-' || Char.equal s.[0] '+')
+       && digits_from 1
+  then Int64.of_string_opt s
+  else None
+
 let rec power x n = if equal n 0L then 1L else mul x (power x (sub n 1L))
 let ( + ) = Int64.add
 let ( - ) = Int64.sub
