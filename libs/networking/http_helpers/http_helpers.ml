@@ -158,3 +158,10 @@ let post ~body ?(headers = [ ("content-type", "application/json") ])
   Lwt_result.bind response (fun (response, body) ->
       Lwt.return_ok (server_response_of_response (response, body) `POST))
 [@@profiling]
+
+let proxy_headers (proxy : Uri.t) : Header.t =
+  match (Uri.user proxy, Uri.password proxy) with
+  | Some user, Some password ->
+      Header.init_with "Proxy-Authorization"
+        (Auth.string_of_credential (`Basic (user, password)))
+  | _, _ -> Header.init ()

@@ -75,6 +75,12 @@ val post :
     successful, or an [Error (code, msg)], including the HTTP status [code]
     and a message. *)
 
+val proxy_headers : Uri.t -> Cohttp.Header.t
+(** [proxy_headers proxy] returns the headers to send to the proxy at [proxy]:
+    a [Proxy-Authorization] header with Basic credentials when [proxy] carries
+    both a user and a password, as [Cohttp.Request.make] does for
+    [Authorization], and no header otherwise. *)
+
 val set_client_ref : (module Cohttp_lwt.S.Client) -> unit
 (** [set_client_ref] sets a reference to the Cohttp client module used by the
     functions in this module. By default, it is set to
