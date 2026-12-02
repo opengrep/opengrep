@@ -1,19 +1,20 @@
+
 FROM ubuntu:22.04
 
-# RUN with a multi-line single-quoted shell string followed by a heredoc COPY.
-# Tree-sitter greedily folds the COPY and its <<'EOF' marker into the shell_fragment
-# of the RUN command; without the Here_marker_pat_ea34a52 fix the OCaml layer would
-# crash with an empty-list assertion in unsafe_concat_tokens.
+# RUN with a shell string that spans lines without continuations, followed
+# by a heredoc COPY. docker build ends the RUN at its first line without a
+# continuation and reads each line after it as an instruction of an unknown
+# keyword, which it rejects; the COPY and its heredoc are read.
 RUN mkdir -p /var/www/html && \
-    echo '<!DOCTYPE html>
+    echo "<!DOCTYPE html>
 <html>
 <head><title>HTTP/TLS Lab</title></head>
 <body>
     <h1>HTTP/TLS Lab</h1>
     <p>Month 7: HTTP/TLS &amp; Security</p>
-    <script>console.log("JavaScript loaded");</script>
+    <script>console.log('JavaScript loaded');</script>
 </body>
-</html>' > /var/www/html/index.html
+</html>" > /var/www/html/index.html
 
 COPY <<'EOF' /workspace/scripts/capture.sh
 #!/bin/bash

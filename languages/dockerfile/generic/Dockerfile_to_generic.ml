@@ -381,8 +381,8 @@ let healthcheck env loc name (x : healthcheck) =
 
 let rec instruction_exprs env (x : instruction) : G.expr list =
   match x with
-  | From (loc, name, opt_param, image_spec, opt_alias) ->
-      let args = from (Option.to_list opt_param) image_spec opt_alias in
+  | From (loc, name, params, image_spec, opt_alias) ->
+      let args = from params image_spec opt_alias in
       [ call name loc args ]
   | Run (loc, name, params, x) -> [ cmd_instr_expr env loc name params x ]
   | Cmd (loc, name, params, x) -> [ cmd_instr_expr env loc name params x ]
