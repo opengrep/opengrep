@@ -58,7 +58,12 @@ let just_parse_with_lang lang file : Parsing_result2.t =
         Scala_to_generic.program
   | Lang.Yaml ->
       {
-        ast = Yaml_to_generic.program file;
+        ast =
+          Yaml_to_generic.program
+            ~max_expansion_ratio:
+              Limits_semgrep.yaml_MAX_EXPANSION_RATIO
+            ~max_expansion_difference:
+              Limits_semgrep.yaml_MAX_EXPANSION_DIFFERENCE file;
         errors = [];
         skipped_tokens = [];
         inserted_tokens = [];

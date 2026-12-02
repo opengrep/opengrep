@@ -1,0 +1,5 @@
+defaults:
+  # ERROR: match
+  <<: {severity: INFO}
+other:
+  merge: {severity: INFO}

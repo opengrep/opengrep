@@ -1,0 +1,7 @@
+Initialized empty Git repository in <TMP>/<MASKED>/.git/
+[main (root-commit) <MASKED>] Add files
+ 2 files changed, 13 insertions(+)
+ create mode 100644 alias_expansion_nested.yaml
+ create mode 100644 yaml_key.yaml
+{"version":"<MASKED>","results":[],"errors":[{"code":2,"level":"warn","type":"Other syntax error","message":"Other syntax error at line alias_expansion_nested.yaml:1:\n the expansion of the YAML aliases is too large: the expanded size may be at most 100 times the size and may exceed it by at most 5000000","path":"alias_expansion_nested.yaml"}],"paths":{"scanned":["alias_expansion_nested.yaml"]},"interfile_languages_used":[],"skipped_rules":[]}
+exit code: 0

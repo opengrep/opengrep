@@ -3028,26 +3028,33 @@ let yaml_fixtures_root : Fpath.t = Fpath.v "tests/yaml"
 let read_yaml_fixture (rel : string) : string =
   UFile.read_file Fpath.(yaml_fixtures_root / rel)
 
-let scan_yaml_target (caps : Scan_subcommand.caps) (args : string list) :
-    Exit_code.t * string * string =
+let with_yaml_repo ~(target : string) (f : unit -> 'a) : 'a =
   let repo_files =
     [
       F.File ("yaml_key.yaml", read_yaml_fixture "yaml_key.yaml");
-      F.File ("target.yaml", read_yaml_fixture "target.yaml");
+      F.File (target, read_yaml_fixture target);
     ]
   in
   with_env_app_token (fun () ->
-      Testutil_git.with_git_repo repo_files (fun _cwd ->
-          let (exit_code, stdout_output), stderr_output =
-            Testo.with_capture stderr (fun () ->
-                Testo.with_capture stdout (fun () ->
-                    without_settings (fun () ->
-                        Scan_subcommand.main caps
-                          (Array.of_list
-                             ([ "opengrep-scan"; "--json"; "--config"; "yaml_key.yaml" ]
-                             @ args @ [ "target.yaml" ])))))
-          in
-          (exit_code, stdout_output, stderr_output)))
+      Testutil_git.with_git_repo repo_files (fun _cwd -> f ()))
+
+let scan_yaml (caps : Scan_subcommand.caps) ~(target : string)
+    (args : string list) : Exit_code.t =
+  without_settings (fun () ->
+      Scan_subcommand.main caps
+        (Array.of_list
+           ([ "opengrep-scan"; "--json"; "--config"; "yaml_key.yaml" ]
+           @ args @ [ target ])))
+
+let scan_yaml_target (caps : Scan_subcommand.caps) (args : string list) :
+    Exit_code.t * string * string =
+  with_yaml_repo ~target:"target.yaml" (fun () ->
+      let (exit_code, stdout_output), stderr_output =
+        Testo.with_capture stderr (fun () ->
+            Testo.with_capture stdout (fun () ->
+                scan_yaml caps ~target:"target.yaml" args))
+      in
+      (exit_code, stdout_output, stderr_output))
 
 let test_yaml_block_scalars (caps : Scan_subcommand.caps) () =
   let exit_code, stdout_output, _stderr = scan_yaml_target caps [] in
@@ -3089,6 +3096,16 @@ let test_quiet_json (caps : Scan_subcommand.caps) () =
   Exit_code.Check.ok exit_code;
   Alcotest.(check string) "empty stderr" "" stderr_output;
   ignore (Semgrep_output_v1_j.cli_output_of_string stdout_output)
+
+(*****************************************************************************)
+(* YAML alias expansion *)
+(*****************************************************************************)
+
+let test_yaml_alias_expansion (caps : Scan_subcommand.caps) (target : string)
+    () =
+  with_yaml_repo ~target (fun () ->
+      let exit_code = scan_yaml caps ~target [] in
+      UCommon.pr (spf "exit code: %d" (Exit_code.to_int exit_code)))
 
 (*****************************************************************************)
 (* Missing scanning roots *)
@@ -3753,6 +3770,25 @@ let tests (caps : < Scan_subcommand.caps >) =
       t "yaml block scalars: lines, message and offsets of the findings"
         (test_yaml_block_scalars caps);
       t "--quiet: nothing on stderr with the JSON" (test_quiet_json caps);
+      t "yaml alias expansion: a target with an expansion ratio above the \
+         maximum is rejected"
+        ~checked_output:(Testo.split_stdout_stderr ()) ~normalize
+        (test_yaml_alias_expansion caps "alias_expansion_nested.yaml");
+      t "yaml alias expansion: a target within both maximums is scanned"
+        ~checked_output:(Testo.split_stdout_stderr ()) ~normalize
+        (test_yaml_alias_expansion caps "alias_expansion_within_limits.yaml");
+      t "yaml alias expansion: a target with an expansion difference above \
+         the maximum and an expansion ratio within it is rejected"
+        ~checked_output:(Testo.split_stdout_stderr ()) ~normalize
+        (test_yaml_alias_expansion caps "alias_expansion_difference.yaml");
+      t "yaml alias expansion: a target with a long string aliased to an \
+         expansion ratio above the maximum is rejected"
+        ~checked_output:(Testo.split_stdout_stderr ()) ~normalize
+        (test_yaml_alias_expansion caps "alias_expansion_long_string.yaml");
+      t "yaml alias expansion: a target with a long number aliased to an \
+         expansion ratio above the maximum is rejected"
+        ~checked_output:(Testo.split_stdout_stderr ()) ~normalize
+        (test_yaml_alias_expansion caps "alias_expansion_long_number.yaml");
       t "process limits: timeouts and memory limit in the JSON errors"
         (test_process_limits_json caps);
       t "process limits: timeout warnings in the text output"

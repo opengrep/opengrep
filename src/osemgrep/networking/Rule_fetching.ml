@@ -197,10 +197,12 @@ let fetch_content_from_registry_url caps url =
 
 let parse_yaml_for_jsonnet (file : Fpath.t) : AST_jsonnet.program =
   Logs.info (fun m -> m "loading yaml file %s, converting to jsonnet" !!file);
-  (* TODO? or use Yaml_to_generic.parse_yaml_file which seems
-   * to be used to parse semgrep rules?
-   *)
-  let gen = Yaml_to_generic.program file |> Yaml_to_generic.resolve_aliases in
+  let gen =
+    Yaml_to_generic.rule_file
+      ~max_expansion_ratio:Limits_semgrep.yaml_MAX_EXPANSION_RATIO
+      ~max_expansion_difference:
+        Limits_semgrep.yaml_MAX_EXPANSION_DIFFERENCE file
+  in
   (* python: we were simply using a yaml parser and then
    * dumping it back as JSON and then parsing the JSON (which is
    * valid jsonnet). What we do here is a bit more complicated but

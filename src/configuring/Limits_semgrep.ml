@@ -129,3 +129,11 @@ let taint_MAX_GUARD_CLAUSES = 64
 let projidx_RETURN_TYPES_MAX_ITERS = 4
 let projidx_OBJECT_MAPPINGS_MAX_ITERS = 5
 let projidx_CALL_GRAPH_MAX_PASSES = 5
+
+(*****************************************************************************)
+(* YAML *)
+(*****************************************************************************)
+
+(* The sizes of a YAML input are defined in yaml_to_generic.mli. *)
+let yaml_MAX_EXPANSION_RATIO = 100
+let yaml_MAX_EXPANSION_DIFFERENCE = 5_000_000

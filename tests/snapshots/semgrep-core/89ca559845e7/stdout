@@ -1,0 +1,7 @@
+Initialized empty Git repository in <TMP>/<MASKED>/.git/
+[main (root-commit) <MASKED>] Add files
+ 2 files changed, 1110 insertions(+)
+ create mode 100644 alias_expansion_within_limits.yaml
+ create mode 100644 yaml_key.yaml
+{"version":"<MASKED>","results":[{"check_id":"yaml-key","path":"alias_expansion_within_limits.yaml","start":{"line":1,"col":1,"offset":0},"end":{"line":1,"col":11,"offset":10},"extra":{"metavars":{"$VALUE":{"start":{"line":1,"col":6,"offset":5},"end":{"line":1,"col":11,"offset":10},"abstract_content":"found"}},"message":"found\n","metadata":{},"severity":"ERROR","fingerprint":"4d95c5a8fc65ddb0271ed22106337b300958cd1f9db8b5d06211be24c69c1b78fe01274dd1530af3ccce68f776fdf8191eebe9b61f2e5dd766ebe8496b2a7e6f_0","lines":"key: found","is_ignored":false,"validation_state":"NO_VALIDATOR","engine_kind":"Opengrep"}}],"errors":[],"paths":{"scanned":["alias_expansion_within_limits.yaml"]},"interfile_languages_used":[],"skipped_rules":[]}
+exit code: 0

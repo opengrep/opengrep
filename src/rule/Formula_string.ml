@@ -69,8 +69,9 @@ let fields_of_dict (fields : G.expr list) : (string * G.expr) list =
              | _ -> Some (key, value))
          | _ -> raise Not_a_string)
 
-(* rule.py get_subrules(). An unquoted metavariable name is an identifier
- * in the generic AST of a rule file; pysemgrep sees it as a string. *)
+(* rule.py get_subrules(). A JSON rule file is parsed as a JavaScript
+ * expression, so an unquoted metavariable name in it is an identifier;
+ * pysemgrep sees it as a string. *)
 let rec subrules (e : G.expr) : string =
   match e.G.e with
   | G.L (G.String (_, (s, _), _))

@@ -193,15 +193,15 @@ let parsing_rules_tests () =
                       (spf "error %s while parsing %s" (Rule_error.show err)
                          !!file))))
 
+let rule_ids (rules : Rule.rules) : string list =
+  rules
+  |> List_.map (fun (rule : Rule.t) -> Rule_ID.to_string (fst rule.Rule.id))
+
 (* Opengrep does not support supply-chain rules: a rule matching on the
  * project's dependencies is skipped, and the other rules of its file load.
  *)
 let supply_chain_rules_tests () =
   let dir = tests_path / "rule_formats" in
-  let rule_ids (rules : Rule.rules) : string list =
-    rules
-    |> List_.map (fun (rule : Rule.t) -> Rule_ID.to_string (fst rule.Rule.id))
-  in
   let test_skipped (file : string) ~(loaded : string list) ~(skipped : string)
       () : unit =
     let file = dir / file in
