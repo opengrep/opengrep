@@ -220,6 +220,11 @@ let read_string_wrap e =
 (* Dict helper methods *)
 (*****************************************************************************)
 
+let duplicate_key_error (rule_id : Rule_ID.t option) (key_str : string)
+    (t : Tok.t) : Rule_error.t =
+  Rule_error.mk_error ?rule_id
+    (DuplicateYamlKey (spf "duplicate key '%s' in dictionary" key_str, t))
+
 let parse_dict_helper opt_rule_id error_fun_f error_fun_d
     (enclosing_obj_name : string) (rule : G.expr) :
     (dict, Rule_error.t) Result.t =
@@ -238,10 +243,7 @@ let parse_dict_helper opt_rule_id error_fun_f error_fun_d
                        [ { e = L (String (_, (key_str, t), _)); _ }; value ],
                        _ ) ) ->
                    if Hashtbl.mem dict key_str then
-                     Error
-                       (Rule_error.mk_error ?rule_id:opt_rule_id
-                          (DuplicateYamlKey
-                             (spf "duplicate key '%s' in dictionary" key_str, t)))
+                     Error (duplicate_key_error opt_rule_id key_str t)
                    else (
                      Hashtbl.add dict key_str ((key_str, t), value);
                      Ok ())

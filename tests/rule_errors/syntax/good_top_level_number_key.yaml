@@ -1,0 +1,7 @@
+2024: x
+rules:
+  - id: top-level-number-key
+    languages: [python]
+    severity: INFO
+    message: found
+    pattern: $X == $X

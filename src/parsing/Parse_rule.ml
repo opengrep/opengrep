@@ -940,6 +940,35 @@ let parse_one_rule ~rewrite_rule_ids (i : int) (rule : G.expr) :
       dependency_formula = dep_formula_opt;
     }
 
+(* Unlike the keys of a rule, the keys of the root mapping may be of any
+ * scalar type. YAML requires them to be unique. *)
+let check_root_keys (fields : G.expr list) : (unit, Rule_error.t) Result.t =
+  fields
+  |> List.fold_left
+       (fun (acc : (G.literal list, Rule_error.t) Result.t) (field : G.expr) ->
+         let/ keys = acc in
+         match field.G.e with
+         | G.Container (G.Tuple, (_, [ ({ e = G.L key; _ } as key_expr); _ ], _))
+           ->
+             if List.exists (G.equal_literal key) keys then
+               let t = AST_generic_helpers.first_info_of_any (G.E key_expr) in
+               Error (duplicate_key_error None (Tok.content_of_tok t) t)
+             else Ok (key :: keys)
+         | _ -> yaml_error_at_expr field "Not a valid key value pair")
+       (Ok [])
+  |> Result.map (fun (_keys : G.literal list) -> ())
+
+let rules_entry (fields : G.expr list) : G.expr option =
+  fields
+  |> List.find_map (fun (field : G.expr) ->
+         match field.G.e with
+         | G.Container
+             ( G.Tuple,
+               (_, [ { e = G.L (G.String (_, ("rules", _), _)); _ }; value ], _)
+             ) ->
+             Some value
+         | _ -> None)
+
 let parse_generic_ast ?(error_recovery = false) ?rewrite_rule_ids
     (file : Fpath.t) (ast : AST_generic.program) :
     (Rule_error.rules_and_invalid, Rule_error.t) result =
@@ -953,12 +982,12 @@ let parse_generic_ast ?(error_recovery = false) ?rewrite_rule_ids
               "missing rules entry as top-level key"
           in
           match e.e with
-          | Container (Dict, _) ->
-              let/ root_dict = parse_dict_no_env "rule file" e in
+          | Container (Dict, (_, fields, _)) ->
+              let/ () = check_root_keys fields in
               let/ rules =
-                match dict_take_opt root_dict "rules" with
+                match rules_entry fields with
                 | None -> missing_rules_field ()
-                | Some (_key, rules) -> (
+                | Some rules -> (
                     match rules.G.e with
                     | G.Container (G.Array, (_tok, rules, _r)) -> Ok rules
                     | _ ->

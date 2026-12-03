@@ -1,0 +1,7 @@
+on: push
+rules:
+  - id: top-level-bool-key
+    languages: [python]
+    severity: INFO
+    message: found
+    pattern: $X == $X
