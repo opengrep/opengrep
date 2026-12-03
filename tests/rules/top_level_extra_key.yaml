@@ -1,0 +1,12 @@
+x-callee: &callee eval
+
+rules:
+  - id: top_level_extra_key
+    languages: [python]
+    severity: ERROR
+    message: eval call
+    patterns:
+      - pattern: $F(...)
+      - metavariable-regex:
+          metavariable: $F
+          regex: *callee

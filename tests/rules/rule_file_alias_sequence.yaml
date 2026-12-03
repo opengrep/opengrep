@@ -1,0 +1,11 @@
+rules:
+  - id: rule_file_alias_sequence_eval
+    languages: &languages [python]
+    severity: ERROR
+    message: eval call
+    pattern: eval(...)
+  - id: rule_file_alias_sequence_exec
+    languages: *languages
+    severity: ERROR
+    message: exec call
+    pattern: exec(...)

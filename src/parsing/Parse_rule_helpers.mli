@@ -126,6 +126,8 @@ val take_no_env :
 val parse_dict_no_env :
   string -> AST_generic.expr -> (dict, Rule_error.t) Result.t
 
+val duplicate_key_error : Rule_ID.t option -> string -> Tok.t -> Rule_error.t
+
 val parse_string_wrap_no_env :
   key -> AST_generic.expr -> (string * Tok.t, Rule_error.t) Result.t
 

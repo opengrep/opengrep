@@ -1,0 +1,33 @@
+--- begin input files ---
+rules/good_quoted_merge_key.yaml
+target.py
+--- end input files ---
+Initialized empty Git repository in <TMP>/<MASKED>/.git/
+[main (root-commit) <MASKED>] Add files
+ 2 files changed, 9 insertions(+)
+ create mode 100644 rules/good_quoted_merge_key.yaml
+ create mode 100644 target.py
+
+
+┌────────────────┐
+│ 1 Code Finding │
+└────────────────┘
+
+    target.py
+     ❱ rules.quoted-merge-key
+          found
+
+            1┆ x == x
+
+exit code: 0
+--- begin input files ---
+rules/good_quoted_merge_key.yaml
+target.py
+--- end input files ---
+Initialized empty Git repository in <TMP>/<MASKED>/.git/
+[main (root-commit) <MASKED>] Add files
+ 2 files changed, 9 insertions(+)
+ create mode 100644 rules/good_quoted_merge_key.yaml
+ create mode 100644 target.py
+{"version":"<MASKED>","results":[{"check_id":"rules.quoted-merge-key","path":"target.py","start":{"line":1,"col":1,"offset":0},"end":{"line":1,"col":7,"offset":6},"extra":{"metavars":{"$X":{"start":{"line":1,"col":1,"offset":0},"end":{"line":1,"col":2,"offset":1},"abstract_content":"x"}},"message":"found","metadata":{"<<":"not a merge key"},"severity":"INFO","fingerprint":"db66d866b43c3568f7bd291a7f3ec5181b15f93ba2f8042686200bb11488ef0e47b14e24fd89674d77928c1743707973ecb60a9342e294fab0bb4b3a66dbb72a_0","lines":"x == x","is_ignored":false,"validation_state":"NO_VALIDATOR","engine_kind":"Opengrep"}}],"errors":[],"paths":{"scanned":["target.py"]},"interfile_languages_used":[],"skipped_rules":[]}
+exit code: 0

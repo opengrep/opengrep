@@ -1,0 +1,7 @@
+x-key: &pattern_key pattern
+rules:
+  - id: rule_file_alias_key
+    languages: [python]
+    severity: ERROR
+    message: eval call
+    *pattern_key : eval(...)

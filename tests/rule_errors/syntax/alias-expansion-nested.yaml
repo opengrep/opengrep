@@ -1,0 +1,11 @@
+x-l0: &l0 [a, a, a, a, a, a, a, a, a, a]
+x-l1: &l1 [*l0, *l0, *l0, *l0, *l0, *l0, *l0, *l0, *l0, *l0]
+x-l2: &l2 [*l1, *l1, *l1, *l1, *l1, *l1, *l1, *l1, *l1, *l1]
+x-l3: &l3 [*l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2]
+x-l4: &l4 [*l3, *l3, *l3, *l3, *l3, *l3, *l3, *l3, *l3, *l3]
+rules:
+  - id: alias-expansion-nested
+    languages: [python]
+    severity: INFO
+    message: found
+    pattern: $X == $X

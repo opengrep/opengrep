@@ -10,7 +10,7 @@ rules:
             def $_(..., $X, ...) do
             ...
             end
-      - focus-metavariable: $X
+        - focus-metavariable: $X
   pattern-sinks:
     - pattern: |
         sink($R)

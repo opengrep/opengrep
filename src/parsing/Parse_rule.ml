@@ -940,6 +940,35 @@ let parse_one_rule ~rewrite_rule_ids (i : int) (rule : G.expr) :
       dependency_formula = dep_formula_opt;
     }
 
+(* Unlike the keys of a rule, the keys of the root mapping may be of any
+ * scalar type. YAML requires them to be unique. *)
+let check_root_keys (fields : G.expr list) : (unit, Rule_error.t) Result.t =
+  fields
+  |> List.fold_left
+       (fun (acc : (G.literal list, Rule_error.t) Result.t) (field : G.expr) ->
+         let/ keys = acc in
+         match field.G.e with
+         | G.Container (G.Tuple, (_, [ ({ e = G.L key; _ } as key_expr); _ ], _))
+           ->
+             if List.exists (G.equal_literal key) keys then
+               let t = AST_generic_helpers.first_info_of_any (G.E key_expr) in
+               Error (duplicate_key_error None (Tok.content_of_tok t) t)
+             else Ok (key :: keys)
+         | _ -> yaml_error_at_expr field "Not a valid key value pair")
+       (Ok [])
+  |> Result.map (fun (_keys : G.literal list) -> ())
+
+let rules_entry (fields : G.expr list) : G.expr option =
+  fields
+  |> List.find_map (fun (field : G.expr) ->
+         match field.G.e with
+         | G.Container
+             ( G.Tuple,
+               (_, [ { e = G.L (G.String (_, ("rules", _), _)); _ }; value ], _)
+             ) ->
+             Some value
+         | _ -> None)
+
 let parse_generic_ast ?(error_recovery = false) ?rewrite_rule_ids
     (file : Fpath.t) (ast : AST_generic.program) :
     (Rule_error.rules_and_invalid, Rule_error.t) result =
@@ -953,19 +982,18 @@ let parse_generic_ast ?(error_recovery = false) ?rewrite_rule_ids
               "missing rules entry as top-level key"
           in
           match e.e with
-          | Container (Dict, _) ->
-              let/ root_dict = parse_dict_no_env "rule file" e in
+          | Container (Dict, (_, fields, _)) ->
+              let/ () = check_root_keys fields in
               let/ rules =
-                match dict_take_opt root_dict "rules" with
+                match rules_entry fields with
                 | None -> missing_rules_field ()
-                | Some (_key, rules) -> (
+                | Some rules -> (
                     match rules.G.e with
                     | G.Container (G.Array, (_tok, rules, _r)) -> Ok rules
                     | _ ->
                         yaml_error_at_expr rules
                           "expected a list of rules following `rules:`")
               in
-              let/ () = check_that_dict_is_empty root_dict in
               Ok rules
           (* the top level of a rule file is a mapping holding `rules:`; a
              sequence or a scalar at the top level is not a rule file *)
@@ -1011,9 +1039,15 @@ let parse_generic_ast ?(error_recovery = false) ?rewrite_rule_ids
  * Note that we can't generate a Rule.Err in Yaml_to_generic directly
  * because we don't want parsing/other/ to depend on core/.
  *)
-let parse_yaml_rule_file ~is_target (file : Fpath.t) =
-  let str = UFile.read_file file in
-  try Ok (Yaml_to_generic.parse_yaml_file ~is_target file str) with
+let parse_yaml_rule_file (file : Fpath.t) =
+  try
+    Ok
+      (Yaml_to_generic.rule_file
+         ~max_expansion_ratio:
+           Limits_semgrep.yaml_MAX_EXPANSION_RATIO
+         ~max_expansion_difference:
+           Limits_semgrep.yaml_MAX_EXPANSION_DIFFERENCE file)
+  with
   | Parsing_error.Other_error (s, t) ->
       Error (Rule_error.mk_error (InvalidYaml (s, t)))
 
@@ -1068,7 +1102,7 @@ let parse_file ?error_recovery ?rewrite_rule_ids file :
         let core = Desugar_jsonnet.desugar_program file ast in
         let value_ = Eval_jsonnet.eval_program core in
         Ok (Manifest_jsonnet_to_AST_generic.manifest_value value_)
-    | FT.Config FT.Yaml -> parse_yaml_rule_file ~is_target:true file
+    | FT.Config FT.Yaml -> parse_yaml_rule_file file
     | _ ->
         (* TODO: suspicious code duplication. The same error message
            occurs in Translate_rule.ml *)
@@ -1077,7 +1111,7 @@ let parse_file ?error_recovery ?rewrite_rule_ids file :
               "Wrong rule format, only JSON/YAML/JSONNET are valid. Trying to \
                parse %s as YAML"
               !!file);
-        parse_yaml_rule_file ~is_target:true file
+        parse_yaml_rule_file file
   in
   parse_generic_ast ?error_recovery ?rewrite_rule_ids file ast
 

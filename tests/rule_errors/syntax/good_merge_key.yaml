@@ -1,0 +1,8 @@
+rules:
+  - id: merge-key
+    languages: [python]
+    severity: INFO
+    message: found
+    pattern: $X == $X
+    metadata:
+      <<: an ordinary key

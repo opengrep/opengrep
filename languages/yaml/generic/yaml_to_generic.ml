@@ -43,6 +43,10 @@ module G = AST_generic
 (* Types *)
 (*****************************************************************************)
 
+type anchored_node = { node : G.expr * E.pos; expanded_size : int }
+
+type yaml_input_kind = Target_file | Rule_file | Pattern
+
 (* right now we just pass down the filename in the environment, but
  * we could need to pass more information later.
  *)
@@ -60,16 +64,18 @@ type env = {
   (* From yaml.mli: "[parser] tracks the state of generating {!Event.t}
    * values" *)
   parser : S.parser;
-  anchors : (string, G.expr * E.pos) Hashtbl.t;
+  anchors : (string, anchored_node) Hashtbl.t;
   mutable last_event : (E.t * E.pos) option;
-  is_target : bool;
+  input_kind : yaml_input_kind;
+  (* An alias refers only to an anchor defined before it, so the expanded
+   * size of its anchored node is known when the alias is read. *)
+  mutable unexpanded_size : int;
+  mutable expanded_size : int;
 }
 
 (*****************************************************************************)
 (* Helper functions *)
 (*****************************************************************************)
-
-exception UnrecognizedAlias of Tok.t
 
 let sgrep_ellipses_inline = "__sgrep_ellipses__"
 let sgrep_ellipses = "__sgrep_ellipses__: __sgrep_ellipses__"
@@ -176,6 +182,21 @@ let get_res (file : Fpath.t) = function
       raise (Parsing_error.Other_error (str, tok))
   | Result.Ok v -> v
 
+let check_expanded_size ~(max_expansion_ratio : int)
+    ~(max_expansion_difference : int) (env : env) : unit =
+  if
+    env.expanded_size > max_expansion_ratio * env.unexpanded_size
+    || env.expanded_size - env.unexpanded_size > max_expansion_difference
+  then
+    raise
+      (Parsing_error.Other_error
+         ( Printf.sprintf
+             "the expansion of the YAML aliases is too large: the expanded \
+              size may be at most %d times the size and may exceed it by at \
+              most %d"
+             max_expansion_ratio max_expansion_difference,
+           Tok.tok_of_loc (Tok.first_loc_of_file env.file) ))
+
 let do_parse env =
   match S.do_parse env.parser with
   (* like get_res, but with better error location *)
@@ -198,18 +219,54 @@ let do_parse env =
 (* Parser functions *)
 (*****************************************************************************)
 
-let make_node f anchor args env =
+(* A saturated expanded size exceeds the ratio bound of check_expanded_size
+ * whenever the unexpanded size is below max_int / max_expansion_ratio. *)
+let add_to_expanded_size (env : env) (size : int) : unit =
+  env.expanded_size <-
+    (if env.expanded_size > Int.max_int - size then Int.max_int
+     else env.expanded_size + size)
+
+let tag_size (tag : string option) : int =
+  match tag with
+  | None -> 0
+  | Some tag -> String.length tag
+
+let scalar_size (tag : string option) (value : string) : int =
+  Int.max 1 (String.length value) + tag_size tag
+
+let collection_size (tag : string option) : int = 1 + tag_size tag
+
+let count_node (env : env) (size : int) : unit =
+  env.unexpanded_size <- env.unexpanded_size + size;
+  add_to_expanded_size env size
+
+(* [expanded_size_before] is [env.expanded_size] before the node's children
+ * were read. *)
+let make_node f anchor ~(size : int) (expanded_size_before : int) args env =
   let node_expr = f args env in
+  count_node env size;
   (match anchor with
-  | Some anchor -> Hashtbl.add env.anchors anchor node_expr
+  | Some anchor ->
+      Hashtbl.add env.anchors anchor
+        {
+          node = node_expr;
+          expanded_size = env.expanded_size - expanded_size_before;
+        }
   | None -> ());
   node_expr
 
 let make_alias anchor pos env =
   let t = mk_tok pos anchor env in
   match Hashtbl.find env.anchors anchor with
-  | (expr, _p) -> (G.e (G.Alias ((anchor, t), expr)), pos)
-  | exception Not_found -> raise (UnrecognizedAlias t)
+  | { node = expr, _p; expanded_size } -> (
+      env.unexpanded_size <- env.unexpanded_size + 1;
+      add_to_expanded_size env expanded_size;
+      match env.input_kind with
+      | Rule_file -> (expr, pos)
+      | Target_file
+      | Pattern ->
+          (G.e (G.Alias ((anchor, t), expr)), pos))
+  | exception Not_found -> error "Unrecognized alias" (E.Alias { anchor }) pos env
 
 (*
    A tag is a sort of type annotation e.g. '!number 42' tags the value
@@ -252,9 +309,16 @@ let scalar (tag, pos, value, (style : Y.scalar_style)) env : G.expr * E.pos =
     | `Any ->
         false
   in
+  let is_pattern =
+    match env.input_kind with
+    | Pattern -> true
+    | Target_file
+    | Rule_file ->
+        false
+  in
   let expr =
-    if AST_generic.is_metavar_name value && (not env.is_target) && not quoted
-    then G.N (mk_id value pos env) |> G.e
+    if AST_generic.is_metavar_name value && is_pattern && not quoted then
+      G.N (mk_id value pos env) |> G.e
     else
       let token = mk_tok ~style pos value env in
       (if quoted then G.L (G.String (fb (value, token)))
@@ -369,16 +433,20 @@ let parse (env : env) : G.expr list =
       | Some r -> r
     in
     match res with
-    | E.Alias { anchor }, pos -> (
-        try make_alias anchor pos env with
-        | UnrecognizedAlias _ ->
-            (error "Unrecognized alias" (E.Alias { anchor }) pos env, pos))
+    | E.Alias { anchor }, pos -> make_alias anchor pos env
     | E.Scalar { anchor; tag; value; style; _ }, pos ->
-        make_node scalar anchor (tag, pos, value, style) env
+        make_node scalar anchor ~size:(scalar_size tag value) env.expanded_size
+          (tag, pos, value, style) env
     | E.Sequence_start { anchor; tag; _ }, pos ->
-        make_node sequence anchor (tag, pos, read_sequence []) env
+        let expanded_size_before = env.expanded_size in
+        let items = read_sequence [] in
+        make_node sequence anchor ~size:(collection_size tag)
+          expanded_size_before (tag, pos, items) env
     | E.Mapping_start { anchor; tag; _ }, pos ->
-        make_node mappings anchor (tag, pos, read_mappings []) env
+        let expanded_size_before = env.expanded_size in
+        let entries = read_mappings [] in
+        make_node mappings anchor ~size:(collection_size tag)
+          expanded_size_before (tag, pos, entries) env
     | v, pos ->
         error "Expected a valid YAML element or end of sequence, got" v pos env
   and read_sequence acc : G.expr list * E.pos =
@@ -423,14 +491,17 @@ let parse (env : env) : G.expr list =
     let key, pos1 =
       match first_node with
       | E.Scalar { anchor; tag; value; style; _ }, pos ->
-          make_node scalar anchor (tag, pos, value, style) env
-      | E.Mapping_start _, start_pos ->
+          make_node scalar anchor ~size:(scalar_size tag value)
+            env.expanded_size (tag, pos, value, style) env
+      | E.Mapping_start { tag; _ }, start_pos ->
           let _mappings, end_pos = read_mappings [] in
+          count_node env (collection_size tag);
           ( G.OtherExpr
               ( ("Mapping", mk_tok start_pos "" env),
                 [ G.Str (fb ("", mk_tok end_pos "" env)) ] )
             |> G.e,
             end_pos )
+      | E.Alias { anchor }, pos -> make_alias anchor pos env
       | v, pos -> error "Expected a valid scalar, got" v pos env
     in
     let value, pos2 = read_node () in
@@ -624,7 +695,9 @@ let mask_unicode str =
 (* Entry points *)
 (*****************************************************************************)
 
-let parse_yaml_file ~is_target (file : Fpath.t) str =
+let parse_yaml_file ~(input_kind : yaml_input_kind)
+    ~(max_expansion_ratio : int) ~(max_expansion_difference : int)
+    (file : Fpath.t) str : G.program =
   (* we do not preprocess the yaml here; ellipsis should be transformed
    * only in the pattern *)
   let bytepos_to_pos =
@@ -639,15 +712,23 @@ let parse_yaml_file ~is_target (file : Fpath.t) str =
       parser;
       anchors = Hashtbl.create 1;
       last_event = None;
-      is_target;
+      input_kind;
+      unexpanded_size = 0;
+      expanded_size = 0;
     }
   in
   let xs = parse env in
+  check_expanded_size ~max_expansion_ratio ~max_expansion_difference env;
   List_.map G.exprstmt xs
+
+let rule_file ~(max_expansion_ratio : int) ~(max_expansion_difference : int)
+    (file : Fpath.t) : G.program =
+  parse_yaml_file ~input_kind:Rule_file ~max_expansion_ratio
+    ~max_expansion_difference file (UFile.read_file file)
 
 (* The entry points for yaml-language parsing *)
 
-let any str =
+let any ~(max_expansion_ratio : int) ~(max_expansion_difference : int) str =
   let file = Fpath.v "<pattern_file>" in
   let str = preprocess_yaml (mask_unicode str) in
   let parser = get_res file (S.parser str) in
@@ -659,12 +740,17 @@ let any str =
       parser;
       anchors = Hashtbl.create 1;
       last_event = None;
-      is_target = false;
+      input_kind = Pattern;
+      unexpanded_size = 0;
+      expanded_size = 0;
     }
   in
   let xs = parse env in
+  check_expanded_size ~max_expansion_ratio ~max_expansion_difference env;
   make_pattern_expr xs
 
-let program (file : Fpath.t) =
+let program ~(max_expansion_ratio : int) ~(max_expansion_difference : int)
+    (file : Fpath.t) =
   let str = mask_unicode (UFile.read_file file) in
-  parse_yaml_file ~is_target:true file str
+  parse_yaml_file ~input_kind:Target_file ~max_expansion_ratio
+    ~max_expansion_difference file str

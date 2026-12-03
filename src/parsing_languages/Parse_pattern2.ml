@@ -34,7 +34,11 @@ let parse_pattern options lang str =
   *)
   match lang with
   (* use adhoc parser (neither menhir nor tree-sitter) *)
-  | Lang.Yaml -> Yaml_to_generic.any str
+  | Lang.Yaml ->
+      Yaml_to_generic.any
+        ~max_expansion_ratio:Limits_semgrep.yaml_MAX_EXPANSION_RATIO
+        ~max_expansion_difference:
+          Limits_semgrep.yaml_MAX_EXPANSION_DIFFERENCE str
   | Lang.Scala ->
       let any = Parse_scala.any_of_string str in
       Scala_to_generic.any any

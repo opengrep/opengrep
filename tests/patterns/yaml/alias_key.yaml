@@ -1,0 +1,4 @@
+x-key: &key name
+# ERROR: match
+*key : value
+other: value

@@ -1,0 +1,33 @@
+--- begin input files ---
+rules/good_alias_expansion_within_limits.yaml
+target.py
+--- end input files ---
+Initialized empty Git repository in <TMP>/<MASKED>/.git/
+[main (root-commit) <MASKED>] Add files
+ 2 files changed, 11 insertions(+)
+ create mode 100644 rules/good_alias_expansion_within_limits.yaml
+ create mode 100644 target.py
+
+
+┌────────────────┐
+│ 1 Code Finding │
+└────────────────┘
+
+    target.py
+     ❱ rules.alias-expansion-within-limits
+          found
+
+            1┆ x == x
+
+exit code: 0
+--- begin input files ---
+rules/good_alias_expansion_within_limits.yaml
+target.py
+--- end input files ---
+Initialized empty Git repository in <TMP>/<MASKED>/.git/
+[main (root-commit) <MASKED>] Add files
+ 2 files changed, 11 insertions(+)
+ create mode 100644 rules/good_alias_expansion_within_limits.yaml
+ create mode 100644 target.py
+{"version":"<MASKED>","results":[{"check_id":"rules.alias-expansion-within-limits","path":"target.py","start":{"line":1,"col":1,"offset":0},"end":{"line":1,"col":7,"offset":6},"extra":{"metavars":{"$X":{"start":{"line":1,"col":1,"offset":0},"end":{"line":1,"col":2,"offset":1},"abstract_content":"x"}},"message":"found","metadata":{},"severity":"INFO","fingerprint":"d7f45aaae3631d3c5714c9932dac8b5bc324afce24975f8a03ea397ae7cc63d985ff5a47c77769e194cbc31b3c4711df4a1ca2dfc93dafe579ba936b85a217c1_0","lines":"x == x","is_ignored":false,"validation_state":"NO_VALIDATOR","engine_kind":"Opengrep"}}],"errors":[],"paths":{"scanned":["target.py"]},"interfile_languages_used":[],"skipped_rules":[]}
+exit code: 0

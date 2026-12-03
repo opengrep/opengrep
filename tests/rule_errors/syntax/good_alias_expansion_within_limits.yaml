@@ -1,0 +1,10 @@
+rules:
+  - id: alias-expansion-within-limits
+    languages: [python]
+    severity: INFO
+    message: found
+    pattern: $X == $X
+x-l0: &l0 [a, a, a, a, a, a, a, a, a, a]
+x-l1: &l1 [*l0, *l0, *l0, *l0, *l0, *l0, *l0, *l0, *l0, *l0]
+x-l2: &l2 [*l1, *l1, *l1, *l1, *l1, *l1, *l1, *l1, *l1, *l1]
+x-l3: [*l2, *l2]

@@ -1,0 +1,16 @@
+rules:
+  - id: rule_file_alias_mapping_eval
+    languages: [python]
+    severity: ERROR
+    message: eval call with a literal
+    patterns:
+      - &call_with_literal
+        pattern-inside: $F("...")
+      - pattern: eval(...)
+  - id: rule_file_alias_mapping_exec
+    languages: [python]
+    severity: ERROR
+    message: exec call with a literal
+    patterns:
+      - *call_with_literal
+      - pattern: exec(...)

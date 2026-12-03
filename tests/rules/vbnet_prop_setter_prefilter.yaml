@@ -11,6 +11,6 @@ rules:
               End Set
           End Property
       End Class
-    languages: [vbnet]
+    languages: [vb]
     message: vbnet property with get and set accessors
     severity: INFO

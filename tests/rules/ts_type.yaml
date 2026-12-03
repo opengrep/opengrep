@@ -3,6 +3,7 @@ rules:
   languages:
   - ts
   severity: WARNING
+  message: test
   mode: taint
   pattern-sources:
     - patterns:
