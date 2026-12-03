@@ -284,8 +284,8 @@ let metavars startp_of_match_range (s, mval) =
  * directly from semgrep-core (to avoid some boilerplate code in
  * pysemgrep).
  *)
-let content_of_loc (loc : Out.location) : string =
-  OutUtils.content_of_file_at_range (loc.start, loc.end_) loc.path
+let content_request (loc : Out.location) : File_snippets.request =
+  (loc.path, (loc.start.offset, loc.end_.offset))
 
 let location_of_token token : Out.location option =
   match token with
@@ -307,7 +307,53 @@ let location_of_token token : Out.location option =
 let step ?(children : Out.match_dataflow_trace = [])
     (kind : Out.match_dataflow_step_kind) (location : Out.location) :
     Out.match_dataflow_step =
-  { kind; location; content = content_of_loc location; children }
+  (* the content is cut out of the file of the location by
+     with_trace_contents, for all the matches of an output step at once *)
+  { kind; location; content = ""; children }
+
+(* The pieces of files that the contents of the steps of [trace] are, each
+   step before the steps under it. *)
+let content_requests (trace : Out.match_dataflow_trace) :
+    File_snippets.request list =
+  OutUtils.flat_dataflow_steps trace
+  |> List_.map (fun (step : Out.match_dataflow_step) ->
+         content_request step.location)
+
+let rec with_contents (contents : string File_snippets.t)
+    (trace : Out.match_dataflow_trace) : Out.match_dataflow_trace =
+  trace
+  |> List_.map (fun (step : Out.match_dataflow_step) ->
+         let path, range = content_request step.location in
+         let content = File_snippets.find contents path range in
+         let children = with_contents contents step.children in
+         { step with content; children })
+
+(* The contents of the steps of the dataflow traces of [matches], each file
+   read once, in the order of the steps. *)
+let trace_contents (matches : Out.core_match list) : string File_snippets.t =
+  matches
+  |> List.concat_map (fun (m : Out.core_match) ->
+         m.extra.dataflow_trace |> Option.to_list
+         |> List.concat_map content_requests)
+  |> File_snippets.collect ~read:File_snippets.read_bytes
+       ~cut:(fun (_ : Fpath.t) (pieces : File_snippets.pieces)
+                 (range : int * int) ->
+         match File_snippets.bytes_of pieces range with
+         | Some (content : string) -> content
+         | None ->
+             OutUtils.content_at_range range
+               (Lazy.force (File_snippets.contents pieces)))
+
+let with_trace_contents (contents : string File_snippets.t)
+    (m : Out.core_match) : Out.core_match =
+  match m.extra.dataflow_trace with
+  | None -> m
+  | Some (trace : Out.match_dataflow_trace) ->
+      {
+        m with
+        extra =
+          { m.extra with dataflow_trace = Some (with_contents contents trace) };
+      }
 
 (* The steps of [path]. A call that the taint goes through is a step with
    the path inside the function under it. [roles] is false in the path
@@ -512,6 +558,24 @@ let match_to_match ?(inline = false) (x : Core_result.processed_match) :
       Error err
 [@@profiling]
 
+let matches_to_matches ?(inline : bool option)
+    (xs : Core_result.processed_match list) :
+    (Out.core_match, Core_error.t) result list =
+  let results = List_.map (match_to_match ?inline) xs in
+  let contents = trace_contents (List.filter_map Result.to_option results) in
+  List_.map (Result.map (with_trace_contents contents)) results
+
+let unsafe_matches_to_matches (pms : Core_match.t list) : Out.core_match list
+    =
+  let matches =
+    List_.map
+      (fun (pm : Core_match.t) ->
+        unsafe_match_to_match (Core_result.mk_processed_match pm))
+      pms
+  in
+  let contents = trace_contents matches in
+  List_.map (with_trace_contents contents) matches
+
 (* less: Semgrep_error_code should be defined fully Output_from_core.atd
  * so we would not need those conversions
  *)
@@ -533,15 +597,9 @@ let extra_to_extra (extra : Matching_explanation.extra) :
     Out.matching_explanation_extra =
   {
     before_negation_matches =
-      extra.before_negation_matches
-      |> Option.map
-           (List_.map (fun pm ->
-                unsafe_match_to_match (Core_result.mk_processed_match pm)));
+      extra.before_negation_matches |> Option.map unsafe_matches_to_matches;
     before_filter_matches =
-      extra.before_filter_matches
-      |> Option.map
-           (List_.map (fun pm ->
-                unsafe_match_to_match (Core_result.mk_processed_match pm)));
+      extra.before_filter_matches |> Option.map unsafe_matches_to_matches;
   }
 
 let rec explanation_to_explanation (exp : Matching_explanation.t) :
@@ -551,10 +609,7 @@ let rec explanation_to_explanation (exp : Matching_explanation.t) :
   {
     op;
     children = children |> List_.map explanation_to_explanation;
-    matches =
-      matches
-      |> List_.map (fun pm ->
-             unsafe_match_to_match (Core_result.mk_processed_match pm));
+    matches = unsafe_matches_to_matches matches;
     loc = OutUtils.location_of_token_location tloc;
     extra = Option.map extra_to_extra extra;
   }
@@ -639,7 +694,7 @@ let core_output_of_matches_and_errors ?(inline = false)
     ?(interfile_dedup_by = Core_match.Sink) (res : Core_result.t) :
     Out.core_output =
   let matches, new_errs =
-    Result_.partition (match_to_match ~inline) res.processed_matches
+    matches_to_matches ~inline res.processed_matches |> Result_.partition Fun.id
   in
   let errs = new_errs @ res.errors in
   {

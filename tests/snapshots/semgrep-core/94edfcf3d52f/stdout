@@ -1,0 +1,414 @@
+--- begin input files ---
+a.py
+many-taint-traces.yaml
+--- end input files ---
+Initialized empty Git repository in <TMP>/<MASKED>/.git/
+[main (root-commit) <MASKED>] Add files
+ 2 files changed, 309 insertions(+)
+ create mode 100644 a.py
+ create mode 100644 many-taint-traces.yaml
+a.py
+
+  warn  source-to-sink
+  source() reaches sink()
+
+     5: sink(c)
+        │
+        ├─ source           2: a = source()
+        ├─ through          2: a = source()
+        ├─ through          3: b = a
+        ├─ through          4: c = b
+        └─ sink             5: sink(c)
+
+    11: sink(c)
+        │
+        ├─ source            8: a = source()
+        ├─ through           8: a = source()
+        ├─ through           9: b = a
+        ├─ through          10: c = b
+        └─ sink             11: sink(c)
+
+    17: sink(c)
+        │
+        ├─ source           14: a = source()
+        ├─ through          14: a = source()
+        ├─ through          15: b = a
+        ├─ through          16: c = b
+        └─ sink             17: sink(c)
+
+    23: sink(c)
+        │
+        ├─ source           20: a = source()
+        ├─ through          20: a = source()
+        ├─ through          21: b = a
+        ├─ through          22: c = b
+        └─ sink             23: sink(c)
+
+    29: sink(c)
+        │
+        ├─ source           26: a = source()
+        ├─ through          26: a = source()
+        ├─ through          27: b = a
+        ├─ through          28: c = b
+        └─ sink             29: sink(c)
+
+    35: sink(c)
+        │
+        ├─ source           32: a = source()
+        ├─ through          32: a = source()
+        ├─ through          33: b = a
+        ├─ through          34: c = b
+        └─ sink             35: sink(c)
+
+    41: sink(c)
+        │
+        ├─ source           38: a = source()
+        ├─ through          38: a = source()
+        ├─ through          39: b = a
+        ├─ through          40: c = b
+        └─ sink             41: sink(c)
+
+    47: sink(c)
+        │
+        ├─ source           44: a = source()
+        ├─ through          44: a = source()
+        ├─ through          45: b = a
+        ├─ through          46: c = b
+        └─ sink             47: sink(c)
+
+    53: sink(c)
+        │
+        ├─ source           50: a = source()
+        ├─ through          50: a = source()
+        ├─ through          51: b = a
+        ├─ through          52: c = b
+        └─ sink             53: sink(c)
+
+    59: sink(c)
+        │
+        ├─ source           56: a = source()
+        ├─ through          56: a = source()
+        ├─ through          57: b = a
+        ├─ through          58: c = b
+        └─ sink             59: sink(c)
+
+    65: sink(c)
+        │
+        ├─ source           62: a = source()
+        ├─ through          62: a = source()
+        ├─ through          63: b = a
+        ├─ through          64: c = b
+        └─ sink             65: sink(c)
+
+    71: sink(c)
+        │
+        ├─ source           68: a = source()
+        ├─ through          68: a = source()
+        ├─ through          69: b = a
+        ├─ through          70: c = b
+        └─ sink             71: sink(c)
+
+    77: sink(c)
+        │
+        ├─ source           74: a = source()
+        ├─ through          74: a = source()
+        ├─ through          75: b = a
+        ├─ through          76: c = b
+        └─ sink             77: sink(c)
+
+    83: sink(c)
+        │
+        ├─ source           80: a = source()
+        ├─ through          80: a = source()
+        ├─ through          81: b = a
+        ├─ through          82: c = b
+        └─ sink             83: sink(c)
+
+    89: sink(c)
+        │
+        ├─ source           86: a = source()
+        ├─ through          86: a = source()
+        ├─ through          87: b = a
+        ├─ through          88: c = b
+        └─ sink             89: sink(c)
+
+    95: sink(c)
+        │
+        ├─ source           92: a = source()
+        ├─ through          92: a = source()
+        ├─ through          93: b = a
+        ├─ through          94: c = b
+        └─ sink             95: sink(c)
+
+   101: sink(c)
+        │
+        ├─ source            98: a = source()
+        ├─ through           98: a = source()
+        ├─ through           99: b = a
+        ├─ through          100: c = b
+        └─ sink             101: sink(c)
+
+   107: sink(c)
+        │
+        ├─ source           104: a = source()
+        ├─ through          104: a = source()
+        ├─ through          105: b = a
+        ├─ through          106: c = b
+        └─ sink             107: sink(c)
+
+   113: sink(c)
+        │
+        ├─ source           110: a = source()
+        ├─ through          110: a = source()
+        ├─ through          111: b = a
+        ├─ through          112: c = b
+        └─ sink             113: sink(c)
+
+   119: sink(c)
+        │
+        ├─ source           116: a = source()
+        ├─ through          116: a = source()
+        ├─ through          117: b = a
+        ├─ through          118: c = b
+        └─ sink             119: sink(c)
+
+   125: sink(c)
+        │
+        ├─ source           122: a = source()
+        ├─ through          122: a = source()
+        ├─ through          123: b = a
+        ├─ through          124: c = b
+        └─ sink             125: sink(c)
+
+   131: sink(c)
+        │
+        ├─ source           128: a = source()
+        ├─ through          128: a = source()
+        ├─ through          129: b = a
+        ├─ through          130: c = b
+        └─ sink             131: sink(c)
+
+   137: sink(c)
+        │
+        ├─ source           134: a = source()
+        ├─ through          134: a = source()
+        ├─ through          135: b = a
+        ├─ through          136: c = b
+        └─ sink             137: sink(c)
+
+   143: sink(c)
+        │
+        ├─ source           140: a = source()
+        ├─ through          140: a = source()
+        ├─ through          141: b = a
+        ├─ through          142: c = b
+        └─ sink             143: sink(c)
+
+   149: sink(c)
+        │
+        ├─ source           146: a = source()
+        ├─ through          146: a = source()
+        ├─ through          147: b = a
+        ├─ through          148: c = b
+        └─ sink             149: sink(c)
+
+   155: sink(c)
+        │
+        ├─ source           152: a = source()
+        ├─ through          152: a = source()
+        ├─ through          153: b = a
+        ├─ through          154: c = b
+        └─ sink             155: sink(c)
+
+   161: sink(c)
+        │
+        ├─ source           158: a = source()
+        ├─ through          158: a = source()
+        ├─ through          159: b = a
+        ├─ through          160: c = b
+        └─ sink             161: sink(c)
+
+   167: sink(c)
+        │
+        ├─ source           164: a = source()
+        ├─ through          164: a = source()
+        ├─ through          165: b = a
+        ├─ through          166: c = b
+        └─ sink             167: sink(c)
+
+   173: sink(c)
+        │
+        ├─ source           170: a = source()
+        ├─ through          170: a = source()
+        ├─ through          171: b = a
+        ├─ through          172: c = b
+        └─ sink             173: sink(c)
+
+   179: sink(c)
+        │
+        ├─ source           176: a = source()
+        ├─ through          176: a = source()
+        ├─ through          177: b = a
+        ├─ through          178: c = b
+        └─ sink             179: sink(c)
+
+   185: sink(c)
+        │
+        ├─ source           182: a = source()
+        ├─ through          182: a = source()
+        ├─ through          183: b = a
+        ├─ through          184: c = b
+        └─ sink             185: sink(c)
+
+   191: sink(c)
+        │
+        ├─ source           188: a = source()
+        ├─ through          188: a = source()
+        ├─ through          189: b = a
+        ├─ through          190: c = b
+        └─ sink             191: sink(c)
+
+   197: sink(c)
+        │
+        ├─ source           194: a = source()
+        ├─ through          194: a = source()
+        ├─ through          195: b = a
+        ├─ through          196: c = b
+        └─ sink             197: sink(c)
+
+   203: sink(c)
+        │
+        ├─ source           200: a = source()
+        ├─ through          200: a = source()
+        ├─ through          201: b = a
+        ├─ through          202: c = b
+        └─ sink             203: sink(c)
+
+   209: sink(c)
+        │
+        ├─ source           206: a = source()
+        ├─ through          206: a = source()
+        ├─ through          207: b = a
+        ├─ through          208: c = b
+        └─ sink             209: sink(c)
+
+   215: sink(c)
+        │
+        ├─ source           212: a = source()
+        ├─ through          212: a = source()
+        ├─ through          213: b = a
+        ├─ through          214: c = b
+        └─ sink             215: sink(c)
+
+   221: sink(c)
+        │
+        ├─ source           218: a = source()
+        ├─ through          218: a = source()
+        ├─ through          219: b = a
+        ├─ through          220: c = b
+        └─ sink             221: sink(c)
+
+   227: sink(c)
+        │
+        ├─ source           224: a = source()
+        ├─ through          224: a = source()
+        ├─ through          225: b = a
+        ├─ through          226: c = b
+        └─ sink             227: sink(c)
+
+   233: sink(c)
+        │
+        ├─ source           230: a = source()
+        ├─ through          230: a = source()
+        ├─ through          231: b = a
+        ├─ through          232: c = b
+        └─ sink             233: sink(c)
+
+   239: sink(c)
+        │
+        ├─ source           236: a = source()
+        ├─ through          236: a = source()
+        ├─ through          237: b = a
+        ├─ through          238: c = b
+        └─ sink             239: sink(c)
+
+   245: sink(c)
+        │
+        ├─ source           242: a = source()
+        ├─ through          242: a = source()
+        ├─ through          243: b = a
+        ├─ through          244: c = b
+        └─ sink             245: sink(c)
+
+   251: sink(c)
+        │
+        ├─ source           248: a = source()
+        ├─ through          248: a = source()
+        ├─ through          249: b = a
+        ├─ through          250: c = b
+        └─ sink             251: sink(c)
+
+   257: sink(c)
+        │
+        ├─ source           254: a = source()
+        ├─ through          254: a = source()
+        ├─ through          255: b = a
+        ├─ through          256: c = b
+        └─ sink             257: sink(c)
+
+   263: sink(c)
+        │
+        ├─ source           260: a = source()
+        ├─ through          260: a = source()
+        ├─ through          261: b = a
+        ├─ through          262: c = b
+        └─ sink             263: sink(c)
+
+   269: sink(c)
+        │
+        ├─ source           266: a = source()
+        ├─ through          266: a = source()
+        ├─ through          267: b = a
+        ├─ through          268: c = b
+        └─ sink             269: sink(c)
+
+   275: sink(c)
+        │
+        ├─ source           272: a = source()
+        ├─ through          272: a = source()
+        ├─ through          273: b = a
+        ├─ through          274: c = b
+        └─ sink             275: sink(c)
+
+   281: sink(c)
+        │
+        ├─ source           278: a = source()
+        ├─ through          278: a = source()
+        ├─ through          279: b = a
+        ├─ through          280: c = b
+        └─ sink             281: sink(c)
+
+   287: sink(c)
+        │
+        ├─ source           284: a = source()
+        ├─ through          284: a = source()
+        ├─ through          285: b = a
+        ├─ through          286: c = b
+        └─ sink             287: sink(c)
+
+   293: sink(c)
+        │
+        ├─ source           290: a = source()
+        ├─ through          290: a = source()
+        ├─ through          291: b = a
+        ├─ through          292: c = b
+        └─ sink             293: sink(c)
+
+   299: sink(c)
+        │
+        ├─ source           296: a = source()
+        ├─ through          296: a = source()
+        ├─ through          297: b = a
+        ├─ through          298: c = b
+        └─ sink             299: sink(c)
+

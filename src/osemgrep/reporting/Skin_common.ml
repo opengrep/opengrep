@@ -240,7 +240,8 @@ let step_label (kind : Findings_layout.step_kind) : string =
    formatter, not of stdout: the same report also goes to -o/--text-output,
    whose buffer has no renderer and must contain no escapes while the
    terminal receives colour. *)
-let pp_origins (ctx : Skin.ctx) (look : finding_look) ~(code_digits : int) ppf
+let pp_origins (ctx : Skin.ctx) (look : finding_look)
+    ~(trace_lines : string list File_snippets.t) ~(code_digits : int) ppf
     (origins : Findings_layout.origin list) : unit =
   let digits =
     Findings_layout.trace_line_digits
@@ -292,6 +293,7 @@ let pp_origins (ctx : Skin.ctx) (look : finding_look) ~(code_digits : int) ppf
          o.trace
          |> Option.iter (fun (trace : OutJ.match_dataflow_trace) ->
                 Findings_layout.pp_dataflow_tree ~finding_path:o.finding.path
+                  ~trace_lines
                   ~line_prefix:trace_look.line_prefix ~glyph:faint
                   ~gutter:trace_look.gutter
                   ~gutter_blank:trace_look.gutter_blank
@@ -304,9 +306,12 @@ let pp_origins (ctx : Skin.ctx) (look : finding_look) ~(code_digits : int) ppf
    previous one in the same file: the report prints the rule once and the
    snippets after it. The blank line under the message is omitted too, since
    the previous finding ends with one. [more_follows] is true when the next
-   finding is such a repeat. *)
-let pp_finding ?(group : OutJ.cli_match list = []) ?(heading = true)
-    ?(more_follows = false) (ctx : Skin.ctx) (look : look) ppf
+   finding is such a repeat. [origins] are Findings_layout.origins of the
+   finding and of the findings grouped with it. *)
+let pp_finding ?(heading = true) ?(more_follows = false)
+    ~(origins : Findings_layout.origin list)
+    ~(trace_lines : string list File_snippets.t)
+    (ctx : Skin.ctx) (look : look) ppf
     (m : OutJ.cli_match) : unit =
   let finding_look = look.finding m.extra.severity in
   (* Checked here rather than where [heading] is computed, so that no caller
@@ -323,11 +328,7 @@ let pp_finding ?(group : OutJ.cli_match list = []) ?(heading = true)
   let digits = code_digits m lines in
   pp_context ctx finding_look ppf m;
   pp_code ctx finding_look ~digits ppf code;
-  let origins =
-    Findings_layout.origins ~is_interfile:ctx.is_interfile
-      ~show_dataflow_traces:ctx.show_dataflow_traces m group
-  in
-  pp_origins ctx finding_look ~code_digits:digits ppf origins;
+  pp_origins ctx finding_look ~trace_lines ~code_digits:digits ppf origins;
   (* a fix right under a source would read as the fix of the source *)
   let blank_before_fix =
     finding_look.blank_before_fix
@@ -373,11 +374,33 @@ let pp_finding ?(group : OutJ.cli_match list = []) ?(heading = true)
 (* The findings grouped by file, each file printed once, in input order. *)
 let pp_by_file (look : look) (ctx : Skin.ctx) ppf
     (matches : OutJ.cli_match list) : unit =
-  Findings_layout.place_findings ctx.interfile_dedup_by matches
-  |> List.iter (fun (p : Findings_layout.placed) ->
+  let placed =
+    Findings_layout.place_findings ctx.interfile_dedup_by matches
+    |> List_.map (fun (p : Findings_layout.placed) ->
+           ( p,
+             Findings_layout.origins ~is_interfile:ctx.is_interfile
+               ~show_dataflow_traces:ctx.show_dataflow_traces p.lead p.group ))
+  in
+  (* the lines of the traces that pp_origins prints *)
+  let trace_lines =
+    placed
+    |> List.concat_map
+         (fun
+           ((_, origins) : Findings_layout.placed * Findings_layout.origin list)
+         -> origins)
+    |> List.concat_map (fun (o : Findings_layout.origin) ->
+           o.trace |> Option.to_list
+           |> List.concat_map Findings_layout.dataflow_tree_locations)
+    |> Findings_layout.trace_lines_of_locations
+  in
+  placed
+  |> List.iter
+       (fun
+         ((p, origins) : Findings_layout.placed * Findings_layout.origin list)
+       ->
          if p.opens_file then look.pp_file_header ctx ppf !!(p.lead.path);
-         pp_finding ~group:p.group ~heading:p.heading ~more_follows:p.continued
-           ctx look ppf p.lead)
+         pp_finding ~heading:p.heading ~more_follows:p.continued ~origins
+           ~trace_lines ctx look ppf p.lead)
 
 (* The distinct rules of the blocking findings. There is no list for the
    non-blocking ones, which do not fail the run. *)

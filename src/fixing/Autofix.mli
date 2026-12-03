@@ -1,5 +1,7 @@
-(* core algorithm, using AST-based or basic or regex fix strategy *)
-val render_fix : Core_match.t -> Textedit.t option
+(* core algorithm, using AST-based or basic or regex fix strategy, for each
+ * match, in the order of the matches; each file is read once for all its
+ * matches *)
+val render_fixes : Core_match.t list -> Textedit.t option list
 
 (* Produce the fixes for the list of matches. Currently used for tests but
  * also in the Pre_post_core_scan.Autofix_processor now that we handle

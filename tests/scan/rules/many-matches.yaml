@@ -1,0 +1,6 @@
+rules:
+  - id: foo-call
+    languages: [python]
+    severity: INFO
+    message: foo
+    pattern: foo(...)

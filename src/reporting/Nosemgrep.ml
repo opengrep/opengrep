@@ -126,13 +126,15 @@ let recognise_and_collect ~rex (line_num, line) =
    ID which is not equal to the rule's ID.
 *)
 let rule_match_nosem ~nosem_inline_re ~nosem_previous_line_re
-    (pm : Core_match.t) : bool * Core_error.t list =
+    (file_lines : string array Lazy.t) (pm : Core_match.t) :
+    bool * Core_error.t list =
   let path = pm.path.internal_path_to_content in
   let lines =
     (* Minus one, because we need the preceding line. *)
     let start, end_ = pm.range_loc in
     let start_line = max 0 (start.pos.line - 1) in
-    UFile.lines_of_file_exn (start_line, end_.pos.line) path
+    UFile.lines_of_array_exn (start_line, end_.pos.line) path
+      (Lazy.force file_lines)
     |> List_.mapi (fun idx x -> (start_line + idx, x))
   in
 
@@ -279,10 +281,15 @@ let produce_ignored ?(config=Engine_config.default) (matches : Core_result.proce
   let nosem_previous_line_re = get_nosem_previous_line_re ~config () in
   let matches, wide_errors =
     matches
-    |> List_.map (fun (pm : Core_result.processed_match) ->
+    |> UFile.map_with_file_lines
+         (fun (pm : Core_result.processed_match) ->
+           pm.pm.path.internal_path_to_content)
+         (fun (file_lines : string array Lazy.t)
+              (pm : Core_result.processed_match) ->
            try
              let is_ignored, errors =
-               rule_match_nosem ~nosem_inline_re ~nosem_previous_line_re pm.pm
+               rule_match_nosem ~nosem_inline_re ~nosem_previous_line_re
+                 file_lines pm.pm
              in
              ({ pm with is_ignored }, errors)
            with

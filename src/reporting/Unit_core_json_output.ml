@@ -110,11 +110,13 @@ let make_core_match ?(check_id = "fake-rule-id") ?annotated_rule_id
 let make_json_test () =
   Testo.create "json_test" (fun () ->
       let result = make_core_result () in
-      let modified_result = Core_json_output.match_to_match ~inline:true result in
+      let modified_result =
+        Core_json_output.matches_to_matches ~inline:true [ result ]
+      in
       let json =
         match modified_result with
-        | Ok z -> z.extra.metadata
-        | Error _ -> failwith "failed test"
+        | [ Ok z ] -> z.extra.metadata
+        | _ -> failwith "failed test"
       in
       let string_json =
         match json with

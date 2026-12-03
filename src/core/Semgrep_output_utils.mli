@@ -2,22 +2,20 @@
    Utilities for working with the types defined in Semgrep_output_v1.atd
 *)
 
-(* internal function used for the 'lines:' field in the JSON output
- * but also now in Output.ml for the Emacs output.
- * This may raise Common.ErrorOnFile "out of bound access".
+(* The lines of the range in the lines of the file, as [UFile.cat_array]
+ * returns them, for the 'lines:' field in the JSON output and the Emacs
+ * output. This may raise Common.ErrorOnFile "out of bound access".
  *)
-val lines_of_file_at_range_exn :
+val lines_of_array_at_range_exn :
   Semgrep_output_v1_t.position * Semgrep_output_v1_t.position ->
   Fpath.t ->
+  string array ->
   string list
 
-(* used to interpolate metavars in the 'message:' field and
- * for the dataflow call traces.
+(* The text between two byte offsets of the contents of a file, for the
+ * dataflow call traces.
  *)
-val content_of_file_at_range :
-  Semgrep_output_v1_t.position * Semgrep_output_v1_t.position ->
-  Fpath.t ->
-  string
+val content_at_range : int * int -> string -> string
 
 val position_of_token_location : Tok.location -> Semgrep_output_v1_t.position
 

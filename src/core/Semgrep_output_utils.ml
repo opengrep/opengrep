@@ -40,11 +40,10 @@ let first_and_last = function
  * python: # 'lines' already contains '\n' at the end of each line
  *   lines="".join(rule_match.lines).rstrip(),
  *)
-let lines_of_file_at_range_exn (range : position * position) (file : Fpath.t) :
-    string list =
+let lines_of_array_at_range_exn (range : position * position) (file : Fpath.t)
+    (lines : string array) : string list =
   let start, end_ = range in
-  UFile.lines_of_file_exn (start.line, end_.line) file
-[@@profiling]
+  UFile.lines_of_array_exn (start.line, end_.line) file lines
 
 (* Returns the text between the positions; start inclusive, end exclusive.
  * TODO: same than above, ideally would take a Parse_info range
@@ -52,11 +51,8 @@ let lines_of_file_at_range_exn (range : position * position) (file : Fpath.t) :
  * to ignore non-utf8 bytes.
  * See https://stackoverflow.com/a/56441652.
  *)
-let content_of_file_at_range (range : position * position) (file : Fpath.t) :
-    string =
-  let start, end_ = range in
-  let str = UFile.read_file file in
-  String.sub str start.offset (end_.offset - start.offset)
+let content_at_range ((start, end_) : int * int) (contents : string) : string =
+  String.sub contents start (end_ - start)
 [@@profiling]
 
 (*****************************************************************************)
