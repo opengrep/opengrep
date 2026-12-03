@@ -77,8 +77,6 @@ type env = {
 (* Helper functions *)
 (*****************************************************************************)
 
-exception UnrecognizedAlias of Tok.t
-
 let sgrep_ellipses_inline = "__sgrep_ellipses__"
 let sgrep_ellipses = "__sgrep_ellipses__: __sgrep_ellipses__"
 
@@ -268,7 +266,7 @@ let make_alias anchor pos env =
       | Target_file
       | Pattern ->
           (G.e (G.Alias ((anchor, t), expr)), pos))
-  | exception Not_found -> raise (UnrecognizedAlias t)
+  | exception Not_found -> error "Unrecognized alias" (E.Alias { anchor }) pos env
 
 (*
    A tag is a sort of type annotation e.g. '!number 42' tags the value
@@ -435,10 +433,7 @@ let parse (env : env) : G.expr list =
       | Some r -> r
     in
     match res with
-    | E.Alias { anchor }, pos -> (
-        try make_alias anchor pos env with
-        | UnrecognizedAlias _ ->
-            (error "Unrecognized alias" (E.Alias { anchor }) pos env, pos))
+    | E.Alias { anchor }, pos -> make_alias anchor pos env
     | E.Scalar { anchor; tag; value; style; _ }, pos ->
         make_node scalar anchor ~size:(scalar_size tag value) env.expanded_size
           (tag, pos, value, style) env
@@ -506,6 +501,7 @@ let parse (env : env) : G.expr list =
                 [ G.Str (fb ("", mk_tok end_pos "" env)) ] )
             |> G.e,
             end_pos )
+      | E.Alias { anchor }, pos -> make_alias anchor pos env
       | v, pos -> error "Expected a valid scalar, got" v pos env
     in
     let value, pos2 = read_node () in
