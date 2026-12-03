@@ -234,7 +234,7 @@ let tag_size (tag : string option) : int =
   | Some tag -> String.length tag
 
 let scalar_size (tag : string option) (value : string) : int =
-  max 1 (String.length value) + tag_size tag
+  Int.max 1 (String.length value) + tag_size tag
 
 let collection_size (tag : string option) : int = 1 + tag_size tag
 
@@ -314,7 +314,9 @@ let scalar (tag, pos, value, (style : Y.scalar_style)) env : G.expr * E.pos =
   let is_pattern =
     match env.input_kind with
     | Pattern -> true
-    | _ -> false
+    | Target_file
+    | Rule_file ->
+        false
   in
   let expr =
     if AST_generic.is_metavar_name value && is_pattern && not quoted then

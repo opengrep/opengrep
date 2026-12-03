@@ -3028,11 +3028,12 @@ let yaml_fixtures_root : Fpath.t = Fpath.v "tests/yaml"
 let read_yaml_fixture (rel : string) : string =
   UFile.read_file Fpath.(yaml_fixtures_root / rel)
 
-let with_yaml_repo ~(target : string) (f : unit -> 'a) : 'a =
+let with_yaml_repo ~(target : string) ~(target_content : string)
+    (f : unit -> 'a) : 'a =
   let repo_files =
     [
       F.File ("yaml_key.yaml", read_yaml_fixture "yaml_key.yaml");
-      F.File (target, read_yaml_fixture target);
+      F.File (target, target_content);
     ]
   in
   with_env_app_token (fun () ->
@@ -3048,7 +3049,8 @@ let scan_yaml (caps : Scan_subcommand.caps) ~(target : string)
 
 let scan_yaml_target (caps : Scan_subcommand.caps) (args : string list) :
     Exit_code.t * string * string =
-  with_yaml_repo ~target:"target.yaml" (fun () ->
+  with_yaml_repo ~target:"target.yaml"
+    ~target_content:(read_yaml_fixture "target.yaml") (fun () ->
       let (exit_code, stdout_output), stderr_output =
         Testo.with_capture stderr (fun () ->
             Testo.with_capture stdout (fun () ->
@@ -3101,9 +3103,16 @@ let test_quiet_json (caps : Scan_subcommand.caps) () =
 (* YAML alias expansion *)
 (*****************************************************************************)
 
+let aliased_target (anchored : string) (uses : int) : string =
+  String.concat "\n"
+    (("x-shared: &shared " ^ anchored)
+    :: "x-uses:"
+    :: List.init uses (fun (_ : int) -> "  - *shared"))
+  ^ "\n"
+
 let test_yaml_alias_expansion (caps : Scan_subcommand.caps) (target : string)
-    () =
-  with_yaml_repo ~target (fun () ->
+    (target_content : string) () =
+  with_yaml_repo ~target ~target_content (fun () ->
       let exit_code = scan_yaml caps ~target [] in
       UCommon.pr (spf "exit code: %d" (Exit_code.to_int exit_code)))
 
@@ -3773,22 +3782,30 @@ let tests (caps : < Scan_subcommand.caps >) =
       t "yaml alias expansion: a target with an expansion ratio above the \
          maximum is rejected"
         ~checked_output:(Testo.split_stdout_stderr ()) ~normalize
-        (test_yaml_alias_expansion caps "alias_expansion_nested.yaml");
+        (test_yaml_alias_expansion caps "alias_expansion_nested.yaml"
+           (read_yaml_fixture "alias_expansion_nested.yaml"));
       t "yaml alias expansion: a target within both maximums is scanned"
         ~checked_output:(Testo.split_stdout_stderr ()) ~normalize
-        (test_yaml_alias_expansion caps "alias_expansion_within_limits.yaml");
+        (test_yaml_alias_expansion caps "alias_expansion_within_limits.yaml"
+           (read_yaml_fixture "alias_expansion_within_limits.yaml"));
       t "yaml alias expansion: a target with an expansion difference above \
          the maximum and an expansion ratio within it is rejected"
         ~checked_output:(Testo.split_stdout_stderr ()) ~normalize
-        (test_yaml_alias_expansion caps "alias_expansion_difference.yaml");
+        (test_yaml_alias_expansion caps "alias_expansion_difference.yaml"
+           (aliased_target
+              (String.concat "\n"
+                 ("|" :: List.init 600 (fun (_ : int) -> "  " ^ String.make 100 'a')))
+              90));
       t "yaml alias expansion: a target with a long string aliased to an \
          expansion ratio above the maximum is rejected"
         ~checked_output:(Testo.split_stdout_stderr ()) ~normalize
-        (test_yaml_alias_expansion caps "alias_expansion_long_string.yaml");
+        (test_yaml_alias_expansion caps "alias_expansion_long_string.yaml"
+           (aliased_target (String.make 1000 'a') 1000));
       t "yaml alias expansion: a target with a long number aliased to an \
          expansion ratio above the maximum is rejected"
         ~checked_output:(Testo.split_stdout_stderr ()) ~normalize
-        (test_yaml_alias_expansion caps "alias_expansion_long_number.yaml");
+        (test_yaml_alias_expansion caps "alias_expansion_long_number.yaml"
+           (aliased_target (String.make 1000 '1') 1000));
       t "process limits: timeouts and memory limit in the JSON errors"
         (test_process_limits_json caps);
       t "process limits: timeout warnings in the text output"
