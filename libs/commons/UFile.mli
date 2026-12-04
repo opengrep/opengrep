@@ -33,17 +33,43 @@ val cat : Fpath.t -> string list
 
 (* this is 1-based access, line 1 is at res.[1] *)
 val cat_array : Fpath.t -> string array
+
+(* The lines of the contents of a file as [cat_array] returns them. *)
+val lines_of_contents : string -> string array
 val write_file : file:Fpath.t -> string -> unit
 
-(* [lines_of_file_exn (start_line, end_line) file] returns
- * the list of lines from start_line to end_line included.
+(* [lines_of_array_exn (start_line, end_line) file lines] returns the lines
+ * from start_line to end_line included, of the lines of [file] as
+ * [cat_array] returns them.
  *
  * Note that the returned lines do not contain \n.
  *
- * This function is slow, you should not use it!
  * This may raise Common.ErrorOnFile for out of bounds access.
  *)
-val lines_of_file_exn : int * int -> Fpath.t -> string list
+val lines_of_array_exn : int * int -> Fpath.t -> string array -> string list
+
+(* [map_with_file read path_of f xs] maps [f] over [xs], passing [read] of
+   the file [path_of x], and returns the results in the order of [xs]. The
+   elements are grouped by their file, and [f] is applied group by group,
+   the groups in the order of the first element of each, and the elements
+   of a group in the order of [xs]. [read] is called once per group, which
+   should defer the reading of the file until [f] needs it.
+
+   The effects of [f] (an exception, a log) are in the order of [xs] when
+   the elements of each file are consecutive in [xs], as in the sorted
+   outputs and in the matches of one target. In the matches of a scan
+   (Core_scan.scan), the matches of each target are consecutive
+   (Core_result.mk_result), but the interfile matches come before them, so
+   that the effects of [f] on the matches of a file with interfile matches
+   come together, before those of the later files. *)
+val map_with_file :
+  (Fpath.t -> 'c) -> ('a -> Fpath.t) -> ('c -> 'a -> 'b) -> 'a list -> 'b list
+
+(* [map_with_file_lines path_of f xs] is [map_with_file] on the lines of
+   the file as [cat_array] returns them, read when [f] first forces them;
+   the exception of a failed read is raised where [f] forces them. *)
+val map_with_file_lines :
+  ('a -> Fpath.t) -> (string array Lazy.t -> 'a -> 'b) -> 'a list -> 'b list
 
 (* Read the contents of file.
 
@@ -57,6 +83,11 @@ val lines_of_file_exn : int * int -> Fpath.t -> string list
    If max_len is specified, at most that many bytes are read from the file.
 *)
 val read_file : ?max_len:int -> Fpath.t -> string
+
+(* [with_open_for_reading path f] is [f] of a channel on [path], opened as
+   [read_file] opens it, so that it fails as [read_file] fails, and closed
+   after [f]. *)
+val with_open_for_reading : Fpath.t -> (in_channel -> 'a) -> 'a
 
 (* Scheme-inspired combinators that automatically close the file
  * once the function callback is done. Here is an example of use:

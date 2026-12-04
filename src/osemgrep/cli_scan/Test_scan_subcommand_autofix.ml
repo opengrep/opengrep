@@ -58,6 +58,8 @@ let pairs : (string * string) list =
     ("utf-8.yaml", "utf-8.py");
     ("order.yaml", "order.py");
     ("reported-order.yaml", "reported-order.py");
+    (* an AST-based fix of each of a hundred matches in one file *)
+    ("many-fixes.yaml", "many-fixes.py");
   ]
 
 (*****************************************************************************)

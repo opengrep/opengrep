@@ -256,6 +256,36 @@ let tests (caps : < Scan_subcommand.caps >) =
         ~normalize:normalise
         (json_findings caps ~rule:"rules/taint.yaml"
            ~targets:[ "targets/taint/taint_branches.py" ]);
+      (* Two files with a thousand matches each, one of them ignored by a
+         nosemgrep comment: the lines of each finding are those of its own
+         file, in the order of the findings. *)
+      t "findings: a thousand matches in each of two files"
+        ~checked_output:(Testo.stdout ()) ~normalize:normalise
+        (run_scan caps ~rule:"rules/many-matches.yaml"
+           ~targets:[ "targets/many-matches/a.py"; "targets/many-matches/b.py" ]
+           ~format_args:[ "--emacs" ]);
+      (* Fifty findings in one file, each with a dataflow trace of five
+         steps: the content and the lines of each step are those of its own
+         location. *)
+      t "findings: the dataflow traces of fifty findings in one file, in JSON"
+        ~checked_output:(Testo.stdout ()) ~normalize:normalise
+        (run_scan caps ~rule:"rules/many-taint-traces.yaml"
+           ~targets:[ "targets/many-taint-traces/a.py" ]
+           ~format_args:[ "--json"; "--dataflow-traces" ]);
+      t
+        "findings: the dataflow traces of fifty findings in one file, in the \
+         simple text"
+        ~checked_output:(Testo.stdout ()) ~normalize:normalise
+        (run_scan caps ~rule:"rules/many-taint-traces.yaml"
+           ~targets:[ "targets/many-taint-traces/a.py" ]
+           ~format_args:[ "--text"; "--skin"; "simple"; "--dataflow-traces" ]);
+      t
+        "findings: the dataflow traces of fifty findings in one file, in the \
+         legacy text"
+        ~checked_output:(Testo.stdout ()) ~normalize:normalise
+        (run_scan caps ~rule:"rules/many-taint-traces.yaml"
+           ~targets:[ "targets/many-taint-traces/a.py" ]
+           ~format_args:[ "--text"; "--skin"; "legacy"; "--dataflow-traces" ]);
       (* python: test_multiline *)
       t "findings: multiline patterns" ~checked_output:(Testo.stdout ())
         ~normalize:normalise

@@ -1065,12 +1065,40 @@ let pp_step_path ~(prefix : string) ~(style : Fmt.style list)
     (styles style Fmt.(esc_prefix ppf ++ string))
     (Fpath.to_string path)
 
-let located_lines (loc : OutJ.location) : string list =
-  let lines =
-    UFile.read_file loc.path |> String.split_on_char '\n' |> Array.of_list
-  in
-  Array.sub lines (loc.start.line - 1) (loc.end_.line - loc.start.line + 1)
-  |> Array.to_list
+(* The lines of the contents of a file, split at each '\n'. Unlike
+   UFile.lines_of_contents, a line keeps a final '\r', which the report of a
+   file with CRLF line endings prints. *)
+let lines_of_contents (contents : string) : string array =
+  String.split_on_char '\n' contents |> Array.of_list
+
+let located_request (loc : OutJ.location) : File_snippets.request =
+  (loc.path, (loc.start.line, loc.end_.line))
+
+(* The located lines of [locations], each file read once. The printers of a
+   location below take the lines of the location from them, and raise the
+   exception of a failed read or of lines that the file does not have. *)
+let trace_lines_of_locations (locations : OutJ.location list) :
+    string list File_snippets.t =
+  locations
+  |> List_.map located_request
+  |> File_snippets.collect
+       ~read:(File_snippets.read_lines ~opening:File_snippets.As_read_file)
+       ~cut:(fun (_ : Fpath.t) (pieces : File_snippets.pieces)
+                 ((start_line, end_line) : int * int) ->
+         match File_snippets.lines_of pieces (start_line, end_line) with
+         | Some (lines : string list) -> lines
+         | None ->
+             (* lines that the file does not have, or an empty range *)
+             let lines =
+               lines_of_contents (Lazy.force (File_snippets.contents pieces))
+             in
+             Array.sub lines (start_line - 1) (end_line - start_line + 1)
+             |> Array.to_list)
+
+let located_lines (trace_lines : string list File_snippets.t)
+    (loc : OutJ.location) : string list =
+  let path, range = located_request loc in
+  File_snippets.find trace_lines path range
 
 (* A location as the legacy report prints it: the located lines joined into
    one string, with the highlight cut out of it at the columns of the
@@ -1084,7 +1112,8 @@ let located_lines (loc : OutJ.location) : string list =
    seems to happen with matches related to macroexpanded clojure code.
 
    python: the output of pysemgrep, which the legacy skin keeps *)
-let pp_joined_location ?(finding_path : Fpath.t option) ~(prefix : string)
+let pp_joined_location ?(finding_path : Fpath.t option)
+    ~(trace_lines : string list File_snippets.t) ~(prefix : string)
     ~(gutter : int -> string) ~(gutter_blank : string)
     ~(highlight : Fmt.style list) ppf (loc : OutJ.location) : unit =
   let pp_highlight : string Fmt.t = styles highlight Fmt.string in
@@ -1097,7 +1126,8 @@ let pp_joined_location ?(finding_path : Fpath.t option) ~(prefix : string)
   in
   try
     let lines_to_print =
-      located_lines loc |> String.concat ("\n" ^ prefix ^ gutter_blank)
+      located_lines trace_lines loc
+      |> String.concat ("\n" ^ prefix ^ gutter_blank)
       (* Below is an example of what can be printed now, while it would raise an
        * exception previously, showing nothing in the output. In clojure, this is
        * macroexpanded to:
@@ -1159,6 +1189,7 @@ let covered_spans ~(start_col : int) ~(end_col : int) (lines : string list) :
    [dedent] removes the common indentation of the located lines, so that a
    step deep inside a function is not shifted to the right. *)
 let pp_trace_location ?(finding_path : Fpath.t option) ?(dedent = false)
+    ~(trace_lines : string list File_snippets.t)
     ~(first_prefix : string) ~(prefix : string) ~(gutter : int -> string)
     ~(gutter_blank : string) ~(path_style : Fmt.style list)
     ~(highlight : Fmt.style list) ~(unhighlighted : Fmt.style list)
@@ -1169,7 +1200,7 @@ let pp_trace_location ?(finding_path : Fpath.t option) ?(dedent = false)
   let lead (i : int) : string =
     if Int.equal i 0 && Option.is_none path then first_prefix else prefix
   in
-  match located_lines loc with
+  match located_lines trace_lines loc with
   (* a file that cannot be read, or lines that it does not have *)
   | exception ((Sys_error _ | Unix.Unix_error _ | Invalid_argument _) as ex)
     ->
@@ -1221,6 +1252,7 @@ let pp_trace_location ?(finding_path : Fpath.t option) ?(dedent = false)
    one node), so that a skin can align the line numbers of those nodes with
    each other only. *)
 let pp_dataflow_tree ?(finding_path : Fpath.t option) ?(dedent = true)
+    ~(trace_lines : string list File_snippets.t)
     ~(line_prefix : string) ~(glyph : string -> string)
     ~(gutter : digits:int -> int -> string)
     ~(gutter_blank : digits:int -> string)
@@ -1267,8 +1299,8 @@ let pp_dataflow_tree ?(finding_path : Fpath.t option) ?(dedent = true)
              if List_.null node.children then String.make (width + 1) ' '
              else glyph "│" ^ String.make width ' '
            in
-           pp_trace_location ?finding_path:current ~dedent ~first_prefix
-             ~prefix ~gutter ~gutter_blank ~path_style ~highlight
+           pp_trace_location ?finding_path:current ~dedent ~trace_lines
+             ~first_prefix ~prefix ~gutter ~gutter_blank ~path_style ~highlight
              ~unhighlighted ppf node.location;
            ( i + 1,
              pp_nodes
@@ -1283,6 +1315,13 @@ let pp_dataflow_tree ?(finding_path : Fpath.t option) ?(dedent = true)
   let (_ : Fpath.t option) = pp_nodes finding_path "" nodes in
   ()
 
+(* The locations that pp_dataflow_tree prints, in their order. *)
+let dataflow_tree_locations (trace : OutJ.match_dataflow_trace) :
+    OutJ.location list =
+  tree_of_dataflow_trace trace
+  |> Semgrep_output_utils.flat_dataflow_steps
+  |> List_.map (fun (step : OutJ.match_dataflow_step) -> step.location)
+
 (* The taint trace of a match as a flat sequence of steps, as the legacy
    report prints it. [indent] starts every line and [gutter] precedes the
    code of a located line, with [gutter_blank] in its place on the
@@ -1294,6 +1333,7 @@ let pp_dataflow_tree ?(finding_path : Fpath.t option) ?(dedent = true)
    its gutter uses pp_dataflow_tree, or steps_of_dataflow_trace and
    pp_trace_location, instead. *)
 let pp_dataflow_trace ?(finding_path : Fpath.t option)
+    ~(trace_lines : string list File_snippets.t)
     ?(indent = findings_indent)
     ?(gutter = fun (n : int) -> Printf.sprintf "%4d┆ " n)
     ?(gutter_blank = "    ┆ ") ?(gap = "")
@@ -1304,5 +1344,11 @@ let pp_dataflow_trace ?(finding_path : Fpath.t option)
          Fmt.pf ppf "%s@.%s %s@." gap indent step.label;
          step.locations
          |> List.iter
-              (pp_joined_location ?finding_path ~prefix:indent ~gutter
-                 ~gutter_blank ~highlight ppf))
+              (pp_joined_location ?finding_path ~trace_lines ~prefix:indent
+                 ~gutter ~gutter_blank ~highlight ppf))
+
+(* The locations that pp_dataflow_trace prints, in their order. *)
+let dataflow_trace_locations (trace : OutJ.match_dataflow_trace) :
+    OutJ.location list =
+  steps_of_dataflow_trace trace
+  |> List.concat_map (fun (step : trace_step) -> step.locations)

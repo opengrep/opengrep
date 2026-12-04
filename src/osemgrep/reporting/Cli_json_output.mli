@@ -31,6 +31,11 @@ val exit_code_of_errors : strict:bool -> Out.core_error list -> Exit_code.t
 (* used by the test subcommand for the errors of a rule file *)
 val cli_error_of_core_error : Out.core_error -> Out.cli_error
 
+(* The text of a target, its lines and its contents, read when used *)
+type target_text = { lines : string array Lazy.t; contents : string Lazy.t }
+
+val target_text : Fpath.t -> target_text
+
 (* internals used also for incremental display of matches. The Fixed_lines.env is
  * used for deciding whether a fixed_lines elements is included in the
  * cli_match. This depends on whether an overlapping fix was already included in
@@ -43,6 +48,7 @@ val cli_match_of_core_match :
   fixed_lines:bool ->
   Fixed_lines.env ->
   Rule.hrules ->
+  target_text ->
   Out.core_match ->
   Out.cli_match
 

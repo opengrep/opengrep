@@ -12,10 +12,5 @@ val mk_env : unit -> env
  * This could potentially go into Textedit.ml but it's somewhat peculiar
  * business logic which I (nmote) do not think belongs in a general-purpose
  * library. *)
-val make_fixed_lines : env -> Textedit.t -> string list option
-
-(* Like the above but uses the given contents for the file instead of reading
- * from the filesystem. Exposed for testing but might be useful in other
- * contexts. *)
 val make_fixed_lines_of_string :
   env -> (* file contents *) string -> Textedit.t -> string list option

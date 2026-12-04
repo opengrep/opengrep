@@ -13,16 +13,18 @@ let string_of_int_option = function
   | None -> "None"
   | Some x -> sprintf "Some %i" x
 
-let test_iter_with_view_into_neighbor_elements name list =
-  Testo.create ~category:[ "List_.iter_with_view_into_neighbor_elements" ]
+let test_map_with_view_into_neighbor_elements (name : string)
+    (list : int list) : Testo.t =
+  Testo.create ~category:[ "List_.map_with_view_into_neighbor_elements" ]
     ~checked_output:(Testo.stdout ()) name (fun () ->
       printf "input list: %s\n" (string_of_int_list list);
       list
-      |> List_.iter_with_view_into_neighbor_elements (fun ~prev ~cur ~next ->
-             printf "prev=%s, cur=%i, next=%s\n"
+      |> List_.map_with_view_into_neighbor_elements (fun ~prev ~cur ~next ->
+             sprintf "prev=%s, cur=%i, next=%s\n"
                (string_of_int_option prev)
                cur
-               (string_of_int_option next)))
+               (string_of_int_option next))
+      |> List.iter print_string)
 
 let test_flatten () =
   let list = [ [ 1; 2; 3 ]; []; [ 4 ]; [ 5; 6 ] ] in
@@ -87,11 +89,11 @@ let test_find_last_opt () =
 let tests =
   Testo.categorize "List_"
     [
-      test_iter_with_view_into_neighbor_elements "empty" [];
-      test_iter_with_view_into_neighbor_elements "one element" [ 1 ];
-      test_iter_with_view_into_neighbor_elements "two elements" [ 1; 2 ];
-      test_iter_with_view_into_neighbor_elements "three elements" [ 1; 2; 3 ];
-      test_iter_with_view_into_neighbor_elements "four elements" [ 1; 2; 3; 4 ];
+      test_map_with_view_into_neighbor_elements "empty" [];
+      test_map_with_view_into_neighbor_elements "one element" [ 1 ];
+      test_map_with_view_into_neighbor_elements "two elements" [ 1; 2 ];
+      test_map_with_view_into_neighbor_elements "three elements" [ 1; 2; 3 ];
+      test_map_with_view_into_neighbor_elements "four elements" [ 1; 2; 3; 4 ];
       t "safe flatten" test_flatten;
       t "safe append" test_append;
       t "safe fold_right" test_fold_right;

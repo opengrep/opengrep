@@ -121,9 +121,11 @@ let map f l = fast_map 1000 f l
 (* Additional iterators *)
 (*****************************************************************************)
 
-let iter_with_view_into_neighbor_elements
-    (f : prev:'a option -> cur:'a -> next:'a option -> unit) xs =
-  let rec loop ~prev xs =
+let map_with_view_into_neighbor_elements
+    (f : prev:'a option -> cur:'a -> next:'a option -> 'b) (xs : 'a list) :
+    'b list =
+  let rec loop ~(prev : 'a option) (rev_ys : 'b list) (xs : 'a list) : 'b list
+      =
     match xs with
     | x :: tail ->
         let next =
@@ -131,11 +133,10 @@ let iter_with_view_into_neighbor_elements
           | [] -> None
           | next :: _ -> Some next
         in
-        f ~prev ~cur:x ~next;
-        loop ~prev:(Some x) tail
-    | [] -> ()
+        loop ~prev:(Some x) (f ~prev ~cur:x ~next :: rev_ys) tail
+    | [] -> List.rev rev_ys
   in
-  loop ~prev:None xs
+  loop ~prev:None [] xs
 
 (*****************************************************************************)
 (* Faster List.map2 *)

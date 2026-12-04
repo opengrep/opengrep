@@ -258,7 +258,7 @@ let fixtest_result_for_target (_env : env) (target : Fpath.t)
     (fixtest : Fpath.t) (pms : Core_match.t list) : fixtest_result =
   Logs.info (fun m -> m "Using %s for fixtest" !!fixtest);
   let (textedits : Textedit.t list) =
-    pms |> List.concat_map (fun pm -> Autofix.render_fix pm |> Option.to_list)
+    pms |> Autofix.render_fixes |> List.filter_map Fun.id
   in
   (* stricter? *)
   if List_.null textedits then

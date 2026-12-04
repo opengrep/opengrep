@@ -262,8 +262,8 @@ let mk_file_match_hook ~inline_metavars (conf : Scan_CLI.conf)
       (* Apply postprocessing but only if asked. *)
       |> pps_autofix
       |> pps_nosem
-      |> Result_.partition
-        (Core_json_output.match_to_match ~inline:inline_metavars)
+      |> Core_json_output.matches_to_matches ~inline:inline_metavars
+      |> Result_.partition Fun.id
       (* TODO: Print errors like in src/core_cli/Core_CLI.ml *)
       |> fst
       |> Core_json_output.dedup_and_sort
@@ -276,7 +276,8 @@ let mk_file_match_hook ~inline_metavars (conf : Scan_CLI.conf)
     let fixed_env = Fixed_lines.mk_env () in
     core_matches
     |> Semgrep_output_utils.sort_core_matches_as_reported
-    |> List_.map
+    |> UFile.map_with_file Cli_json_output.target_text
+         (fun (m : Out.core_match) -> m.path)
          (Cli_json_output.cli_match_of_core_match ~cwd
             ~fixed_lines:conf.output_conf.fixed_lines fixed_env hrules)
     |> List_.exclude (fun (m : Out.cli_match) -> m.extra.is_ignored ||| false)
