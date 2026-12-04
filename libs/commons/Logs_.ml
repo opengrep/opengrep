@@ -238,6 +238,7 @@ let mk_reporter ?(additional_reporters : Logs.reporter list = [])
   let report src level ~over k msgf =
     let src_name = Logs.Src.name src in
     let is_default_src = src_name = "application" in
+    let is_cohttp_src = String.starts_with ~prefix:"cohttp." src_name in
     let pp_style, _style, style_off =
       match color level with
       | Some x when highlight -> (pp_sgr, x, "0")
@@ -264,11 +265,19 @@ let mk_reporter ?(additional_reporters : Logs.reporter list = [])
             (* Add a header that will look like [00.02][ERROR](lib):
              * coupling: if you modify the format, please update
              * the Testutil_logs.mask* regexps. *)
-            Format.kfprintf k dst
-              ("@[[%05.2f]%a%a%s: " ^^ fmt ^^ "@]@.")
-              (current -. time_program_start)
-              Logs_fmt.pp_header (level, header) pp_tags tags
-              (if is_default_src then "" else "(" ^ src_name ^ ")")
+            let pp_header (ppf : Format.formatter) : unit =
+              Format.fprintf ppf "[%05.2f]%a%a%s: "
+                (current -. time_program_start)
+                Logs_fmt.pp_header (level, header) pp_tags tags
+                (if is_default_src then "" else "(" ^ src_name ^ ")")
+            in
+            if is_cohttp_src then
+              Format.kasprintf
+                (fun (text : string) ->
+                  Format.kfprintf k dst "@[%t%s@]@." pp_header
+                    (Redact.apply text))
+                fmt
+            else Format.kfprintf k dst ("@[%t" ^^ fmt ^^ "@]@.") pp_header
           in
           match (level, pp_message) with
           | App, _ ->
