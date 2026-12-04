@@ -28,6 +28,13 @@ type collection_model_kind =
       methods : string list;
       arity : int;
     }
+  (* The receiver and one argument taint the return value: the argument is
+     the default value that a read returns when the key is absent. *)
+  | ThisAndArgTaintReturn of {
+      methods : string list;
+      arity : int;
+      taint_arg_index : int;
+    }
 
 type construction_form =
   | Bare_call
@@ -79,6 +86,7 @@ let python = {
     ThisTaintsReturn { methods = ["pop"]; arity = 0 };
     ThisTaintsReturn { methods = ["get"; "pop"; "setdefault"]; arity = 1 };
     ThisTaintsReturn { methods = ["get"; "pop"; "setdefault"]; arity = 2 };
+    ThisAndArgTaintReturn { methods = ["get"; "pop"; "setdefault"]; arity = 2; taint_arg_index = 1 };
     ThisTaintsReturn { methods = ["copy"; "keys"; "values"; "items"]; arity = 0 };
   ];
   constructor_names = ["__init__"];

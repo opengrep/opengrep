@@ -51,6 +51,8 @@ let class_rebinds_import = Lang_namespaces.Every_scope
 (* the class's name is in scope in its own definition, as its
    injected-class-name ([class.pre]) *)
 let class_in_scope_in_its_definition = true
+let type_namespaces : t list = [ Class_or_enumeration ]
+let imports_bind_modules = false
 
 (* a template parameter is in scope in the whole template declaration
    ([basic.scope.temp]) *)
