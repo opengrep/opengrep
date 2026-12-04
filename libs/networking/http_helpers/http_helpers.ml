@@ -102,7 +102,7 @@ let call_client ?(body = Cohttp_lwt.Body.empty) ?(headers = [])
   | Cohttp_lwt.Connection.Retry ->
       Lwt.return_error "Error in request: maybe the server hung up prematurely?"
   | exn ->
-      let err = Printexc.to_string exn in
+      let err = Redact.apply (Printexc.to_string exn) in
       Log.err (fun m ->
           m "HTTP %s to '%s' failed: %s" (string_of_meth meth)
             (Uri.to_string url) err);
@@ -158,6 +158,12 @@ let post ~body ?(headers = [ ("content-type", "application/json") ])
   Lwt_result.bind response (fun (response, body) ->
       Lwt.return_ok (server_response_of_response (response, body) `POST))
 [@@profiling]
+
+let proxy_uri (value : string) : Uri.t =
+  let uri : Uri.t = Uri.of_string value in
+  match Uri.host uri with
+  | Some _ -> uri
+  | None -> Uri.of_string ("http://" ^ value)
 
 let proxy_headers (proxy : Uri.t) : Header.t =
   match (Uri.user proxy, Uri.password proxy) with

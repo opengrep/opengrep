@@ -269,7 +269,7 @@ let main (caps : caps) (argv : string array) : Exit_code.t =
   Parsing_init.init ();
   let proxy_uri (upper : string) (lower : string) : Uri.t option =
     List.find_map Opengrep_env.getenv_nonempty [ upper; lower ]
-    |> Option.map Uri.of_string
+    |> Option.map Http_helpers_.proxy_uri
   in
   let https_proxy = proxy_uri "HTTPS_PROXY" "https_proxy" in
   let scheme_proxy =

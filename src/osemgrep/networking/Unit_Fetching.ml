@@ -133,9 +133,66 @@ let check_proxy_authorization (proxy_userinfo : string)
     "Proxy-Authorization" expected
     (Cohttp.Header.get (Cohttp.Request.headers request) "proxy-authorization")
 
+let check_proxy_uri (value : string) ~(userinfo : string option)
+    ~(host : string) ~(port : int option) () : unit =
+  let proxy : Uri.t = Http_helpers.proxy_uri value in
+  Alcotest.(check (option string)) "userinfo" userinfo (Uri.userinfo proxy);
+  Alcotest.(check (option string)) "host" (Some host) (Uri.host proxy);
+  Alcotest.(check (option int)) "port" port (Uri.port proxy)
+
+let test_proxy_scheme_is_read_at_the_start () : unit =
+  Alcotest.(check (option string))
+    "scheme" (Some "http")
+    (Uri.scheme (Http_helpers.proxy_uri "user:pa://ss@proxy.invalid:3128"))
+
+(* The error that [Http_helpers.call_client] returns when the client raises
+   [Invalid_argument message]. *)
+let error_of_client_exception (message : string) : string =
+  let raising_client (_request : Cohttp.Request.t) (_body : Cohttp_lwt.Body.t) :
+      Http_mock_client.test_response Lwt.t =
+    invalid_arg message
+  in
+  let call () : (Cohttp.Response.t * string, string) result =
+    Lwt_platform.run
+      (Http_helpers.call_client `GET (Uri.of_string "https://rules.invalid/"))
+  in
+  match Http_mock_client.with_testing_client raising_client call () with
+  | Error error -> error
+  | Ok _ -> Alcotest.fail "the request succeeded"
+
+let test_client_exception_is_redacted () : unit =
+  let error : string =
+    error_of_client_exception
+      "No host was provided in URI http://user:secretpw@proxy.invalid:3128."
+  in
+  Alcotest.(check bool)
+    "the userinfo is redacted" true
+    (String_.contains ~term:"URI http://***@proxy.invalid:3128." error);
+  Alcotest.(check bool)
+    "the password is absent" false
+    (String_.contains ~term:"secretpw" error);
+  Alcotest.(check bool)
+    "a URI without userinfo is unchanged" true
+    (String_.contains ~term:"URI http://proxy.invalid:3128."
+       (error_of_client_exception
+          "No host was provided in URI http://proxy.invalid:3128."))
+
 let proxy_tests =
   Testo.categorize "proxy tests"
     [
+      t "a proxy value with a login and without a scheme is an http proxy"
+        (check_proxy_uri "user:pass@proxy.invalid:3128"
+           ~userinfo:(Some "user:pass") ~host:"proxy.invalid" ~port:(Some 3128));
+      t "a proxy value without a scheme is an http proxy"
+        (check_proxy_uri "proxy.invalid:3128" ~userinfo:None
+           ~host:"proxy.invalid" ~port:(Some 3128));
+      t "a proxy value with a scheme is parsed as it is"
+        (check_proxy_uri "https://user:pass@proxy.invalid" ~userinfo:(Some "user:pass")
+           ~host:"proxy.invalid" ~port:None);
+      t "a proxy value with \"://\" after its start has no scheme"
+        test_proxy_scheme_is_read_at_the_start;
+      t "the text of a client exception is redacted in the error"
+        test_client_exception_is_redacted;
       t "the user and password of the proxy URL are sent on the CONNECT"
         (check_proxy_authorization "user:pass@" (Some "Basic dXNlcjpwYXNz"));
       t "no Proxy-Authorization is sent when the proxy URL has no user"
