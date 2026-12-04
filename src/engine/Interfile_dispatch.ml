@@ -1824,7 +1824,7 @@ let build_rule_states
         ~mem_limit_mb:max_memory_mb
         (fun () ->
           Interfile_graph.load_interfile_build caps
-            ~ncores ~targeting_conf lang project_root)
+            ~ncores ~targeting_conf ~includes:[] ~excludes:[] lang project_root)
     with
     | build_opt -> Ok build_opt
     | exception (Memory_limit.ExceededMemoryLimit _ as exn) ->

@@ -1,0 +1,12 @@
+--- begin input files ---
+graph, "one".py
+--- end input files ---
+digraph call_graph {
+  n0 [kind="function", name="<top_level>", file="graph, \"one\".py", line=2, col=0, byte=1, label="<top_level>"];
+  n1 [kind="function", name="caller", file="graph, \"one\".py", line=8, col=4, byte=70, label="caller"];
+  n2 [kind="function", name="entry", file="graph, \"one\".py", line=5, col=4, byte=34, label="entry"];
+  n3 [kind="function", name="helper", file="graph, \"one\".py", line=2, col=4, byte=5, label="helper"];
+  n1 -> n2 [kind="call", file="graph, \"one\".py", line=9, col=4, byte=85];
+  n1 -> n2 [kind="call", file="graph, \"one\".py", line=10, col=4, byte=98];
+  n2 -> n3 [kind="call", file="graph, \"one\".py", line=6, col=11, byte=55];
+}

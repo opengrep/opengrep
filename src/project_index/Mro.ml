@@ -272,17 +272,15 @@ let resolve_parent_in_own_scope
       Some (Names.Module_qn.of_string (Names.Class_qn.to_string candidate))
     else None
 
-let inherit_into_type_state
-    ~(lang : Lang.t)
+(* The parents of a class of [class_infos] at a position, among
+   [class_infos]. *)
+let parent_resolver
     ~(cfg : Index_lang_rules.t)
     ~(reexport_map : (Names.Module_qn.t, Names.Module_qn.t) Hashtbl.t)
     ~(dunder_all : (string, unit) Hashtbl.t Common.SMap.t)
     ~(file_infos : file_info list)
     ~(class_infos : class_info list)
-    ~(func_def_file : FA.func_info -> string option)
-    (ts : Type_state.t)
-    : Type_state.t * class_fun_info list * (FA.func_info * FA.func_info) list
-      * (Names.Class_qn.t * Names.Class_qn.t list) list =
+    : Index_lang_rules.parent_position -> class_info -> class_info list =
   (* Each table holds at most one entry per class. *)
   let n_classes = List.length class_infos in
   let by_qn : (Names.Class_qn.t, class_info) Hashtbl.t =
@@ -306,14 +304,6 @@ let inherit_into_type_state
       in
       Hashtbl.replace qns_by_bare_name bare_name_key (ci.ci_qn :: cur)
     end
-  ) class_infos;
-  (* All class ids sharing a qn — a class reopened across files (Ruby) has one
-     qn but several ids.  Used to UNION a reopened parent's methods. *)
-  let ci_ids_by_qn : (Names.Class_qn.t, Function_id.t list) Hashtbl.t =
-    Hashtbl.create n_classes in
-  List.iter (fun ci ->
-    let cur = Option.value (Hashtbl.find_opt ci_ids_by_qn ci.ci_qn) ~default:[] in
-    Hashtbl.replace ci_ids_by_qn ci.ci_qn (ci.ci_id :: cur)
   ) class_infos;
   let wildcard_reexports : import list Common.SMap.t =
     Reexports.build_wildcard_reexports ~cfg file_infos
@@ -414,13 +404,6 @@ let inherit_into_type_state
         | Some _ as resolved -> resolved
         | None -> resolve_parent_through_import ~cfg ~imports ~chase p_path)
   in
-  let synth_inherited (child_cls_il : IL.name) (parent_method : FA.func_info)
-    : FA.func_info option =
-    Option.map (fun (_, m_il) ->
-      { parent_method with
-        FA.fn_id = Func_info.method_id ~cls:child_cls_il ~meth:m_il })
-      (Func_info.as_method parent_method.FA.fn_id)
-  in
   (* Where the superclass position takes no mixin, a lookup of a superclass
      by simple identifier skips the mixins. *)
   let admits_parent (parent : Index_lang_rules.class_parent)
@@ -452,6 +435,38 @@ let inherit_into_type_state
           Hashtbl.find_opt by_qn
             (Names.Class_qn.of_string (Names.Module_qn.to_string pq)))
       ci.ci_parent_paths
+  in
+  parents_at
+
+let inherit_into_type_state
+    ~(lang : Lang.t)
+    ~(cfg : Index_lang_rules.t)
+    ~(reexport_map : (Names.Module_qn.t, Names.Module_qn.t) Hashtbl.t)
+    ~(dunder_all : (string, unit) Hashtbl.t Common.SMap.t)
+    ~(file_infos : file_info list)
+    ~(class_infos : class_info list)
+    ~(func_def_file : FA.func_info -> string option)
+    (ts : Type_state.t)
+    : Type_state.t * class_fun_info list * (FA.func_info * FA.func_info) list
+      * (Names.Class_qn.t * Names.Class_qn.t list) list =
+  let n_classes = List.length class_infos in
+  let parents_at =
+    parent_resolver ~cfg ~reexport_map ~dunder_all ~file_infos ~class_infos
+  in
+  (* All class ids sharing a qn: a class reopened across files (Ruby) has one
+     qn but several ids.  Used to UNION a reopened parent's methods. *)
+  let ci_ids_by_qn : (Names.Class_qn.t, Function_id.t list) Hashtbl.t =
+    Hashtbl.create n_classes in
+  List.iter (fun ci ->
+    let cur = Option.value (Hashtbl.find_opt ci_ids_by_qn ci.ci_qn) ~default:[] in
+    Hashtbl.replace ci_ids_by_qn ci.ci_qn (ci.ci_id :: cur)
+  ) class_infos;
+  let synth_inherited (child_cls_il : IL.name) (parent_method : FA.func_info)
+    : FA.func_info option =
+    Option.map (fun (_, m_il) ->
+      { parent_method with
+        FA.fn_id = Func_info.method_id ~cls:child_cls_il ~meth:m_il })
+      (Func_info.as_method parent_method.FA.fn_id)
   in
   (* C3 linearization; on cycles / inconsistent hierarchies, force the next head so the merge terminates. *)
   let ci_eq (left : class_info) (right : class_info) =
@@ -667,3 +682,20 @@ let inherit_into_type_state
   ) (ts, [], [], []) class_infos
   in
   (state, inherited, overrides, List.rev resolution_orders)
+
+let direct_parents
+    ~(cfg : Index_lang_rules.t)
+    ~(reexport_map : (Names.Module_qn.t, Names.Module_qn.t) Hashtbl.t)
+    ~(dunder_all : (string, unit) Hashtbl.t Common.SMap.t)
+    ~(file_infos : file_info list)
+    ~(class_infos : class_info list)
+    : (Function_id.t * Function_id.t * Index_lang_rules.parent_position) list =
+  let parents_at =
+    parent_resolver ~cfg ~reexport_map ~dunder_all ~file_infos ~class_infos
+  in
+  List.concat_map (fun (ci : class_info) ->
+    List.concat_map (fun (position : Index_lang_rules.parent_position) ->
+      List.map (fun (parent : class_info) -> (ci.ci_id, parent.ci_id, position))
+        (parents_at position ci))
+      Index_lang_rules.[ Prepended; Appended; Constraint ])
+    class_infos

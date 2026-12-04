@@ -81,3 +81,10 @@ type file_info = {
   fi_observations : Walker.Observation.t list;
   fi_module_object : Names.Class_qn.t option;
 }
+
+(* A call whose callee does not resolve, in the function [uc_caller]: the
+   vertex the call graph gives the resolved calls of the same function. *)
+type unresolved_call = {
+  uc_caller : Function_id.t;
+  uc_call : Graph_from_AST.unresolved_call;
+}
