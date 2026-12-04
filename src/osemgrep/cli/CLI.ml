@@ -269,25 +269,32 @@ let main (caps : caps) (argv : string array) : Exit_code.t =
   Parsing_init.init ();
   let proxy_uri (upper : string) (lower : string) : Uri.t option =
     List.find_map Opengrep_env.getenv_nonempty [ upper; lower ]
-    |> Option.map Uri.of_string
+    |> Option.map Http_helpers_.proxy_uri
   in
+  let https_proxy = proxy_uri "HTTPS_PROXY" "https_proxy" in
   let scheme_proxy =
     List.filter_map
       (fun ((scheme : string), (proxy : Uri.t option)) ->
         Option.map (fun (uri : Uri.t) -> (scheme, uri)) proxy)
-      [
-        ("http", proxy_uri "HTTP_PROXY" "http_proxy");
-        ("https", proxy_uri "HTTPS_PROXY" "https_proxy");
-      ]
+      [ ("http", proxy_uri "HTTP_PROXY" "http_proxy"); ("https", https_proxy) ]
   in
   let all_proxy = proxy_uri "ALL_PROXY" "all_proxy" in
   let no_proxy =
     List.find_map Opengrep_env.getenv_nonempty [ "NO_PROXY"; "no_proxy" ]
   in
+  (* cohttp tunnels only https destinations, through the https proxy or else
+     [all_proxy], and sends the same [proxy_headers] on the CONNECT of every
+     tunnel. *)
+  let tunnel_proxy : Uri.t option =
+    match https_proxy with
+    | Some _ -> https_proxy
+    | None -> all_proxy
+  in
+  let proxy_headers = Option.map Http_helpers_.proxy_headers tunnel_proxy in
   let proxy_cache =
     lazy
       (Cohttp_lwt_unix.Connection_proxy.create ~scheme_proxy ?all_proxy
-         ?no_proxy ())
+         ?no_proxy ?proxy_headers ())
   in
   Cohttp_lwt_unix.Client.set_cache
     (fun ?headers ?body ?absolute_form (meth : Cohttp.Code.meth) (uri : Uri.t) ->

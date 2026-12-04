@@ -36,7 +36,8 @@ val call_client :
   (Cohttp.Response.t * string, string) result Lwt.t
 (** [call_client] is a low-level function that sends an HTTP request to the
     provided URI. It returns a promise of either [Ok (response, body)] if the
-    request was successful, or an [Error msg] if the request failed.
+    request was successful, or an [Error msg] if the request failed. When the
+    client raises an exception, [msg] is its text after [Redact.apply].
     [resp_handler] can be used to directly work with the response body, as it
     has to be handled directly on the stream. By default it will convert the
     body to a string *)
@@ -74,6 +75,18 @@ val post :
     The returned value is a promise of either [Ok body] if the request was
     successful, or an [Error (code, msg)], including the HTTP status [code]
     and a message. *)
+
+val proxy_uri : string -> Uri.t
+(** [proxy_uri value] is the URI of the proxy that the proxy environment
+    variable value [value] refers to. A value that [Uri.of_string] reads
+    without a host is an http proxy, as in curl: the text before the first
+    colon of ["host:3128"] or ["user:password@host"] would be its scheme. *)
+
+val proxy_headers : Uri.t -> Cohttp.Header.t
+(** [proxy_headers proxy] returns the headers to send to the proxy at [proxy]:
+    a [Proxy-Authorization] header with Basic credentials when [proxy] carries
+    both a user and a password, as [Cohttp.Request.make] does for
+    [Authorization], and no header otherwise. *)
 
 val set_client_ref : (module Cohttp_lwt.S.Client) -> unit
 (** [set_client_ref] sets a reference to the Cohttp client module used by the

@@ -106,6 +106,27 @@ let test_failing_printer_redirects_nothing () =
   Alcotest.(check (list string)) "nothing redirected" [] (got ());
   Alcotest.(check bool) "the lock is free" true (lock_is_free ())
 
+(* A message of a cohttp source is printed with its Authorization headers
+   redacted, and a message of another source as it is. *)
+let test_cohttp_message_is_redacted () =
+  let header = "Proxy-Authorization: Basic dXNlcjpwYXNz" in
+  let cohttp_src = Logs.Src.create "cohttp.test" in
+  let other_src = Logs.Src.create "other.test" in
+  let sink, got = collecting_sink () in
+  with_logging ~sink (fun () ->
+      Logs.info ~src:cohttp_src (fun m -> m ">>> %s" header);
+      Logs.info ~src:other_src (fun m -> m ">>> %s" header));
+  match got () with
+  | [ cohttp_text; other_text ] ->
+      Alcotest.(check bool)
+        "the cohttp message is redacted" true
+        (String_.contains ~term:">>> Proxy-Authorization: ***" cohttp_text
+        && not (String_.contains ~term:"dXNlcjpwYXNz" cohttp_text));
+      Alcotest.(check bool)
+        "the other message is unchanged" true
+        (String_.contains ~term:(">>> " ^ header) other_text)
+  | texts -> Alcotest.failf "two messages expected, got %d" (List.length texts)
+
 let tests =
   Testo.categorize "Logs_"
     [
@@ -119,4 +140,6 @@ let tests =
         test_restore_flushes_first;
       t "a message whose printer fails redirects nothing"
         test_failing_printer_redirects_nothing;
+      t "a message of a cohttp source is printed with its credentials redacted"
+        test_cohttp_message_is_redacted;
     ]
