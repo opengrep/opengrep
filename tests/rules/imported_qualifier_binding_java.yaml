@@ -1,0 +1,23 @@
+rules:
+- id: imported-qualifier-binds-qualifier
+  languages: [java]
+  severity: INFO
+  message: $Q
+  patterns:
+    - pattern: |
+        @$Q.Command
+        class $K { ... }
+    - metavariable-regex:
+        metavariable: $Q
+        regex: ^C$
+- id: imported-qualifier-binds-last
+  languages: [java]
+  severity: INFO
+  message: $Q
+  patterns:
+    - pattern: |
+        @$Q.Command
+        class $K { ... }
+    - metavariable-regex:
+        metavariable: $Q
+        regex: ^Command$
