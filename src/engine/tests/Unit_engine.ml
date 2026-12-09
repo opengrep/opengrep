@@ -924,6 +924,67 @@ let taint_partial_parse_tests () =
         (check_partial_parse ~taint_intrafile:true);
     ]
 
+(* Without a source there is no taint instance, so [taint_config_of_rule]
+   does not match the sinks of such a file. Interfile analysis
+   ([allow_partial]) keeps sink-only files, so it still matches them. *)
+let taint_sink_skip_tests () =
+  let dir = tests_path / "taint_sink_skip" in
+  let rule_file = dir / "sink_no_source.yaml" in
+  let target = dir / "sink_no_source.ts" in
+  let rules () =
+    match Parse_rule.parse rule_file with
+    | Ok rules -> rules
+    | Error e ->
+        failwith (spf "failed to parse %s: %s" !!rule_file (Rule_error.show e))
+  in
+  let taint_rule rules =
+    match Rule.partition_rules rules with
+    | _, [ rule ], _, _ -> rule
+    | _ -> failwith "expected one taint rule"
+  in
+  let source_and_sink_counts ~skip_sinks_without_sources =
+    let rules = rules () in
+    let xtarget =
+      Test_engine.xtarget_of_file (Test_engine.first_xlang_of_rules rules) target
+    in
+    let (res : Match_taint_spec.source_sink_matches) =
+      Match_taint_spec.source_sink_matches_of_taint_rule
+        ~skip_sinks_without_sources
+        ~per_file_formula_cache:(Formula_cache.mk_specialized_formula_cache [])
+        Match_env.default_xconfig xtarget (taint_rule rules)
+    in
+    (List.length res.sources, List.length res.sinks)
+  in
+  let instance_sinks ~allow_partial =
+    let rule = taint_rule (rules ()) in
+    let ast = Parse_target.parse_and_resolve_name_fail_if_partial Lang.Ts target in
+    match
+      Match_taint_spec.taint_config_of_rule
+        ~per_file_formula_cache:(Formula_cache.mk_specialized_formula_cache [])
+        ~lazy_linecol:(lazy (Pos.full_converters_large target))
+        ~allow_partial Match_env.default_xconfig Lang.Ts target (ast, []) rule
+    with
+    | Some (_inst, (spec_matches : Match_taint_spec.spec_matches), _expls) ->
+        Some (List.length spec_matches.sinks)
+    | None -> None
+  in
+  Testo.categorize "taint sink skip"
+    [
+      t "the sinks of a file without sources are matched by default" (fun () ->
+          Alcotest.(check (pair int int)) "no source, one sink" (0, 1)
+            (source_and_sink_counts ~skip_sinks_without_sources:false));
+      t "the sinks of a file without sources can be skipped" (fun () ->
+          Alcotest.(check (pair int int)) "no source, no sink" (0, 0)
+            (source_and_sink_counts ~skip_sinks_without_sources:true));
+      t "a file without sources has no taint instance" (fun () ->
+          Alcotest.(check (option int)) "no instance" None
+            (instance_sinks ~allow_partial:false));
+      t "interfile analysis keeps the sinks of a file without sources"
+        (fun () ->
+          Alcotest.(check (option int)) "one sink" (Some 1)
+            (instance_sinks ~allow_partial:true));
+    ]
+
 (* An XML element is a call of the function with its tag in JSX, where it
    is a component, but not in Scala, whose XML literals are data. *)
 let xml_element_call_graph_tests () =
@@ -976,5 +1037,6 @@ let tests () =
       semgrep_rules_repo_tests ();
       lang_tainting_tests ();
       taint_partial_parse_tests ();
+      taint_sink_skip_tests ();
       lang_classification_tests ();
     ]

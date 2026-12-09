@@ -236,7 +236,8 @@ let xtarget_of_file ~(lazy_linecol : Pos.bytepos_linecol_converters Lazy.t)
     project_root = None;
   }
 
-let source_sink_matches_of_taint_rule ~per_file_formula_cache xconf
+let source_sink_matches_of_taint_rule ?(skip_sinks_without_sources = false)
+    ~per_file_formula_cache xconf
     (xtarget : Xtarget.t) ({ mode = `Taint spec; _ } as rule : R.taint_rule) :
     source_sink_matches =
   let formula_cache = per_file_formula_cache in
@@ -258,7 +259,15 @@ let source_sink_matches_of_taint_rule ~per_file_formula_cache xconf
     find_sources_ranges formula_cache xconf xtarget rule spec
   in
   let (sinks_ranges : (RM.t * R.taint_sink) list), expls_sinks =
-    find_sinks_ranges formula_cache xconf xtarget rule spec
+    (* Without a source there is no taint instance (see
+       [lacks_source_or_sink]), so the caller discards the sinks anyway.
+       Skip matching them: sink formulas are often the costliest part of a
+       rule. Interfile analysis keeps sink-only files, so it never sets
+       [skip_sinks_without_sources]. *)
+    if skip_sinks_without_sources && List_.null sources_ranges then (
+      Log.debug (fun m -> m "taint: no source matches, sinks not matched");
+      ([], []))
+    else find_sinks_ranges formula_cache xconf xtarget rule spec
   in
   {
     sources = sources_ranges;
@@ -530,7 +539,9 @@ let taint_config_of_rule ~per_file_formula_cache
     xconf lang file ast_and_errors (rule : R.taint_rule) =
   let xtarget = xtarget_of_file ~lazy_linecol file ast_and_errors rule in
   let source_sink : source_sink_matches =
-    source_sink_matches_of_taint_rule ~per_file_formula_cache xconf xtarget rule
+    source_sink_matches_of_taint_rule
+      ~skip_sinks_without_sources:(not allow_partial)
+      ~per_file_formula_cache xconf xtarget rule
   in
   (* Without a source or a sink there is no instance, so the propagators and
      sanitizers are not matched. *)

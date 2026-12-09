@@ -81,6 +81,7 @@ val xtarget_of_file :
 (* The first half of [spec_matches_of_taint_rule]: the matches of the
    sources and sinks, which decide whether a file takes part in the rule. *)
 val source_sink_matches_of_taint_rule :
+  ?skip_sinks_without_sources:bool ->
   per_file_formula_cache:Formula_cache.t ->
   Match_env.xconfig ->
   Xtarget.t ->
