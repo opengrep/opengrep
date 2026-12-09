@@ -1,0 +1,14 @@
+rules:
+  - id: test
+    patterns:
+      - pattern: $SVC.run()
+      # The binding is "svc", which matches. Searched in the whole file, the
+      # lookahead sees the "." that follows "svc" and fails, so a regex with a
+      # negative lookaround must not be used to skip files.
+      - metavariable-regex:
+          metavariable: $SVC
+          regex: ^svc(?!\.)
+    message: Test
+    languages:
+      - python
+    severity: ERROR

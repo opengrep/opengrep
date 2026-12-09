@@ -1,0 +1,14 @@
+rules:
+  - id: test
+    patterns:
+      - pattern: $SET.Find($ID)
+      # $SET is not an identifier position (it is a receiver), so the text it
+      # binds is a substring of the file and the regex can be searched there,
+      # once its optional prefix is trimmed.
+      - metavariable-regex:
+          metavariable: $SET
+          regex: ^_?[a-z0-9_]*(context|ctx)$
+    message: Test
+    languages:
+      - csharp
+    severity: ERROR

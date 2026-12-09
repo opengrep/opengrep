@@ -1,0 +1,27 @@
+rules:
+  - id: test
+    # A lookup is reported only inside a class that has owner evidence: it is
+    # dropped when it is inside a lookup that is not inside such a class. The
+    # evidence is therefore required, and so is the text of its regex.
+    patterns:
+      - pattern-inside: $CTX.$SET.Find(...)
+      - metavariable-regex:
+          metavariable: $CTX
+          regex: ^_?db$
+      - pattern-not-inside:
+          patterns:
+            - pattern: $CTX.$SET.Find(...)
+            - metavariable-regex:
+                metavariable: $CTX
+                regex: ^_?db$
+            - pattern-not-inside:
+                patterns:
+                  - pattern-inside: |
+                      class $C { ... $R $M(...) { ... <... $X.$OWN ...>; ... } ... }
+                  - metavariable-regex:
+                      metavariable: $OWN
+                      regex: ^(OwnerId|UserId)$
+    message: Test
+    languages:
+      - csharp
+    severity: ERROR
