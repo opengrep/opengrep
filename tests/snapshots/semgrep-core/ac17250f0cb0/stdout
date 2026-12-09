@@ -1,0 +1,50 @@
+--- begin input files ---
+a.py
+b.py
+many-matches.yaml
+--- end input files ---
+Initialized empty Git repository in <TMP>/<MASKED>/.git/
+[main (root-commit) <MASKED>] Add files
+ 3 files changed, 46 insertions(+)
+ create mode 100644 a.py
+ create mode 100644 b.py
+ create mode 100644 many-matches.yaml
+a.py:1:1:info(foo-call):foo(1):foo
+a.py:2:1:info(foo-call):foo(2):foo
+a.py:3:1:info(foo-call):foo(3):foo
+a.py:4:1:info(foo-call):foo(4):foo
+a.py:5:1:info(foo-call):foo(5):foo
+a.py:6:1:info(foo-call):foo(6):foo
+a.py:7:1:info(foo-call):foo(7):foo
+a.py:8:1:info(foo-call):foo(8):foo
+a.py:9:1:info(foo-call):foo(9):foo
+a.py:11:1:info(foo-call):foo(11):foo
+a.py:12:1:info(foo-call):foo(12):foo
+a.py:13:1:info(foo-call):foo(13):foo
+a.py:14:1:info(foo-call):foo(14):foo
+a.py:15:1:info(foo-call):foo(15):foo
+a.py:16:1:info(foo-call):foo(16):foo
+a.py:17:1:info(foo-call):foo(17):foo
+a.py:18:1:info(foo-call):foo(18):foo
+a.py:19:1:info(foo-call):foo(19):foo
+a.py:20:1:info(foo-call):foo(20):foo
+b.py:1:1:info(foo-call):foo(1):foo
+b.py:2:1:info(foo-call):foo(2):foo
+b.py:3:1:info(foo-call):foo(3):foo
+b.py:4:1:info(foo-call):foo(4):foo
+b.py:5:1:info(foo-call):foo(5):foo
+b.py:6:1:info(foo-call):foo(6):foo
+b.py:7:1:info(foo-call):foo(7):foo
+b.py:8:1:info(foo-call):foo(8):foo
+b.py:9:1:info(foo-call):foo(9):foo
+b.py:10:1:info(foo-call):foo(10):foo
+b.py:11:1:info(foo-call):foo(11):foo
+b.py:12:1:info(foo-call):foo(12):foo
+b.py:13:1:info(foo-call):foo(13):foo
+b.py:14:1:info(foo-call):foo(14):foo
+b.py:15:1:info(foo-call):foo(15):foo
+b.py:16:1:info(foo-call):foo(16):foo
+b.py:17:1:info(foo-call):foo(17):foo
+b.py:18:1:info(foo-call):foo(18):foo
+b.py:19:1:info(foo-call):foo(19):foo
+b.py:20:1:info(foo-call):foo(20):foo

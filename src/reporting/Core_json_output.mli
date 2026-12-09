@@ -7,10 +7,16 @@ val core_output_of_matches_and_errors :
   Out.core_output
 
 (* Can return an Error when we get a NoTokenLocation exn when
- * trying to get the range of a match or metavar.
+ * trying to get the range of a match or metavar, and when the range of a
+ * step of the dataflow trace of a match is not in its file. The results are
+ * in the order of the matches. The contents of the steps of their dataflow
+ * traces are cut out of their files before the matches are converted, each
+ * file read once, in the order of the steps.
  *)
-val match_to_match :
- ?inline:bool -> Core_result.processed_match -> (Out.core_match, Core_error.t) result
+val matches_to_matches :
+  ?inline:bool ->
+  Core_result.processed_match list ->
+  (Out.core_match, Core_error.t) result list
 
 
 (* now used also in osemgrep *)

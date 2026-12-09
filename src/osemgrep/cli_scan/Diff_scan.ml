@@ -61,7 +61,10 @@ type replay_input = {
    path as given, relative or absolute, through a symlink or not,
    and the two scans must agree on it or a finding could never be
    deduplicated. *)
-let extract_sig ~(from_cwd : Fpath.t -> Fpath.t) renamed (m : Core_match.t) =
+let extract_sig ~(from_cwd : Fpath.t -> Fpath.t)
+    (renamed : (string * string) list option)
+    (file_lines : string array Lazy.t) (m : Core_match.t) :
+    Core_match.rule_id * string * string list =
   let rule_id = m.rule_id in
   let abs_path = m.path.internal_path_to_content in
   let rel_path = from_cwd abs_path in
@@ -75,9 +78,27 @@ let extract_sig ~(from_cwd : Fpath.t -> Fpath.t) renamed (m : Core_match.t) =
   let start_range, end_range = m.range_loc in
   (* TODO: what if we get an exn? *)
   let syntactic_ctx =
-    UFile.lines_of_file_exn (start_range.pos.line, end_range.pos.line) abs_path
+    UFile.lines_of_array_exn
+      (start_range.pos.line, end_range.pos.line)
+      abs_path (Lazy.force file_lines)
   in
   (rule_id, path, syntactic_ctx)
+
+(* The signatures of [matches], in their order, with the lines of each file
+   read once. *)
+let sigs_of_matches ~(from_cwd : Fpath.t -> Fpath.t)
+    (renamed : (string * string) list option)
+    (matches : Core_result.processed_match list) :
+    ((Core_match.rule_id * string * string list)
+    * Core_result.processed_match)
+    list =
+  matches
+  |> UFile.map_with_file_lines
+       (fun ({ pm; _ } : Core_result.processed_match) ->
+         pm.path.internal_path_to_content)
+       (fun (file_lines : string array Lazy.t)
+            (match_ : Core_result.processed_match) ->
+         (extract_sig ~from_cwd renamed file_lines match_.pm, match_))
 
 (* [baseline_sigs] must have been built inside the worktree that produced the
    baseline matches: reading a match's lines needs its file, and an interfile
@@ -86,12 +107,10 @@ let extract_sig ~(from_cwd : Fpath.t -> Fpath.t) renamed (m : Core_match.t) =
 let remove_matches_in_baseline ~(from_cwd : Fpath.t -> Fpath.t) sigs
     (head : Core_result.t)
     (renamed : (string (* filename *) * string (* filename *)) list) =
-  let extract_sig renamed m = extract_sig ~from_cwd renamed m in
   let removed = ref 0 in
   let processed_matches =
     List_.filter_map
-      (fun (pm : Core_result.processed_match) ->
-        let s = extract_sig (Some renamed) pm.pm in
+      (fun (s, (pm : Core_result.processed_match)) ->
         if Hashtbl.mem sigs s then (
           Hashtbl.remove sigs s;
           incr removed;
@@ -110,7 +129,8 @@ let remove_matches_in_baseline ~(from_cwd : Fpath.t -> Fpath.t) sigs
                x_start_range.pos.bytepos - y_start_range.pos.bytepos
              in
              if start_compare <> 0 then start_compare
-             else x_end_range.pos.bytepos - y_end_range.pos.bytepos))
+             else x_end_range.pos.bytepos - y_end_range.pos.bytepos)
+      |> sigs_of_matches ~from_cwd (Some renamed))
   in
   Logs.app (fun m ->
       m "Removed %s that were in baseline scan"
@@ -354,9 +374,10 @@ let scan_baseline_and_remove_duplicates (caps : < Cap.chdir ; Cap.tmp >)
                   (* one binding per baseline occurrence: identical findings
                      at several places of a file each remove one head finding *)
                   List.iter
-                    (fun ({ pm; _ } : Core_result.processed_match) ->
-                       Hashtbl.add tbl (extract_sig ~from_cwd None pm) true)
-                    baseline_r.processed_matches;
+                    (fun (sig_, (_ : Core_result.processed_match)) ->
+                       Hashtbl.add tbl sig_ true)
+                    (sigs_of_matches ~from_cwd None
+                       baseline_r.processed_matches);
                   tbl
                 | Error _ -> Hashtbl.create 0
               in

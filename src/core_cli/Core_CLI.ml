@@ -293,8 +293,10 @@ let output_core_results (caps : < Cap.stdout ; Cap.stderr ; Cap.exit >)
       | Ok res ->
           let matches =
             res.processed_matches
-            |> List_.filter_map (fun processed_match ->
-                   match Core_json_output.match_to_match processed_match with
+            |> Core_json_output.matches_to_matches
+            |> List_.filter_map
+                 (fun (result : (Out.core_match, Core_error.t) result) ->
+                   match result with
                    | Error (e : Core_error.t) ->
                        CapConsole.eprint caps#stderr
                          (Core_error.string_of_error e);
@@ -308,8 +310,7 @@ let output_core_results (caps : < Cap.stdout ; Cap.stderr ; Cap.exit >)
                  List_.(map (fun (Core_result.{pm; _}) -> pm) res.processed_matches))
               matches
           in
-          matches
-          |> List.iter (Core_text_output.print_match (caps :> < Cap.stdout >));
+          Core_text_output.print_matches (caps :> < Cap.stdout >) matches;
           if config.matching_explanations then
             res.explanations
             |> Option.iter (List.iter Matching_explanation.print);

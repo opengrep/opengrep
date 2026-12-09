@@ -355,13 +355,31 @@ let cli_error_of_core_error (x : Out.core_error) : Out.cli_error =
 (*****************************************************************************)
 (* LATER: we should get rid of those intermediate Out.core_xxx *)
 
-let make_fixed_lines fixes_env fix path (start : Out.position)
-    (end_ : Out.position) =
+type target_text = { lines : string array Lazy.t; contents : string Lazy.t }
+
+(* The lines are read as UFile.cat_array reads them, and the contents as
+   UFile.read_file reads them, so that a file that cannot be read fails as
+   it fails for each of them. The lines are taken from the contents when the
+   contents were read first, for a fixed line, so that the file is read once
+   for both. *)
+let target_text (path : Fpath.t) : target_text =
+  let contents = lazy (UFile.read_file path) in
+  let lines =
+    lazy
+      (if Lazy.is_val contents then
+         UFile.lines_of_contents (Lazy.force contents)
+       else UFile.cat_array path)
+  in
+  { lines; contents }
+
+let make_fixed_lines (fixes_env : Fixed_lines.env) (contents : string Lazy.t)
+    (fix : string) (path : Fpath.t) (start : Out.position) (end_ : Out.position)
+    : string list option =
   let edit =
     Textedit.
       { path; start = start.offset; end_ = end_.offset; replacement_text = fix }
   in
-  Fixed_lines.make_fixed_lines fixes_env edit
+  Fixed_lines.make_fixed_lines_of_string fixes_env (Lazy.force contents) edit
 
 (* A target is a sequence of bytes and nothing guarantees it is UTF-8, but
  * every output format has to be: a JSON or SARIF document with a stray byte
@@ -432,7 +450,8 @@ let path_of_match_based_id ~(cwd : Fpath.t) (path : Fpath.t) : Fpath.t =
  * the match-based id that uses it, the reported path stays as the user gave
  * it. *)
 let cli_match_of_core_match ~(cwd : Fpath.t) ~fixed_lines fixed_env
-    (hrules : Rule.hrules) (m : Out.core_match) : Out.cli_match =
+    (hrules : Rule.hrules) (file : target_text) (m : Out.core_match) :
+    Out.cli_match =
   sanitize_cli_match
   @@
   match m with
@@ -486,13 +505,15 @@ let cli_match_of_core_match ~(cwd : Fpath.t) ~fixed_lines fixed_env
         | None, _
         | _, false ->
             None
-        | Some fix, true -> make_fixed_lines fixed_env fix path start end_
+        | Some fix, true ->
+            make_fixed_lines fixed_env file.contents fix path start end_
       in
-      (* Can't use content_of_file_at_range because we want to include the
-       * entirety of every line involved in the match, not just the text that
-       * matched. *)
+      (* The lines rather than the text of the range, because we want to
+       * include the entirety of every line involved in the match, not just
+       * the text that matched. *)
       let lines =
-        Semgrep_output_utils.lines_of_file_at_range_exn (start, end_) path
+        Semgrep_output_utils.lines_of_array_at_range_exn (start, end_) path
+          (Lazy.force file.lines)
       in
       (* python: "".join(rule_match.lines).rstrip() *)
       let lines = lines |> String.concat "\n" |> String_.rstrip in
@@ -672,7 +693,8 @@ let cli_output_of_runner_result ~fixed_lines (core : Out.core_output)
         (* Skipping the python intermediate RuleMatchMap for now *)
         results =
           matches
-          |> List_.map
+          |> UFile.map_with_file target_text
+               (fun (m : Out.core_match) -> m.path)
                (cli_match_of_core_match ~cwd ~fixed_lines fixed_env hrules)
           |> Semgrep_output_utils.sort_cli_matches;
         errors = errors |> List_.map cli_error_of_core_error;

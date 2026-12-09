@@ -150,7 +150,9 @@ let format ~(profiler : Profiler.t) ~(is_interfile : Rule_ID.t -> bool)
   | Emacs ->
       (* TOPORT? sorted(rule_matches, key=lambda r: (r.path, r.rule_id)) *)
       cli_output.results
-      |> List_.map (fun (m : Out.cli_match) ->
+      |> UFile.map_with_file_lines
+           (fun (m : Out.cli_match) -> m.path)
+           (fun (file_lines : string array Lazy.t) (m : Out.cli_match) ->
              match m with
              | { check_id; path; start; end_; extra = { severity; _ }; _ } ->
                  let severity =
@@ -171,8 +173,8 @@ let format ~(profiler : Profiler.t) ~(is_interfile : Rule_ID.t -> bool)
                     * see Cli_json_output.sanitize_cli_match.
                     *)
                    match
-                     Semgrep_output_utils.lines_of_file_at_range_exn
-                       (start, end_) path
+                     Semgrep_output_utils.lines_of_array_at_range_exn
+                       (start, end_) path (Lazy.force file_lines)
                    with
                    | [] -> ""
                    | x :: _ -> Utf8.sanitize x (* TOPORT rstrip? *)

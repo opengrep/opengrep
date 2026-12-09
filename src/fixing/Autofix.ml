@@ -199,13 +199,11 @@ let validate_fix lang target_contents edit =
  * - Printing of the resulting fix AST fails (probably because there is simply a
  *   node that is unhandled).
  * *)
-let ast_based_fix ~fix (start, end_) (pm : Core_match.t) : Textedit.t option =
+let ast_based_fix ~(fix : string) ~(target_contents : string Lazy.t)
+    ((start, end_) : int * int) (pm : Core_match.t) : Textedit.t option =
   let fix_pattern = fix in
   let* lang = List.nth_opt pm.rule_id.langs 0 in
   let metavars = pm.env in
-  let target_contents =
-    lazy (UFile.read_file pm.path.internal_path_to_content)
-  in
   let result =
     try
       (* Fixes are not exactly patterns, but they can contain metavariables that
@@ -351,7 +349,9 @@ let regex_fix ~fix_regexp:Rule.{ regexp; count; replacement } (start, end_)
 (* Autofix selection logic *)
 (*****************************************************************************)
 
-let render_fix (pm : Core_match.t) : Textedit.t option =
+(* [target_contents] is the contents of the file of [pm] *)
+let render_fix (target_contents : string Lazy.t) (pm : Core_match.t) :
+    Textedit.t option =
   let fix =
     (* We prefer the fix that is global to the entire rule if it exists.
        Otherwise, we'll take the fix_text that we populated the pattern
@@ -371,7 +371,7 @@ let render_fix (pm : Core_match.t) : Textedit.t option =
   match (fix, fix_regex) with
   | None, None -> None
   | Some fix, _ -> (
-      match ast_based_fix ~fix range pm with
+      match ast_based_fix ~fix ~target_contents range pm with
       | None -> Some (basic_fix ~fix range pm)
       | Some fix -> Some fix)
   | _, Some fix_regexp -> Some (regex_fix ~fix_regexp range pm)
@@ -380,11 +380,22 @@ let render_fix (pm : Core_match.t) : Textedit.t option =
 (* Entry points *)
 (*****************************************************************************)
 
+let target_contents (path : Fpath.t) : string Lazy.t =
+  lazy (UFile.read_file path)
+
+let render_fixes (pms : Core_match.t list) : Textedit.t option list =
+  pms
+  |> UFile.map_with_file target_contents
+       (fun (pm : Core_match.t) -> pm.path.internal_path_to_content)
+       render_fix
+
 let produce_autofixes (matches : Core_result.processed_match list) =
-  List_.map
-    (fun (m : Core_result.processed_match) ->
-      { m with autofix_edit = render_fix m.pm })
-    matches
+  matches
+  |> UFile.map_with_file target_contents
+       (fun (m : Core_result.processed_match) ->
+         m.pm.path.internal_path_to_content)
+       (fun (contents : string Lazy.t) (m : Core_result.processed_match) ->
+         { m with autofix_edit = render_fix contents m.pm })
 
 (* This is used for testing only. This is why it raises an exception. *)
 let apply_fixes_to_file_exn path edits =

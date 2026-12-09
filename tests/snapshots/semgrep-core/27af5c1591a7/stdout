@@ -1,0 +1,149 @@
+--- begin input files ---
+a.py
+many-taint-traces.yaml
+--- end input files ---
+Initialized empty Git repository in <TMP>/<MASKED>/.git/
+[main (root-commit) <MASKED>] Add files
+ 2 files changed, 69 insertions(+)
+ create mode 100644 a.py
+ create mode 100644 many-taint-traces.yaml
+
+
+┌──────────────────┐
+│ 10 Code Findings │
+└──────────────────┘
+
+    a.py
+    ❯❱ source-to-sink
+          source() reaches sink()
+
+            5┆ sink(c)
+
+             Taint comes from:
+               2┆     a = source()
+
+             Taint flows through these intermediate variables:
+               2┆     a = source()
+               3┆     b = a
+               4┆     c = b
+
+             This is how taint reaches the sink:
+               5┆     sink(c)
+            ⋮┆----------------------------------------
+           11┆ sink(c)
+
+             Taint comes from:
+               8┆     a = source()
+
+             Taint flows through these intermediate variables:
+               8┆     a = source()
+               9┆     b = a
+              10┆     c = b
+
+             This is how taint reaches the sink:
+              11┆     sink(c)
+            ⋮┆----------------------------------------
+           17┆ sink(c)
+
+             Taint comes from:
+              14┆     a = source()
+
+             Taint flows through these intermediate variables:
+              14┆     a = source()
+              15┆     b = a
+              16┆     c = b
+
+             This is how taint reaches the sink:
+              17┆     sink(c)
+            ⋮┆----------------------------------------
+           23┆ sink(c)
+
+             Taint comes from:
+              20┆     a = source()
+
+             Taint flows through these intermediate variables:
+              20┆     a = source()
+              21┆     b = a
+              22┆     c = b
+
+             This is how taint reaches the sink:
+              23┆     sink(c)
+            ⋮┆----------------------------------------
+           29┆ sink(c)
+
+             Taint comes from:
+              26┆     a = source()
+
+             Taint flows through these intermediate variables:
+              26┆     a = source()
+              27┆     b = a
+              28┆     c = b
+
+             This is how taint reaches the sink:
+              29┆     sink(c)
+            ⋮┆----------------------------------------
+           35┆ sink(c)
+
+             Taint comes from:
+              32┆     a = source()
+
+             Taint flows through these intermediate variables:
+              32┆     a = source()
+              33┆     b = a
+              34┆     c = b
+
+             This is how taint reaches the sink:
+              35┆     sink(c)
+            ⋮┆----------------------------------------
+           41┆ sink(c)
+
+             Taint comes from:
+              38┆     a = source()
+
+             Taint flows through these intermediate variables:
+              38┆     a = source()
+              39┆     b = a
+              40┆     c = b
+
+             This is how taint reaches the sink:
+              41┆     sink(c)
+            ⋮┆----------------------------------------
+           47┆ sink(c)
+
+             Taint comes from:
+              44┆     a = source()
+
+             Taint flows through these intermediate variables:
+              44┆     a = source()
+              45┆     b = a
+              46┆     c = b
+
+             This is how taint reaches the sink:
+              47┆     sink(c)
+            ⋮┆----------------------------------------
+           53┆ sink(c)
+
+             Taint comes from:
+              50┆     a = source()
+
+             Taint flows through these intermediate variables:
+              50┆     a = source()
+              51┆     b = a
+              52┆     c = b
+
+             This is how taint reaches the sink:
+              53┆     sink(c)
+            ⋮┆----------------------------------------
+           59┆ sink(c)
+
+             Taint comes from:
+              56┆     a = source()
+
+             Taint flows through these intermediate variables:
+              56┆     a = source()
+              57┆     b = a
+              58┆     c = b
+
+             This is how taint reaches the sink:
+              59┆     sink(c)
+

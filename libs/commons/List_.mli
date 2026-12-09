@@ -29,8 +29,8 @@ val map : ('a -> 'b) -> 'a list -> 'b list
     left to right like for [List.iter].
 *)
 
-(* Generic iteration over a list, with a view into the previous and the next
-   element.
+(* Generic map over a list, with a view into the previous and the next
+   element, applied from left to right.
 
    This function isn't used very often but when it is, it's good to have it.
    It's convenient for printing lists with special handling for the first and
@@ -39,8 +39,8 @@ val map : ('a -> 'b) -> 'a list -> 'b list
    Another potential use is for collecting or printing intervals or
    differences between successive elements.
 *)
-val iter_with_view_into_neighbor_elements :
-  (prev:'a option -> cur:'a -> next:'a option -> unit) -> 'a list -> unit
+val map_with_view_into_neighbor_elements :
+  (prev:'a option -> cur:'a -> next:'a option -> 'b) -> 'a list -> 'b list
 
 (* List_.hd_exn msg []' will raise
    the exception 'Failure msg' which is only a slight improvement over

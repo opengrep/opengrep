@@ -454,12 +454,15 @@ let json_of_matches
     List_.map
       (fun (path, matches) ->
         let uri = !!path |> Uri.of_path |> Uri.to_string in
+        let file_lines : string list Lazy.t = lazy (UFile.cat path) in
         let matches =
           matches
           |> List_.map (fun (m : Core_result.processed_match) ->
                  let range = Conv.range_of_toks m.pm.range_loc in
                  let range_json = Range.yojson_of_t range in
-                 let line = List.nth (UFile.cat path) range.start.line in
+                 let line =
+                   List.nth (Lazy.force file_lines) range.start.line
+                 in
                  let before, inside, after =
                    if Int.equal range.start.line range.end_.line then
                      preview_of_line line
