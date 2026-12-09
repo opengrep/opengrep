@@ -1,0 +1,23 @@
+rules:
+- id: imported-qualifier-binds-qualifier
+  languages: [typescript]
+  severity: INFO
+  message: $Q
+  patterns:
+    - pattern: |
+        @$Q.command
+        class $K {}
+    - metavariable-regex:
+        metavariable: $Q
+        regex: ^C$
+- id: imported-qualifier-binds-last
+  languages: [typescript]
+  severity: INFO
+  message: $Q
+  patterns:
+    - pattern: |
+        @$Q.command
+        class $K {}
+    - metavariable-regex:
+        metavariable: $Q
+        regex: ^command$

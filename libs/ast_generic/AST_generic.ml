@@ -2431,6 +2431,29 @@ let is_case_insensitive info = IdFlags.is_case_insensitive !(info.id_flags)
 let dotted_to_canonical xs = List_.map fst xs
 let canonical_to_dotted tid xs = xs |> List_.map (fun s -> (s, tid))
 
+(* The canonical name of a resolved qualified name ends with the identifiers
+   of the source name. Aligned from the right, each element takes the token
+   of its source identifier; the leading elements, which come from the
+   resolution only, take the token of the first aligned source identifier. *)
+let canonical_to_dotted_of_source (source : dotted_ident)
+    (canonical : string list) : dotted_ident =
+  let shared = Int.min (List.length source) (List.length canonical) in
+  let prefix_length = List.length canonical - shared in
+  match List_.drop (List.length source - shared) source with
+  | [] -> []
+  | (_, first_tok) :: _ as source_suffix ->
+      let prefix =
+        List_.take prefix_length canonical
+        |> List_.map (fun (s : string) -> (s, first_tok))
+      in
+      let suffix =
+        List_.map2
+          (fun (s : string) ((_, tok) : ident) -> (s, tok))
+          (List_.drop prefix_length canonical)
+          source_suffix
+      in
+      prefix @ suffix
+
 (* ------------------------------------------------------------------------- *)
 (* Entities *)
 (* ------------------------------------------------------------------------- *)

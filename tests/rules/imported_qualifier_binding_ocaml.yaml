@@ -1,0 +1,21 @@
+rules:
+- id: imported-qualifier-binds-qualifier
+  languages: [ocaml]
+  severity: INFO
+  message: $Q
+  patterns:
+    - pattern: |
+        $Q.command ()
+    - metavariable-regex:
+        metavariable: $Q
+        regex: ^M$
+- id: imported-qualifier-binds-last
+  languages: [ocaml]
+  severity: INFO
+  message: $Q
+  patterns:
+    - pattern: |
+        $Q.command ()
+    - metavariable-regex:
+        metavariable: $Q
+        regex: ^command$

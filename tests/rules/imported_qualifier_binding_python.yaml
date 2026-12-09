@@ -1,0 +1,25 @@
+rules:
+- id: imported-qualifier-binds-qualifier
+  languages: [python]
+  severity: INFO
+  message: $Q
+  patterns:
+    - pattern: |
+        @$Q.command
+        def $F(...):
+          ...
+    - metavariable-regex:
+        metavariable: $Q
+        regex: ^MigrateCommand$
+- id: imported-qualifier-binds-last
+  languages: [python]
+  severity: INFO
+  message: $Q
+  patterns:
+    - pattern: |
+        @$Q.command
+        def $F(...):
+          ...
+    - metavariable-regex:
+        metavariable: $Q
+        regex: ^command$

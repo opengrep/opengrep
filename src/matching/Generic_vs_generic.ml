@@ -514,8 +514,9 @@ let rec m_name_inner a b =
              };
            _;
          } as nameinfo) ) ->
-      (* TODO? use all the tokens in b1? not just idb? *)
-      let dotted = G.canonical_to_dotted (snd idb) canonical in
+      let dotted =
+        G.canonical_to_dotted_of_source (H.dotted_ident_of_name b) canonical
+      in
       (* coupling: resolved names with wildcards *)
       wipe_wildcard_imports
         (try_alternate_names idb resolved
