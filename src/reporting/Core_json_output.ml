@@ -284,8 +284,8 @@ let metavars startp_of_match_range (s, mval) =
  * directly from semgrep-core (to avoid some boilerplate code in
  * pysemgrep).
  *)
-let content_of_loc (loc : Out.location) : string =
-  OutUtils.content_of_file_at_range (loc.start, loc.end_) loc.path
+let content_request (loc : Out.location) : File_snippets.request =
+  (loc.path, (loc.start.offset, loc.end_.offset))
 
 let location_of_token token : Out.location option =
   match token with
@@ -304,22 +304,88 @@ let location_of_token token : Out.location option =
   | Tok.OriginTok {str;_ } when str =*= "G__1111" || str =*= "" -> None
   | _ -> OutUtils.tokens_to_single_loc [ token ]
 
-let step ?(children : Out.match_dataflow_trace = [])
+(* A step of a dataflow trace before its content is cut out of the file of
+   its location, for all the matches of an output step at once, by
+   with_contents. *)
+type located_step = {
+  kind : Out.match_dataflow_step_kind;
+  location : Out.location;
+  children : located_step list;
+}
+
+let step ?(children : located_step list = [])
     (kind : Out.match_dataflow_step_kind) (location : Out.location) :
-    Out.match_dataflow_step =
-  { kind; location; content = content_of_loc location; children }
+    located_step =
+  { kind; location; children }
+
+(* The pieces of files that the contents of the steps of [steps] are, each
+   step before the steps under it. *)
+let rec content_requests (steps : located_step list) :
+    File_snippets.request list =
+  steps
+  |> List.concat_map (fun (step : located_step) ->
+         content_request step.location :: content_requests step.children)
+
+(* The contents of the steps of [traces], each file read once, in the order
+   of the steps. *)
+let trace_contents (traces : located_step list option list) :
+    string File_snippets.t =
+  traces
+  |> List.concat_map (fun (trace : located_step list option) ->
+         trace |> Option.to_list |> List.concat_map content_requests)
+  |> File_snippets.collect ~read:File_snippets.read_bytes
+       ~cut:(fun (_ : Fpath.t) (pieces : File_snippets.pieces) ->
+         File_snippets.bytes_of pieces)
+
+(* Returns the text between the positions; start inclusive, end exclusive.
+ * TOPORT: It is recommended to open the fd with `open(path, errors="replace")
+ * to ignore non-utf8 bytes.
+ * See https://stackoverflow.com/a/56441652.
+ *)
+let content_of (contents : string File_snippets.t) (loc : Out.location) :
+    (string, Out.location) result =
+  let path, range = content_request loc in
+  match File_snippets.find contents path range with
+  | File_snippets.Snippet (content : string) -> Ok content
+  | File_snippets.Range_not_in_file -> Error loc
+  | File_snippets.Unreadable (error : Exception.t) -> Exception.reraise error
+
+(* The steps with their contents, or Error with the location of the first
+   step whose range is not in its file *)
+let rec with_contents (contents : string File_snippets.t)
+    (steps : located_step list) :
+    (Out.match_dataflow_trace, Out.location) result =
+  match steps with
+  | [] -> Ok []
+  | { kind; location; children } :: rest ->
+      Result.bind (content_of contents location) (fun (content : string) ->
+          Result.bind (with_contents contents children)
+            (fun (children : Out.match_dataflow_trace) ->
+              Result.map
+                (fun (rest : Out.match_dataflow_trace) ->
+                  ({ kind; location; content; children }
+                    : Out.match_dataflow_step)
+                  :: rest)
+                (with_contents contents rest)))
+
+let location_not_in_file_message (rule_id : Rule_ID.t) (loc : Out.location) :
+    string =
+  spf
+    "rule %s: a step of the dataflow trace of a match, at bytes %d to %d of \
+     %s, is not in the file. If the file changed during the scan, scan it \
+     again."
+    (Rule_ID.to_string rule_id) loc.start.offset loc.end_.offset !!(loc.path)
 
 (* The steps of [path]. A call that the taint goes through is a step with
    the path inside the function under it. [roles] is false in the path
    inside a call without a name, which has no parameter or return. *)
 let rec steps_of_path ~(roles : bool) (path : Taint_trace.tainted_tokens) :
-    Out.match_dataflow_trace =
+    located_step list =
   let at (kind : Out.match_dataflow_step_kind) (tok : Tok.t) :
-      Out.match_dataflow_trace =
+      located_step list =
     location_of_token tok |> Option.map (step kind) |> Option.to_list
   in
-  let rest_steps (rest : Taint_trace.tainted_tokens) : Out.match_dataflow_trace
-      =
+  let rest_steps (rest : Taint_trace.tainted_tokens) : located_step list =
     steps_of_path ~roles rest
   in
   match path with
@@ -340,7 +406,7 @@ let rec steps_of_path ~(roles : bool) (path : Taint_trace.tainted_tokens) :
 
 (* The step that leads to the source, if [source], or to the sink. *)
 let rec call_trace_step ~(source : bool) (trace : Taint_trace.call_trace) :
-    Out.match_dataflow_step option =
+    located_step option =
   match trace with
   | Toks toks ->
       let* loc = OutUtils.tokens_to_single_loc toks in
@@ -358,8 +424,8 @@ let rec call_trace_step ~(source : bool) (trace : Taint_trace.call_trace) :
                 the return, or from the parameter to the sink *)
              (if source then inner :: vars else vars @ [ inner ]))
 
-let taint_trace_to_dataflow_trace (traces : Taint_trace.item list) :
-    Out.match_dataflow_trace =
+let located_trace_of_taint_trace (traces : Taint_trace.item list) :
+    located_step list =
   (* Here, we ignore all but the first taint trace, for source or sink.
      This is because we added support for multiple sources/sinks in a single
      trace, but only internally to semgrep-core. Externally, our CLI dataflow
@@ -381,17 +447,23 @@ let taint_trace_to_dataflow_trace (traces : Taint_trace.item list) :
   @ steps_of_path ~roles:true tokens
   @ Option.to_list (call_trace_step ~source:false sink_call_trace)
 
+(* The dataflow trace of a match, before the contents of its steps are
+   read. *)
+let located_trace (x : Core_result.processed_match) : located_step list option
+    =
+  Option.map
+    (function
+      | (lazy trace) -> located_trace_of_taint_trace trace)
+    x.pm.taint_trace
+
+(* [dataflow_trace] is the trace of the match, with the contents of its
+   steps. *)
 let unsafe_match_to_match ?(inline = false)
+    ~(dataflow_trace : Out.match_dataflow_trace option)
     ({ pm = x; is_ignored; autofix_edit } : Core_result.processed_match) :
     Out.core_match =
   let min_loc, max_loc = x.range_loc in
   let startp, endp = OutUtils.position_range min_loc max_loc in
-  let dataflow_trace =
-    Option.map
-      (function
-        | (lazy trace) -> taint_trace_to_dataflow_trace trace)
-      x.taint_trace
-  in
   let metavars = x.env |> List_.map (metavars startp) in
   let bindings =  Metavar_replacement.(of_bindings x.env) in
   let replacement_fn st =
@@ -486,8 +558,9 @@ let unsafe_match_to_match ?(inline = false)
       };
   }
 
-let match_to_match ?(inline = false) (x : Core_result.processed_match) :
-    (Out.core_match, Core_error.t) result =
+let match_to_match ?(inline = false)
+    ~(dataflow_trace : Out.match_dataflow_trace option)
+    (x : Core_result.processed_match) : (Out.core_match, Core_error.t) result =
   try
     Ok
       (Logs_.with_debug_trace ~__FUNCTION__ ~src:Log_reporting.src
@@ -496,7 +569,7 @@ let match_to_match ?(inline = false) (x : Core_result.processed_match) :
            ^ !!(x.pm.path.internal_path_to_content)
            ^ "\nruleid: "
            ^ (x.pm.rule_id.id |> Rule_ID.to_string))
-         (fun () -> unsafe_match_to_match ~inline x))
+         (fun () -> unsafe_match_to_match ~inline ~dataflow_trace x))
     (* raised by min_max_ii_by_pos in range_of_any when the AST of the
      * pattern in x.code or the metavar does not contain any token
      *)
@@ -511,6 +584,65 @@ let match_to_match ?(inline = false) (x : Core_result.processed_match) :
       in
       Error err
 [@@profiling]
+
+type trace_with_contents =
+  (Out.match_dataflow_trace option, Out.location) result
+
+(* [f] of the dataflow trace of each match, with the contents of its steps,
+   or of the location of a step that is not in its file, and of the match,
+   in the order of [xs]. The contents of the steps of all the traces are
+   read before [f] is applied, each file once. *)
+let map_with_dataflow_traces
+    (f : trace_with_contents -> Core_result.processed_match -> 'a)
+    (xs : Core_result.processed_match list) : 'a list =
+  let traces = List_.map located_trace xs in
+  let contents = trace_contents traces in
+  List.combine xs traces
+  |> List_.map
+       (fun
+         ((x : Core_result.processed_match), (trace : located_step list option))
+       ->
+         let dataflow_trace =
+           match trace with
+           | None -> Ok None
+           | Some (steps : located_step list) ->
+               Result.map Option.some (with_contents contents steps)
+         in
+         f dataflow_trace x)
+
+let matches_to_matches ?(inline : bool option)
+    (xs : Core_result.processed_match list) :
+    (Out.core_match, Core_error.t) result list =
+  map_with_dataflow_traces
+    (fun (dataflow_trace : trace_with_contents)
+         (x : Core_result.processed_match) ->
+      match dataflow_trace with
+      | Ok (dataflow_trace : Out.match_dataflow_trace option) ->
+          match_to_match ?inline ~dataflow_trace x
+      | Error (loc : Out.location) ->
+          Error
+            (E.mk_error ~rule_id:x.pm.rule_id.id
+               ~msg:(location_not_in_file_message x.pm.rule_id.id loc)
+               ~loc:(fst x.pm.range_loc) Out.SemgrepWarning))
+    xs
+
+(* This raises Common.ErrorOnFile for a match whose dataflow trace has a step
+   that is not in its file. *)
+let unsafe_matches_to_matches (pms : Core_match.t list) : Out.core_match list
+    =
+  pms
+  |> List_.map Core_result.mk_processed_match
+  |> map_with_dataflow_traces
+       (fun (dataflow_trace : trace_with_contents)
+            (x : Core_result.processed_match) ->
+         match dataflow_trace with
+         | Ok (dataflow_trace : Out.match_dataflow_trace option) ->
+             unsafe_match_to_match ~dataflow_trace x
+         | Error (loc : Out.location) ->
+             raise
+               (Common.ErrorOnFile
+                  ( location_not_in_file_message x.pm.rule_id.id loc,
+                    loc.path )))
 
 (* less: Semgrep_error_code should be defined fully Output_from_core.atd
  * so we would not need those conversions
@@ -533,15 +665,9 @@ let extra_to_extra (extra : Matching_explanation.extra) :
     Out.matching_explanation_extra =
   {
     before_negation_matches =
-      extra.before_negation_matches
-      |> Option.map
-           (List_.map (fun pm ->
-                unsafe_match_to_match (Core_result.mk_processed_match pm)));
+      extra.before_negation_matches |> Option.map unsafe_matches_to_matches;
     before_filter_matches =
-      extra.before_filter_matches
-      |> Option.map
-           (List_.map (fun pm ->
-                unsafe_match_to_match (Core_result.mk_processed_match pm)));
+      extra.before_filter_matches |> Option.map unsafe_matches_to_matches;
   }
 
 let rec explanation_to_explanation (exp : Matching_explanation.t) :
@@ -551,10 +677,7 @@ let rec explanation_to_explanation (exp : Matching_explanation.t) :
   {
     op;
     children = children |> List_.map explanation_to_explanation;
-    matches =
-      matches
-      |> List_.map (fun pm ->
-             unsafe_match_to_match (Core_result.mk_processed_match pm));
+    matches = unsafe_matches_to_matches matches;
     loc = OutUtils.location_of_token_location tloc;
     extra = Option.map extra_to_extra extra;
   }
@@ -639,7 +762,7 @@ let core_output_of_matches_and_errors ?(inline = false)
     ?(interfile_dedup_by = Core_match.Sink) (res : Core_result.t) :
     Out.core_output =
   let matches, new_errs =
-    Result_.partition (match_to_match ~inline) res.processed_matches
+    matches_to_matches ~inline res.processed_matches |> Result_.partition Fun.id
   in
   let errs = new_errs @ res.errors in
   {

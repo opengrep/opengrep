@@ -60,8 +60,9 @@ let pp_sources_of_sink ppf (findings : OutJ.cli_match list) : unit =
            Fmt.(styled `Bold string)
            code)
 
-let pp_finding ~max_chars_per_line ~max_lines_per_finding
-    ~show_dataflow_traces ~append_separator
+let pp_finding ~(trace_lines : string list File_snippets.t)
+    ~max_chars_per_line ~max_lines_per_finding ~show_dataflow_traces
+    ~append_separator
     ~(is_interfile : Rule_ID.t -> bool)
     ~(sink_findings : OutJ.cli_match list) ppf (m : OutJ.cli_match) =
   let lines, trimmed = code_lines ~max_lines_per_finding m in
@@ -86,7 +87,8 @@ let pp_finding ~max_chars_per_line ~max_lines_per_finding
      |> List.iter (fun (finding : OutJ.cli_match) ->
             match finding.extra.dataflow_trace with
             | Some trace ->
-                pp_dataflow_trace ~finding_path:finding.path ppf trace
+                pp_dataflow_trace ~finding_path:finding.path ~trace_lines ppf
+                  trace
             | None -> ()));
   match trimmed with
   | Some num ->
@@ -126,7 +128,8 @@ let pp_text_outputs ~max_chars_per_line ~max_lines_per_finding
     ~(interfile_dedup_by : Core_match.interfile_dedup_by)
     ~(is_interfile : Rule_ID.t -> bool) ppf
     (matches : OutJ.cli_match list) =
-  let print_one_match ~(prev : OutJ.cli_match option) ~(cur : OutJ.cli_match)
+  let print_one_match ~(trace_lines : string list File_snippets.t)
+      ~(prev : OutJ.cli_match option) ~(cur : OutJ.cli_match)
       ~(next : OutJ.cli_match option) ~(sink_findings : OutJ.cli_match list) =
     (* Separation of concerns:
        Keep side effect separate from value-returning computations *)
@@ -229,7 +232,7 @@ let pp_text_outputs ~max_chars_per_line ~max_lines_per_finding
       | None -> false
       | Some next -> Rule_ID.equal next.check_id cur.check_id
     in
-    pp_finding ~max_chars_per_line ~max_lines_per_finding
+    pp_finding ~trace_lines ~max_chars_per_line ~max_lines_per_finding
       ~show_dataflow_traces ~append_separator:(same_file_next && same_rule_next)
       ~is_interfile ~sink_findings ppf cur;
     Fmt.pf ppf "@."
@@ -244,15 +247,26 @@ let pp_text_outputs ~max_chars_per_line ~max_lines_per_finding
     | m :: _ -> Some m
     | [] -> None
   in
-  groups
-  |> List_.iter_with_view_into_neighbor_elements
-       (fun ~(prev : OutJ.cli_match list option) ~(cur : OutJ.cli_match list)
-            ~(next : OutJ.cli_match list option) ->
-         match cur with
-         | [] -> ()
-         | first :: _ ->
-             print_one_match ~prev:(Option.bind prev head) ~cur:first
-               ~next:(Option.bind next head) ~sink_findings:cur)
+  (* the lines of the traces that pp_finding prints *)
+  let trace_lines =
+    (if show_dataflow_traces then List.concat groups else [])
+    |> List.concat_map (fun (finding : OutJ.cli_match) ->
+           finding.extra.dataflow_trace |> Option.to_list
+           |> List.concat_map dataflow_trace_locations)
+    |> trace_lines_of_locations
+  in
+  let (_ : unit list) =
+    groups
+    |> List_.map_with_view_into_neighbor_elements
+         (fun ~(prev : OutJ.cli_match list option) ~(cur : OutJ.cli_match list)
+              ~(next : OutJ.cli_match list option) ->
+           match cur with
+           | [] -> ()
+           | first :: _ ->
+               print_one_match ~trace_lines ~prev:(Option.bind prev head)
+                 ~cur:first ~next:(Option.bind next head) ~sink_findings:cur)
+  in
+  ()
 
 (*****************************************************************************)
 (* Entry point *)

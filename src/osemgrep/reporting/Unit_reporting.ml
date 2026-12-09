@@ -278,10 +278,11 @@ let gutter (n : int) : string = spf "%d|" n
 let gutter_blank = " |"
 
 let test_location_highlighted_per_line () =
-  let pp ?dedent () =
-    Findings_layout.pp_trace_location ?dedent ~first_prefix:"" ~prefix:""
-      ~gutter ~gutter_blank ~path_style:[] ~highlight:[ `Bold ]
-      ~unhighlighted:[]
+  let pp ?dedent () (ppf : Format.formatter) (loc : Out.location) : unit =
+    Findings_layout.pp_trace_location ?dedent
+      ~trace_lines:(Findings_layout.trace_lines_of_locations [ loc ])
+      ~first_prefix:"" ~prefix:"" ~gutter ~gutter_blank ~path_style:[]
+      ~highlight:[ `Bold ] ~unhighlighted:[] ppf loc
   in
   Alcotest.(check string)
     "ending left of the start" "2|    x = [source(]\n |        [1,]\n |    [)]\n"
@@ -299,9 +300,10 @@ let test_location_highlighted_per_line () =
    label; a readable one prints its code after the same prefix. *)
 let test_unreadable_location_keeps_its_prefix () =
   let pp (ppf : Format.formatter) (loc : Out.location) : unit =
-    Findings_layout.pp_trace_location ~first_prefix:"sink " ~prefix:""
-      ~gutter ~gutter_blank ~path_style:[] ~highlight:[ `Bold ]
-      ~unhighlighted:[] ppf loc
+    Findings_layout.pp_trace_location
+      ~trace_lines:(Findings_layout.trace_lines_of_locations [ loc ])
+      ~first_prefix:"sink " ~prefix:"" ~gutter ~gutter_blank ~path_style:[]
+      ~highlight:[ `Bold ] ~unhighlighted:[] ppf loc
   in
   Alcotest.(check string)
     "unreadable" "sink 4|\u{2026}\n"
@@ -314,9 +316,10 @@ let test_unreadable_location_keeps_its_prefix () =
    arithmetic: the highlight is cut out of the joined lines, and a location
    where the cut fails is not printed. *)
 let test_legacy_location_cut_from_joined_lines () =
-  let pp =
-    Findings_layout.pp_joined_location ~prefix:"" ~gutter ~gutter_blank
-      ~highlight:[ `Bold ]
+  let pp (ppf : Format.formatter) (loc : Out.location) : unit =
+    Findings_layout.pp_joined_location
+      ~trace_lines:(Findings_layout.trace_lines_of_locations [ loc ])
+      ~prefix:"" ~gutter ~gutter_blank ~highlight:[ `Bold ] ppf loc
   in
   Alcotest.(check string)
     "ending left of the start: left out" ""

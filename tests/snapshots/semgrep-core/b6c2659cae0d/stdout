@@ -1,0 +1,94 @@
+--- begin input files ---
+a.py
+many-taint-traces.yaml
+--- end input files ---
+Initialized empty Git repository in <TMP>/<MASKED>/.git/
+[main (root-commit) <MASKED>] Add files
+ 2 files changed, 69 insertions(+)
+ create mode 100644 a.py
+ create mode 100644 many-taint-traces.yaml
+a.py
+
+  warn  source-to-sink
+  source() reaches sink()
+
+     5: sink(c)
+        │
+        ├─ source           2: a = source()
+        ├─ through          2: a = source()
+        ├─ through          3: b = a
+        ├─ through          4: c = b
+        └─ sink             5: sink(c)
+
+    11: sink(c)
+        │
+        ├─ source            8: a = source()
+        ├─ through           8: a = source()
+        ├─ through           9: b = a
+        ├─ through          10: c = b
+        └─ sink             11: sink(c)
+
+    17: sink(c)
+        │
+        ├─ source           14: a = source()
+        ├─ through          14: a = source()
+        ├─ through          15: b = a
+        ├─ through          16: c = b
+        └─ sink             17: sink(c)
+
+    23: sink(c)
+        │
+        ├─ source           20: a = source()
+        ├─ through          20: a = source()
+        ├─ through          21: b = a
+        ├─ through          22: c = b
+        └─ sink             23: sink(c)
+
+    29: sink(c)
+        │
+        ├─ source           26: a = source()
+        ├─ through          26: a = source()
+        ├─ through          27: b = a
+        ├─ through          28: c = b
+        └─ sink             29: sink(c)
+
+    35: sink(c)
+        │
+        ├─ source           32: a = source()
+        ├─ through          32: a = source()
+        ├─ through          33: b = a
+        ├─ through          34: c = b
+        └─ sink             35: sink(c)
+
+    41: sink(c)
+        │
+        ├─ source           38: a = source()
+        ├─ through          38: a = source()
+        ├─ through          39: b = a
+        ├─ through          40: c = b
+        └─ sink             41: sink(c)
+
+    47: sink(c)
+        │
+        ├─ source           44: a = source()
+        ├─ through          44: a = source()
+        ├─ through          45: b = a
+        ├─ through          46: c = b
+        └─ sink             47: sink(c)
+
+    53: sink(c)
+        │
+        ├─ source           50: a = source()
+        ├─ through          50: a = source()
+        ├─ through          51: b = a
+        ├─ through          52: c = b
+        └─ sink             53: sink(c)
+
+    59: sink(c)
+        │
+        ├─ source           56: a = source()
+        ├─ through          56: a = source()
+        ├─ through          57: b = a
+        ├─ through          58: c = b
+        └─ sink             59: sink(c)
+

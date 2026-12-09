@@ -1,0 +1,101 @@
+--- begin input files ---
+rules/many-fixes.yaml
+targets/many-fixes.py
+--- end input files ---
+Initialized empty Git repository in <TMP>/<MASKED>/.git/
+[main (root-commit) <MASKED>] Add files
+ 2 files changed, 27 insertions(+)
+ create mode 100644 rules/many-fixes.yaml
+ create mode 100644 targets/many-fixes.py
+
+
+┌──────────────────┐
+│ 20 Code Findings │
+└──────────────────┘
+
+    targets/many-fixes.py
+   ❯❯❱ rules.use-dict-get
+          Use `.get()` method to avoid a KeyNotFound error
+
+           ▶▶┆ Autofix ▶ d.get(k1)
+            1┆ v1 = d.get(k1)
+            ⋮┆----------------------------------------
+           ▶▶┆ Autofix ▶ d.get(k2)
+            2┆ v2 = d.get(k2)
+            ⋮┆----------------------------------------
+           ▶▶┆ Autofix ▶ d.get(k3)
+            3┆ v3 = d.get(k3)
+            ⋮┆----------------------------------------
+           ▶▶┆ Autofix ▶ d.get(k4)
+            4┆ v4 = d.get(k4)
+            ⋮┆----------------------------------------
+           ▶▶┆ Autofix ▶ d.get(k5)
+            5┆ v5 = d.get(k5)
+            ⋮┆----------------------------------------
+           ▶▶┆ Autofix ▶ d.get(k6)
+            6┆ v6 = d.get(k6)
+            ⋮┆----------------------------------------
+           ▶▶┆ Autofix ▶ d.get(k7)
+            7┆ v7 = d.get(k7)
+            ⋮┆----------------------------------------
+           ▶▶┆ Autofix ▶ d.get(k8)
+            8┆ v8 = d.get(k8)
+            ⋮┆----------------------------------------
+           ▶▶┆ Autofix ▶ d.get(k9)
+            9┆ v9 = d.get(k9)
+            ⋮┆----------------------------------------
+           ▶▶┆ Autofix ▶ d.get(k10)
+           10┆ v10 = d.get(k10)
+            ⋮┆----------------------------------------
+           ▶▶┆ Autofix ▶ d.get(k11)
+           11┆ v11 = d.get(k11)
+            ⋮┆----------------------------------------
+           ▶▶┆ Autofix ▶ d.get(k12)
+           12┆ v12 = d.get(k12)
+            ⋮┆----------------------------------------
+           ▶▶┆ Autofix ▶ d.get(k13)
+           13┆ v13 = d.get(k13)
+            ⋮┆----------------------------------------
+           ▶▶┆ Autofix ▶ d.get(k14)
+           14┆ v14 = d.get(k14)
+            ⋮┆----------------------------------------
+           ▶▶┆ Autofix ▶ d.get(k15)
+           15┆ v15 = d.get(k15)
+            ⋮┆----------------------------------------
+           ▶▶┆ Autofix ▶ d.get(k16)
+           16┆ v16 = d.get(k16)
+            ⋮┆----------------------------------------
+           ▶▶┆ Autofix ▶ d.get(k17)
+           17┆ v17 = d.get(k17)
+            ⋮┆----------------------------------------
+           ▶▶┆ Autofix ▶ d.get(k18)
+           18┆ v18 = d.get(k18)
+            ⋮┆----------------------------------------
+           ▶▶┆ Autofix ▶ d.get(k19)
+           19┆ v19 = d.get(k19)
+            ⋮┆----------------------------------------
+           ▶▶┆ Autofix ▶ d.get(k20)
+           20┆ v20 = d.get(k20)
+
+--- targets/many-fixes.py after the scan ---
+v1 = d[k1]
+v2 = d[k2]
+v3 = d[k3]
+v4 = d[k4]
+v5 = d[k5]
+v6 = d[k6]
+v7 = d[k7]
+v8 = d[k8]
+v9 = d[k9]
+v10 = d[k10]
+v11 = d[k11]
+v12 = d[k12]
+v13 = d[k13]
+v14 = d[k14]
+v15 = d[k15]
+v16 = d[k16]
+v17 = d[k17]
+v18 = d[k18]
+v19 = d[k19]
+v20 = d[k20]
+

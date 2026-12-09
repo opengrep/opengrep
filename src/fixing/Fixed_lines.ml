@@ -42,8 +42,7 @@ let make_fixed_lines_of_string env file_contents (edit : Textedit.t) =
     | None -> []
   in
   let fix_overlaps =
-    (* O(n). But realistically the list will probably be short. We're reading
-     * the whole file contents in anyway each time, too. *)
+    (* O(n). But realistically the list will probably be short. *)
     List.exists
       (fun (st, en) -> st < edit.end_ && en > edit.start)
       previous_edits
@@ -68,6 +67,3 @@ let make_fixed_lines_of_string env file_contents (edit : Textedit.t) =
     | [ "" ] -> None
     | _ -> Some lines
 
-let make_fixed_lines env (edit : Textedit.t) =
-  let file_contents = UFile.read_file edit.path in
-  make_fixed_lines_of_string env file_contents edit

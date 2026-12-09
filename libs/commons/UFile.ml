@@ -94,14 +94,14 @@ module Legacy = struct
    Why such a function is not provided by the ocaml standard library is
    unclear.
 *)
-  let read_file ?(max_len : int = max_int) (path : string) : string =
-    (* Opening a named pipe waits for a writer to open the other end. A
-       signal delivered during that wait, such as the end of a child
-       process (SIGCHLD), interrupts the open instead of resuming it, so
-       the open is retried here. The reads below go through a channel,
-       which resumes an interrupted read on its own. The descriptor is
-       opened close-on-exec, as opening a channel by name does, so that a
-       child process does not inherit it. *)
+  (* Opening a named pipe waits for a writer to open the other end. A
+     signal delivered during that wait, such as the end of a child
+     process (SIGCHLD), interrupts the open instead of resuming it, so
+     the open is retried here. The reads below go through a channel,
+     which resumes an interrupted read on its own. The descriptor is
+     opened close-on-exec, as opening a channel by name does, so that a
+     child process does not inherit it. *)
+  let with_open_for_reading (path : string) (f : in_channel -> 'a) : 'a =
     let rec open_retrying_on_interrupt () : in_channel =
       match UUnix.openfile path [ UUnix.O_RDONLY; UUnix.O_CLOEXEC ] 0 with
       | fd -> UUnix.in_channel_of_descr fd
@@ -109,9 +109,10 @@ module Legacy = struct
           open_retrying_on_interrupt ()
     in
     let chan = open_retrying_on_interrupt () in
-    Common.protect
-      ~finally:(fun () -> close_in chan)
-      (fun () ->
+    Common.protect ~finally:(fun () -> close_in chan) (fun () -> f chan)
+
+  let read_file ?(max_len : int = max_int) (path : string) : string =
+    with_open_for_reading path (fun (chan : in_channel) ->
         if max_len >= max_int then In_channel.input_all chan
         else if max_len <= 0 then ""
         else input_at_most chan max_len)
@@ -214,9 +215,24 @@ let files_of_dirs_or_files_no_vcs_nofilter xs =
   |> Fpath_.of_strings
 
 let cat path = Legacy.cat !!path
-let cat_array file = "" :: cat file |> Array.of_list
 let write_file ~file data = Legacy.write_file ~file:!!file data
 let read_file ?max_len path = Legacy.read_file ?max_len !!path
+
+let with_open_for_reading (path : Fpath.t) (f : in_channel -> 'a) : 'a =
+  Legacy.with_open_for_reading !!path f
+
+(* The lines of [contents] as [cat] reads them, after an empty line 0: each
+   line without its '\n' and '\r', and no line after a final newline *)
+let lines_of_contents (contents : string) : string array =
+  let lines =
+    match List.rev (String.split_on_char '\n' contents) with
+    | "" :: rest -> List.rev rest
+    | rev_lines -> List.rev rev_lines
+  in
+  "" :: List_.map String_.trim_cr lines |> Array.of_list
+
+let cat_array (file : Fpath.t) : string array = "" :: cat file |> Array.of_list
+
 let with_open_out path func = Legacy.with_open_outfile !!path func
 let with_open_in path func = Legacy.with_open_infile !!path func
 
@@ -370,12 +386,9 @@ let find_first_match_with_whole_line path ?split term =
   find_first_match_with_whole_line path ?split term
   |> Result.to_option |> Option.join
 
-(* TODO? slow, and maybe we should cache it to avoid rereading
- * each time the same file for each match.
- * Note that the returned lines do not contain \n.
- *)
-let lines_of_file_exn (start_line, end_line) file : string list =
-  let arr = cat_array file in
+(* Note that the returned lines do not contain \n. *)
+let lines_of_array_exn ((start_line, end_line) : int * int) (file : Fpath.t)
+    (arr : string array) : string list =
   (* Clamp the end line to the last index: a match's end position can point
      past the file's last line when the parser inserts a synthetic token at
      EOF (e.g. a '}' closing a truncated block), and we must not read past
@@ -394,3 +407,51 @@ let lines_of_file_exn (start_line, end_line) file : string list =
                    (spf "lines_of_file(): %s on index %d" s i, file)
                in
                Exception.catch_and_reraise exn)
+
+let map_with_file (read : Fpath.t -> 'c) (path_of : 'a -> Fpath.t)
+    (f : 'c -> 'a -> 'b) (xs : 'a list) : 'b list =
+  (* each element with its position and the number of its group, the
+     groups numbered in the order of the first element of each *)
+  let (_ : int Fpath.Map.t * int), rev_numbered =
+    xs
+    |> List.mapi (fun (i : int) (x : 'a) -> (i, x))
+    |> List.fold_left
+         (fun (((groups : int Fpath.Map.t), (count : int)),
+               (rev_numbered : (int * Fpath.t * int * 'a) list))
+              ((i, x) : int * 'a) ->
+           let path = path_of x in
+           match Fpath.Map.find_opt path groups with
+           | Some (group : int) ->
+               ((groups, count), (group, path, i, x) :: rev_numbered)
+           | None ->
+               ( (Fpath.Map.add path count groups, count + 1),
+                 (count, path, i, x) :: rev_numbered ))
+         ((Fpath.Map.empty, 0), [])
+  in
+  let (_ : (int * 'c) option), rev_ys =
+    List.rev rev_numbered
+    |> List.stable_sort
+         (fun ((g, _, _, _) : int * Fpath.t * int * 'a)
+              ((h, _, _, _) : int * Fpath.t * int * 'a) -> Int.compare g h)
+    |> List.fold_left
+         (fun ((current : (int * 'c) option), (rev_ys : (int * 'b) list))
+              ((group, path, i, x) : int * Fpath.t * int * 'a) ->
+           let file =
+             match current with
+             | Some (current_group, file) when Int.equal current_group group ->
+                 file
+             | Some _
+             | None ->
+                 read path
+           in
+           (Some (group, file), (i, f file x) :: rev_ys))
+         (None, [])
+  in
+  rev_ys
+  |> List.stable_sort (fun ((i, _) : int * 'b) ((j, _) : int * 'b) ->
+         Int.compare i j)
+  |> List_.map snd
+
+let map_with_file_lines (path_of : 'a -> Fpath.t)
+    (f : string array Lazy.t -> 'a -> 'b) (xs : 'a list) : 'b list =
+  map_with_file (fun (path : Fpath.t) -> lazy (cat_array path)) path_of f xs

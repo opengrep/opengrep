@@ -199,6 +199,7 @@ let tests (caps : Cap.all_caps) =
       Spacegrep_tests.Test.tests ();
       Aliengrep.Unit_tests.tests;
       Unit_core_json_output.tests;
+      Unit_core_text_output.tests (caps :> < Cap.stdout >);
       Test_core_CLI.tests (caps :> Cap.all_caps);
       (* Inline tests *)
       Testo.get_registered_tests ();

@@ -188,8 +188,8 @@ let full_converters_large (file : Fpath.t) : bytepos_linecol_converters =
      However, this hack is commented because having one part
      of the program recognizing those single CR as newlines
      (e.g., the Javascript parser), and other parts not
-     (e.g., any function using Stdlib.input_line such as
-     UFile.lines_of_file_exn) can cause a mismatch such as
+     (e.g., any function splitting lines at '\n' only, such as
+     Stdlib.input_line or UFile.cat_array) can cause a mismatch such as
      array out of bound exceptions in some functions.
      Simpler to be consistent. Note that tools such
      as `wc -l` do not recognize either those single CR as newlines.

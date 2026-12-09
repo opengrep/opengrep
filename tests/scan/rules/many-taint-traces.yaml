@@ -1,0 +1,10 @@
+rules:
+  - id: source-to-sink
+    mode: taint
+    languages: [python]
+    severity: WARNING
+    message: source() reaches sink()
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)
