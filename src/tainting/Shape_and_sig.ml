@@ -551,21 +551,26 @@ and Effect : sig
 
   val compare : t -> t -> int
   (** Guard-excluding: two effects equal up to their [guards] compare as 0,
-      so an [Effects] set holds one element per guard-less effect identity
-      and fuses guards on insertion (see [fuse_guards]). *)
+      and so do two [ToLval] effects on one l-value and two [ToSinkInCall]
+      effects on one call, whatever their taints. An [Effects] set holds one
+      element per such identity; on insertion it fuses guards and joins
+      those taints (see [fuse_guards]). *)
 
   val fuse_guards : t -> t -> t
   (** [fuse_guards e1 e2], where [compare e1 e2 = 0], is [e1] with every
       guard-bearing payload fused disjunctively: the effect-level guard, the
       per-item [ToSink] guards, and the bundle guards inside the [Taints.t]
-      payloads. The fused effect applies iff either of the two would. Where
+      payloads. The fused effect applies iff either of the two would. The
+      taints of two [ToLval] effects, and of the arguments of two
+      [ToSinkInCall] effects, are joined. Where
       [e2] has the shorter trace, it takes [e2]'s [ToSink] item, its
       [ToReturn] taint and [return_tok], or its [ToLval] taint. *)
 
   val guards_equal : t -> t -> bool
   (** Whether two identity-equal effects carry the same guards in every
-      guard-bearing payload. Insertion no-op checks and fixpoint stability
-      tests must use this; effect identity ([compare]) is guard-blind. *)
+      guard-bearing payload and, for [ToLval] and [ToSinkInCall], the same
+      taints. Insertion no-op checks and fixpoint stability tests must use
+      this; effect identity ([compare]) is blind to both. *)
 
   val shorter_trace : t -> t -> bool
   (** Whether the first of two identity-equal [ToSink], [ToReturn] or [ToLval]
@@ -659,9 +664,11 @@ end = struct
       { taint = taint2; sink_trace = _; guard = _ } =
     T.compare_taint taint1 taint2
 
-  (* The [compare_*] below ignore [guards]: an effect's identity is its
-   * guard-less content, and [Effects] fuses the guards of same-identity
-   * effects on insertion (see [fuse_guards]). *)
+  (* The [compare_*] below ignore [guards]. The identity of a [ToSink] or a
+   * [ToReturn] is its guard-less content; that of a [ToLval] is its l-value,
+   * and that of a [ToSinkInCall] its call and the shapes of its arguments,
+   * without their taints. [Effects] fuses the guards, and joins those
+   * taints, of same-identity effects on insertion (see [fuse_guards]). *)
   let compare_taints_to_sink
       {
         taints_with_precondition = ttsis1, pre1;
@@ -969,7 +976,9 @@ end = struct
   (* Whether two identity-equal effects ([compare] = 0) carry the same
    * guards, including every guard-bearing payload: [ToSink] item guards
    * and the bundle guards inside the [Taints.t] payloads (effect
-   * identity compares those guard-blind). The [Effects] insertion no-op
+   * identity compares those guard-blind). The taints of a [ToLval] and of
+   * the arguments of a [ToSinkInCall] are outside the identity, and are
+   * compared here too. The [Effects] insertion no-op
    * check and the fixpoint stability tests must use this: comparing
    * [guards_of] alone misses payload-guard refinement, so a fused
    * [A or B] guard would be discarded for the narrower [A] — a lost
@@ -1024,7 +1033,8 @@ and Effects : sig
       plain [equal] treats a pass that only refines an effect's guard (fusing
       in a new disjunct) as unchanged; a fixpoint stability check using it
       would stop with the narrower guard and drop effects the refined guard
-      keeps. Use this for stability checks. *)
+      keeps. The same holds for a pass that only adds taints to a [ToLval]
+      or a [ToSinkInCall]. Use this for stability checks. *)
 
   val show : ?truncate_guards:bool -> t -> string
   val add_list : Effect.t list -> t -> t
@@ -1036,9 +1046,10 @@ end = struct
     let compare effect1 effect2 = Effect.compare effect1 effect2
   end)
 
-  (* [Effect.compare] ignores guards, so the set holds one element per
-   * guard-less effect identity. Every inserting operation below fuses the
-   * guards of colliding elements via [Effect.fuse_guards]. Letting [Set]
+  (* [Effect.compare] ignores guards, and the taints of a [ToLval] and of the
+   * arguments of a [ToSinkInCall], so the set holds one element per effect
+   * identity. Every inserting operation below fuses the guards, and joins
+   * those taints, of colliding elements via [Effect.fuse_guards]. Letting [Set]
    * keep one variant and discard the other's guard would be unsound: at
    * instantiation an effect whose guard folds to false is dropped, so at a
    * call site where the kept variant's guard folds to false the effect
