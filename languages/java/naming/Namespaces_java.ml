@@ -59,3 +59,5 @@ let attribute_in_type_parameter_scope (_ : Lang_namespaces.definition_kind)
   | AST_generic.KeywordAttr _
   | AST_generic.OtherAttribute _ ->
       true
+
+let resolved_without_generic_arguments = false
