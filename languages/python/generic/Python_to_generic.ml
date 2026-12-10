@@ -926,6 +926,8 @@ and case_pattern env (e : expr) : G.pattern =
       G.PatList (l, List_.map (case_pattern env) xs, r)
   | AsPattern (p, _, id) ->
       G.PatAs (case_pattern env p, (name env id, G.empty_id_info ()))
+  (* a group pattern [(p)] matches what [p] matches *)
+  | ParenExpr (_, p, _) -> case_pattern env p
   | _ -> H.expr_to_pattern (expr env e)
 
 and case_mapping_entry env (entry : dictorset_elt) : G.pattern =

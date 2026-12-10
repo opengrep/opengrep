@@ -724,8 +724,8 @@ case_block:
 (*************************************************************************)
 (* Follows CPython's pegen approach: a dedicated pattern hierarchy with
  * its own productions rather than a parallel mirror of the expression
- * grammar. Rules emit regular `expr` AST nodes so that the existing
- * Python_to_generic translation (via H.expr_to_pattern) works unchanged.
+ * grammar. Rules emit regular `expr` AST nodes, which
+ * `Python_to_generic.case_pattern` converts to patterns.
  * This structure avoids the reduce/reduce conflicts that arise when
  * atom/case_atom productions share the same terminal RHS. *)
 
