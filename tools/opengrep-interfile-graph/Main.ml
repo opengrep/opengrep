@@ -119,22 +119,11 @@ let cmd_index (project_root_str : string) (lang_str : string)
     | None -> ([], [])
     | Some path -> PI.Discover.read_pyrefly_includes_excludes path
   in
-  let project_root_abs =
-    Fpath.normalize (PI.Project_index.project_root_abs_of project_root)
-  in
-  match
-    List.find_opt
-      (fun (selection : string) ->
-        not (PI.Discover.selection_under_root ~project_root_abs selection))
-      (includes @ excludes)
-  with
-  | Some (selection : string) ->
-    Printf.eprintf
-      "--include and --exclude take a path under the project root %s: %s is \
-       not\n"
-      (Fpath.to_string project_root) selection;
+  match PI.Discover.check_selections ~project_root (includes @ excludes) with
+  | Error (msg : string) ->
+    prerr_endline msg;
     2
-  | None ->
+  | Ok () ->
   let includes = includes @ toml_inc in
   let excludes = excludes @ toml_exc in
   if includes <> [] || excludes <> [] then

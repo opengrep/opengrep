@@ -79,6 +79,11 @@ let write_graph_export (caps : < Cap.stdout ; .. >) (format : Graph_export.forma
   let fail : 'a. string -> 'a =
    fun (msg : string) -> Error.abort (spf "cannot write the graph: %s" msg)
   in
+  (* scan refuses to write through such an entry *)
+  let refuse_link (file : Fpath.t) : 'a =
+    fail
+      (spf "%s is a symbolic link or has other hard links" (Fpath.to_string file))
+  in
   (* A table goes to a new file in [dir], which [publish] renames over its
      file, so that both tables are in place before either replaces the
      previous one. *)
@@ -112,10 +117,7 @@ let write_graph_export (caps : < Cap.stdout ; .. >) (format : Graph_export.forma
       (* as scan writes --output *)
       match UFile.write_output_file ~file text with
       | true -> ()
-      | false ->
-          fail
-            (spf "%s is a symbolic link or has other hard links"
-               (Fpath.to_string file))
+      | false -> refuse_link file
       | exception Unix.Unix_error ((err : Unix.error), (_ : string), (_ : string))
         ->
           fail (spf "%s: %s" (Fpath.to_string file) (Unix.error_message err))
@@ -132,12 +134,19 @@ let write_graph_export (caps : < Cap.stdout ; .. >) (format : Graph_export.forma
             discard temp;
             raise exn
       in
-      (* a rename onto a directory fails, so a table whose entry is a
-         directory is refused before either table replaces its file *)
+      (* A table whose entry is a directory, onto which a rename fails, or a
+         symbolic link or a file with other hard links, which scan refuses to
+         write, is refused before either table replaces its file. *)
       List.iter
         (fun (file : Fpath.t) ->
-          if UFile.is_dir ~follow_symlinks:false file then
-            fail (spf "%s is a directory" (Fpath.to_string file)))
+          match UFile.entry file with
+          | UFile.Dir -> fail (spf "%s is a directory" (Fpath.to_string file))
+          | UFile.Link -> refuse_link file
+          | UFile.Reg { links; _ } when links > 1 -> refuse_link file
+          | UFile.Reg _
+          | UFile.Absent
+          | UFile.Unreadable
+          | UFile.Special -> ())
         [ nodes_file; edges_file ];
       let nodes_temp = stage dir nodes in
       let edges_temp = discarding nodes_temp (fun () -> stage dir edges) in
@@ -353,24 +362,12 @@ let run_conf (caps : < caps ; .. >) (conf : Show_CLI.conf) : Exit_code.t =
           (spf "the project root %s is not a directory"
              (Fpath.to_string project_root));
       let { Show_CLI.includes; excludes; _ } = dump in
-      let project_root_abs =
-        Fpath.normalize
-          (Opengrep_project_index.Project_index.project_root_abs_of
-             project_root)
-      in
-      List.iter
-        (fun (selection : string) ->
-          if
-            not
-              (Opengrep_project_index.Discover.selection_under_root
-                 ~project_root_abs selection)
-          then
-            Error.abort
-              (spf
-                 "--include and --exclude take a path under the project root \
-                  %s: %s is not"
-                 (Fpath.to_string project_root) selection))
-        (includes @ excludes);
+      (match
+         Opengrep_project_index.Discover.check_selections ~project_root
+           (includes @ excludes)
+       with
+      | Ok () -> ()
+      | Error (msg : string) -> Error.abort msg);
       (match dump with
        | { format = Some format; output; _ } ->
          let graph, structure, failures =

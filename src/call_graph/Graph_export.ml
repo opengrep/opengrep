@@ -319,14 +319,21 @@ let model ~(path : Fpath.t -> Fpath.t) (structure : structure) (graph : G.t) :
         unresolved_callees
   in
   (* [G] holds an edge from callee to caller. Where nested functions are
-     walked with their enclosing function, a call in a nested function has an
-     edge from each enclosing function; the callers enclose each other, so the
-     innermost is the one whose definition comes last, and only its edge is
-     kept. *)
+     walked with their enclosing function, a call in a nested function has a
+     [call] edge from each enclosing function. Those callers enclose the call
+     site, in its file, and so each other: the innermost is the one whose
+     definition comes last, and only its edge is kept. A [dispatch] edge, or
+     a caller in another file, is kept as it is. *)
   let definition_offset (f : Function_id.t) : int =
     match Tok.loc_of_tok (Function_id.tok f) with
     | Ok (loc : Tok.location) -> loc.pos.bytepos
     | Error _ -> -1
+  in
+  (* whether [caller] is defined in the file of [site] *)
+  let in_file_of_site (caller : Function_id.t) (site : Pos.t) : bool =
+    match Function_id.file_of caller with
+    | Some (file : Fpath.t) -> Fpath.equal file site.file
+    | None -> false
   in
   let same_call
       ((callee1, _, kind1, site1) : call_edge)
@@ -354,7 +361,11 @@ let model ~(path : Fpath.t -> Fpath.t) (structure : structure) (graph : G.t) :
     |> List.fold_left
          (fun (kept : call_edge list) (e : call_edge) ->
            match (kept, e) with
-           | previous :: _, (_, _, _, Some _) when Int.equal (same_call previous e) 0 ->
+           | ((_, previous_caller, _, _) as previous) :: _,
+             (_, caller, Call, Some (site : Pos.t))
+             when Int.equal (same_call previous e) 0
+                  && in_file_of_site previous_caller site
+                  && in_file_of_site caller site ->
              kept
            | _ -> e :: kept)
          []

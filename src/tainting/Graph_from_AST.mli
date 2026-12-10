@@ -52,15 +52,20 @@ type class_binding_test =
   func_lookup:Func_lookup.t -> caller_parent_path:IL.name option list ->
   AST_generic.expr -> bool
 
+(* Whether the calls that resolve to no function are recorded; the
+   construction of a class of the project, which the test finds, is not
+   recorded. *)
+type unresolved_recording =
+  | Unrecorded
+  | Recorded_except_project_classes of class_binding_test
+
 type toplevel_edges = {
   toplevel_calls : (fn_id * Tok.t) list;
   toplevel_unresolved : unresolved_call list;
 }
 
-(* With [record_unresolved] [Some binds_class], [unresolved] holds the calls
-   whose callee resolves to no function, other than operators, syntax and the
-   construction of a class of the project that [binds_class] finds; with
-   [None] it is empty. *)
+(* [unresolved] holds, as [unresolved_recording] says, the calls whose callee
+   resolves to no function, other than operators and syntax. *)
 val extract_calls :
   lang : Lang.t ->
   identify_callee : Callee_resolution.call_site_resolver ->
@@ -68,7 +73,7 @@ val extract_calls :
   resolve_construction : Callee_resolution.construction_resolver ->
   resolve_invocation : Callee_resolution.invocation_resolver ->
   func_lookup : Func_lookup.t ->
-  record_unresolved : class_binding_test option ->
+  unresolved_recording : unresolved_recording ->
   ?caller_parent_path : fn_id ->
   AST_generic.function_definition ->
   fdef_edges
@@ -88,7 +93,7 @@ val extract_toplevel_calls :
   resolve_construction : Callee_resolution.construction_resolver ->
   resolve_invocation : Callee_resolution.invocation_resolver ->
   func_lookup : Func_lookup.t ->
-  record_unresolved : class_binding_test option ->
+  unresolved_recording : unresolved_recording ->
   AST_generic.program ->
   toplevel_edges
 

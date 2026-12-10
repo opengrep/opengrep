@@ -151,6 +151,13 @@ type class_binding_test =
   func_lookup:Func_lookup.t -> caller_parent_path:IL.name option list ->
   G.expr -> bool
 
+(* Whether the calls that resolve to no function are recorded; the
+   construction of a class of the project, which the test finds, is not
+   recorded. *)
+type unresolved_recording =
+  | Unrecorded
+  | Recorded_except_project_classes of class_binding_test
+
 type fdef_edges = {
   calls : (fn_id * Tok.t) list;
   callbacks : (fn_id * Tok.t * IL.name option) list;
@@ -263,7 +270,7 @@ let extract_calls_in ~(lang : Lang.t)
     ~(resolve_construction : Callee_resolution.construction_resolver)
     ~(resolve_invocation : Callee_resolution.invocation_resolver)
     ~(func_lookup : Func_lookup.t)
-    ~(record_unresolved : class_binding_test option)
+    ~(unresolved_recording : unresolved_recording)
     ~(caller_parent_path : fn_id)
     (scope : call_scope) : fdef_edges =
   Log.debug (fun m -> m "CALL_EXTRACT: Starting extraction for function");
@@ -387,18 +394,18 @@ let extract_calls_in ~(lang : Lang.t)
   in
   (* [unresolved] with the call [call] of [written_callee], at the site the
      graph records for it *)
-  let record ~(record_unresolved : class_binding_test option)
+  let record ~(unresolved_recording : unresolved_recording)
       (written_callee : G.expr) (callee : G.expr) (call : G.expr)
       (unresolved : unresolved_call list) : unresolved_call list =
-    match record_unresolved with
-    | Some (binds_class : class_binding_test)
+    match unresolved_recording with
+    | Recorded_except_project_classes (binds_class : class_binding_test)
       when not (binds_class ~func_lookup ~caller_parent_path callee) ->
       add_unresolved (site_tok_of_member_callee ~lang callee call)
         written_callee unresolved
-    | Some _
-    | None -> unresolved
+    | Recorded_except_project_classes _
+    | Unrecorded -> unresolved
   in
-  let step ~(record_unresolved : class_binding_test option)
+  let step ~(unresolved_recording : unresolved_recording)
       ((calls, callbacks, unresolved) as acc :
         (fn_id * Tok.t) list
         * (fn_id * Tok.t * IL.name option) list
@@ -428,7 +435,7 @@ let extract_calls_in ~(lang : Lang.t)
           let record (written_callee : G.expr) (callee : G.expr) (call : G.expr)
               (unresolved : unresolved_call list) : unresolved_call list =
             if block_call then unresolved
-            else record ~record_unresolved written_callee callee call unresolved
+            else record ~unresolved_recording written_callee callee call unresolved
           in
           let call_callee, call_args_list =
             match named_by_send call_callee call_args_list with
@@ -507,19 +514,19 @@ let extract_calls_in ~(lang : Lang.t)
   let calls, callbacks, unresolved =
     fold_exprs ~skip_nested_fdefs:skip_nested
       (step
-         ~record_unresolved:
-           (if skip_nested then record_unresolved else None))
+         ~unresolved_recording:
+           (if skip_nested then unresolved_recording else Unrecorded))
       ([], [], [])
   in
   let unresolved =
-    match record_unresolved with
-    | Some _ when not skip_nested ->
+    match unresolved_recording with
+    | Recorded_except_project_classes _ when not skip_nested ->
       let _, _, unresolved =
-        fold_exprs ~skip_nested_fdefs:true (step ~record_unresolved) ([], [], [])
+        fold_exprs ~skip_nested_fdefs:true (step ~unresolved_recording) ([], [], [])
       in
       unresolved
-    | Some _
-    | None -> unresolved
+    | Recorded_except_project_classes _
+    | Unrecorded -> unresolved
   in
   { calls = calls |> dedup_fn_ids;
     callbacks = callbacks;
@@ -531,11 +538,11 @@ let extract_calls ~(lang : Lang.t)
     ~(resolve_construction : Callee_resolution.construction_resolver)
     ~(resolve_invocation : Callee_resolution.invocation_resolver)
     ~(func_lookup : Func_lookup.t)
-    ~(record_unresolved : class_binding_test option)
+    ~(unresolved_recording : unresolved_recording)
     ?(caller_parent_path = [])
     (fdef : G.function_definition) : fdef_edges =
   extract_calls_in ~lang ~identify_callee ~identify_callback
-    ~resolve_construction ~resolve_invocation ~func_lookup ~record_unresolved
+    ~resolve_construction ~resolve_invocation ~func_lookup ~unresolved_recording
     ~caller_parent_path (Function_body fdef)
 
 let extract_decorator_calls
@@ -572,13 +579,13 @@ let extract_toplevel_calls ~(lang : Lang.t)
     ~(resolve_construction : Callee_resolution.construction_resolver)
     ~(resolve_invocation : Callee_resolution.invocation_resolver)
     ~(func_lookup : Func_lookup.t)
-    ~(record_unresolved : class_binding_test option)
+    ~(unresolved_recording : unresolved_recording)
     (ast : G.program)
   : toplevel_edges =
   let { calls; callbacks = _; unresolved } =
     extract_calls_in ~lang ~identify_callee ~identify_callback
       ~resolve_construction ~resolve_invocation ~func_lookup
-      ~record_unresolved ~caller_parent_path:[] (Top_level ast)
+      ~unresolved_recording ~caller_parent_path:[] (Top_level ast)
   in
   { toplevel_calls = calls; toplevel_unresolved = unresolved }
 
@@ -685,7 +692,7 @@ let build_call_graph ~(lang : Lang.t) ~(file : Fpath.t) (ast : G.program)
               ~resolve_invocation:(fun ~caller_parent_path var_name ->
                 Option.map (fun (f : func_info) -> f.fn_id)
                   (find_func_in_scope funcs caller_parent_path var_name))
-              ~func_lookup ~record_unresolved:None
+              ~func_lookup ~unresolved_recording:Unrecorded
               ~caller_parent_path:fn_id fdef
           in
 
@@ -738,7 +745,7 @@ let build_call_graph ~(lang : Lang.t) ~(file : Fpath.t) (ast : G.program)
       ~resolve_invocation:(fun ~caller_parent_path var_name ->
         Option.map (fun (f : func_info) -> f.fn_id)
           (find_func_in_scope funcs caller_parent_path var_name))
-      ~func_lookup ~record_unresolved:None ast
+      ~func_lookup ~unresolved_recording:Unrecorded ast
   in
   List.iter
     (fun (callee_fn_id, call_tok) ->

@@ -245,16 +245,27 @@ let indexed_classes ~(cfg : Index_lang_rules.t)
       not (cfg.Index_lang_rules.is_stub_file ci.ci_file))
     class_infos
 
-let build_project_call_graph (caps : < Cap.fork >)
+(* Whether a run of the index records the structure of the project, which
+   only the export of the graph reads; the type of the run's [structure]
+   follows it. *)
+type _ recording =
+  | Without_structure : unit recording
+  | With_structure : Pipeline.file_structure recording
+
+let build_project_call_graph (type structure) (caps : < Cap.fork >)
     ~(cfg : Index_lang_rules.t) ~(lang : Lang.t)
     ~(ncores : int) ~(entries : entry list)
     ?(class_infos = [])
     ?(reexport_map = Hashtbl.create 0)
     ~(go_packages : Scope_go.package_index)
-    ~(record_structure : bool)
+    ~(recording : structure recording)
     (file_infos : file_info list)
-    : Call_graph.G.t * class_fun_info list * Pipeline.file_structure option
-      * Core_error.t list =
+    : Call_graph.G.t * class_fun_info list * structure * Core_error.t list =
+  let record_structure : bool =
+    match recording with
+    | With_structure -> true
+    | Without_structure -> false
+  in
   let skip_anon (opt_ent : G.entity option) =
     not cfg.Index_lang_rules.include_anonymous_funcs && Option.is_none opt_ent
   in
@@ -985,22 +996,22 @@ let build_project_call_graph (caps : < Cap.fork >)
          | Error _ -> n)
       0 per_file_edges
   in
-  let structure : Pipeline.file_structure option =
-    if record_structure then
+  let structure : structure =
+    match recording with
+    | Without_structure -> ()
+    | With_structure ->
       let recorded : Pipeline.file_structure list =
         List.filter_map (function
           | Ok ({ structure; _ } : Pipeline.file_edges) -> structure
           | Error _ -> None)
           per_file_edges
       in
-      Some
-        { unresolved =
-            List.concat_map
-              (fun (s : Pipeline.file_structure) -> s.unresolved) recorded;
-          vertex_ancestors =
-            List.concat_map
-              (fun (s : Pipeline.file_structure) -> s.vertex_ancestors) recorded }
-    else None
+      { unresolved =
+          List.concat_map
+            (fun (s : Pipeline.file_structure) -> s.unresolved) recorded;
+        vertex_ancestors =
+          List.concat_map
+            (fun (s : Pipeline.file_structure) -> s.vertex_ancestors) recorded }
   in
   let phase2_failures =
     timed (Printf.sprintf "call graph: add call edges (%d emitted)" n_emitted)
@@ -1136,13 +1147,12 @@ let build_project_call_graph (caps : < Cap.fork >)
   (graph, inherited_by_class, structure,
    phase1_failures @ phase2_failures)
 
-let project_root_abs_of (project_root : Fpath.t) : Fpath.t =
-  fst (Fpath_.absolutify ~cwd:(Fpath.v (Sys.getcwd ())) project_root)
+let project_root_abs_of = Discover.project_root_abs_of
 
 (* One run of the index: [scanned] and [skipped] count the files parsed and
    the files that failed to parse; [skipped_tokens] holds the skipped tokens
    of each partially parsed file. *)
-type index_run = {
+type 'structure index_run = {
   entries : entry list;
   graph : Call_graph.G.t;
   scanned : int;
@@ -1152,17 +1162,16 @@ type index_run = {
   failures : Core_error.t list;
   classes : class_info list;
   reexport_map : (Names.Module_qn.t, Names.Module_qn.t) Hashtbl.t;
-  (* present when the run records the structure *)
-  structure : Pipeline.file_structure option;
+  structure : 'structure;
 }
 
-let run_pipeline (caps : < Cap.fork >)
+let run_pipeline (type structure) (caps : < Cap.fork >)
     ?(targeting_conf : Find_targets.conf =
                 Discover.projidx_default_targeting_conf)
     ~(lang : Lang.t) ~(project_root : Fpath.t) ~(ncores : int)
     ~(includes : string list) ~(excludes : string list)
-    ~(record_structure : bool) ()
-  : index_run =
+    ~(recording : structure recording) ()
+  : structure index_run =
   let cfg = Index_lang_rules.for_lang lang in
   (* Absolutize paths: interface dispatch's [family_key] needs consistent
      directory prefixes. *)
@@ -1304,7 +1313,7 @@ let run_pipeline (caps : < Cap.fork >)
   let graph, inherited_by_class, structure, worker_failures =
     timed "call graph (edges + fixpoint)" @@ fun () ->
     build_project_call_graph caps ~cfg ~lang ~ncores ~entries:entries_pre_mro
-      ~class_infos:all_classes ~reexport_map ~go_packages ~record_structure
+      ~class_infos:all_classes ~reexport_map ~go_packages ~recording
       all_files
   in
   (* Inherited-method entry rows, derived from the same C3 linearisation
@@ -1347,9 +1356,9 @@ let collect (caps : < Cap.fork >)
     ~(lang : Lang.t) ~(project_root : Fpath.t) ~(ncores : int)
     ~(includes : string list) ~(excludes : string list) ()
   : entry list * Call_graph.G.t * int * int =
-  let (run : index_run) =
+  let (run : unit index_run) =
     run_pipeline caps ~targeting_conf ~lang ~project_root ~ncores
-      ~includes ~excludes ~record_structure:false ()
+      ~includes ~excludes ~recording:Without_structure ()
   in
   (run.entries, run.graph, run.scanned, run.skipped)
 
@@ -1364,9 +1373,9 @@ let collect_resolved (caps : < Cap.fork >)
   let absnorm (file : Fpath.t) : string =
     fst (Fpath_.absolutify ~cwd:project_root_abs file) |> Fpath.to_string
   in
-  let (run : index_run) =
+  let (run : unit index_run) =
     run_pipeline caps ~targeting_conf ~lang ~project_root:project_root_abs
-      ~ncores ~includes ~excludes ~record_structure:false ()
+      ~ncores ~includes ~excludes ~recording:Without_structure ()
   in
   let tbl = Hashtbl.create (List.length run.files) in
   List.iter (fun (fi : file_info) ->
@@ -1397,10 +1406,10 @@ let collect_structure (caps : < Cap.fork >)
     ~(includes : string list) ~(excludes : string list) ()
   : structure =
   let cfg = Index_lang_rules.for_lang lang in
-  let (run : index_run) =
+  let (run : Pipeline.file_structure index_run) =
     run_pipeline caps ~targeting_conf ~lang
       ~project_root:(project_root_abs_of project_root) ~ncores ~includes
-      ~excludes ~record_structure:true ()
+      ~excludes ~recording:With_structure ()
   in
   let parents =
     if cfg.Index_lang_rules.walks_inheritance then
@@ -1412,10 +1421,7 @@ let collect_structure (caps : < Cap.fork >)
   in
   { graph = run.graph; entries = run.entries; classes = run.classes;
     files = run.files; reexport_map = run.reexport_map; parents;
-    file_structure =
-      (* the run records the structure, so it is present *)
-      Option.value run.structure
-        ~default:{ Pipeline.unresolved = []; vertex_ancestors = [] };
+    file_structure = run.structure;
     failures = run.failures }
 
 let resolve_ast_for_file (caps : < Cap.fork >)

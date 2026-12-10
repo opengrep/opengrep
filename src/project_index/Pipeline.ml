@@ -666,10 +666,11 @@ let edges_for_file (ctx : ctx) (fi : file_info) : file_edges =
       stamp_var_types ~type_state:file_type_state ~slice_element_of_field
         fi.fi_ast);
     (* the unresolved calls are recorded with the structure *)
-    let binds_class : FA.class_binding_test option =
+    let unresolved_recording : FA.unresolved_recording =
       if record_structure then
-        Some Callee_resolution.callee_binds_project_class
-      else None
+        FA.Recorded_except_project_classes
+          Callee_resolution.callee_binds_project_class
+      else FA.Unrecorded
     in
     let per_fdef_edges, per_fdef_unresolved, vertex_ancestors =
       staged "extract calls" @@ fun () ->
@@ -777,7 +778,7 @@ let edges_for_file (ctx : ctx) (fi : file_info) : file_edges =
                    ~func_lookup ~caller_parent_path:fn_id)
               ~resolve_invocation:
                 (invocation_resolver ~func_lookup)
-              ~func_lookup ~record_unresolved:binds_class
+              ~func_lookup ~unresolved_recording
               ~caller_parent_path:fn_id fdef
           in
           (* a skipped anonymous function is not a vertex: its caller is the
@@ -857,7 +858,7 @@ let edges_for_file (ctx : ctx) (fi : file_info) : file_edges =
           (construction_resolver ~lang ~type_state:file_type_state
              ~func_lookup ~caller_parent_path:[])
         ~resolve_invocation:(invocation_resolver ~func_lookup)
-        ~func_lookup ~record_unresolved:binds_class
+        ~func_lookup ~unresolved_recording
         fi.fi_ast
     in
     let toplevel_call_edges =

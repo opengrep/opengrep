@@ -701,6 +701,35 @@ let test_error_include_symlink_outside_root (caps : caps) : Testo.t =
     "--include and --exclude take a path under the project root proj: \
      linked is not"
 
+(* A csv table that is a symbolic link is refused, as scan refuses it,
+   before either table is written. *)
+let test_csv_table_symlink_refused (caps : caps) : Testo.t =
+  t __FUNCTION__ (fun () ->
+      let files =
+        [ F.File ("a.py", "def f():\n    return 0\n");
+          F.File ("target.txt", "kept");
+          F.Dir ("out", [ F.Symlink ("nodes.csv", "../target.txt") ]) ]
+      in
+      Testutil_files.with_tempfiles ~chdir:true ~verbose:true files
+        (fun (_cwd : Fpath.t) ->
+          (try
+             let _exit =
+               Show_subcommand.main caps
+                 [| "opengrep-show"; "dump-intrafile-graph"; "a.py";
+                    "--format"; "csv"; "--output"; "out" |]
+             in
+             failwith "opengrep show should fail"
+           with
+          | Error.Semgrep_error (msg, None)
+            when String.equal msg
+                   "cannot write the graph: out/nodes.csv is a symbolic link \
+                    or has other hard links" ->
+              ());
+          if not (String.equal (UFile.read_file (Fpath.v "target.txt")) "kept")
+          then failwith "the file was written through the link";
+          if Sys.file_exists "out/edges.csv" then
+            failwith "edges.csv was written"))
+
 (* A csv export whose second table cannot be written leaves the first
    table as it was. *)
 let test_csv_pair_not_mixed (caps : caps) : Testo.t =
@@ -769,6 +798,16 @@ let test_inherits_reopened_class (caps : caps) : Testo.t =
         [ F.File ("a.rb", "class A\n  def x\n  end\nend\n");
           F.File ("b.rb", "class A\n  def y\n  end\nend\n");
           F.File ("c.rb", "class C < A\nend\n") ]
+        [ "nodes.csv"; "edges.csv" ])
+
+(* A method that implements two interfaces has a dispatch edge from each
+   interface method, at one site. *)
+let test_dispatch_from_two_interfaces (caps : caps) : Testo.t =
+  t ~checked_output:(Testo.stdout ()) __FUNCTION__ (fun () ->
+      interfile_project_tables caps "java"
+        [ F.File ("A.java", "interface A { void run(); }\n");
+          F.File ("B.java", "interface B { void run(); }\n");
+          F.File ("C.java", "class C implements A, B {\n  public void run() {}\n}\n") ]
         [ "nodes.csv"; "edges.csv" ])
 
 (* A call of an imported project class without an explicit constructor is
@@ -916,10 +955,12 @@ let tests (caps : caps) =
       test_unresolved_block_call caps;
       test_unresolved_top_level_block_call caps;
       test_csv_pair_not_mixed caps;
+      test_csv_table_symlink_refused caps;
       test_csv_formula_field caps;
       test_inherits_reopened_class caps;
       test_top_level_of_tokenless_files caps;
       test_class_without_constructor caps;
+      test_dispatch_from_two_interfaces caps;
       test_interfile_symlinked_root caps;
       test_dump_intrafile_graph_default caps;
       (* TODO? engine_path and command_for_core *)
