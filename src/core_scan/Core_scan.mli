@@ -101,6 +101,7 @@ val interfile_xconfig :
 
 (* small wrapper around Parse_target.parse_and_resolve_name *)
 val parse_and_resolve_name :
+  mark_types_and_modules:bool ->
   Lang.t -> Fpath.t -> AST_generic.program * Tok.location list
 
 val log_scan_inputs :
