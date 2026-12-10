@@ -2430,18 +2430,20 @@ let rec instantiate_function_signature ~(lang : Lang.t)
                | IL.Named (ident, (taints, shape)) ->
                    IL.Named (ident, inst_taints_and_shape (taints, shape)))
         in
-        (* Memoize per-callback ToSinkInCall keyed on the callee's structural
-           identity ([fun_exp], [fun_arg_offset]) and [args_taints], so two
-           syntactically identical but distinct callbacks (different sids) do
-           not share a cache entry within one instantiation tree. *)
-        (match
-           sig_cache_lookup recursive_cache fun_exp fun_arg_offset args_taints
-         with
-        | Some cached -> cached
-        | None ->
-        let result =
         (match fun_sig_opt with
-        | Some fun_sig ->
+        | Some fun_sig -> (
+            (* Memoize per-callback ToSinkInCall keyed on the callee's structural
+               identity ([fun_exp], [fun_arg_offset]) and [args_taints], so two
+               syntactically identical but distinct callbacks (different sids) do
+               not share a cache entry within one instantiation tree. *)
+            (* Only this branch recurses. The branch without a signature builds
+               its effects from values already computed. *)
+            match
+              sig_cache_lookup recursive_cache fun_exp fun_arg_offset args_taints
+            with
+            | Some cached -> cached
+            | None ->
+            let result =
             Log.debug (fun m ->
                 m ~tags:sigs_tag
                   "** %s: Instantiated function call '%s' arguments: %s -> %s"
@@ -2534,6 +2536,10 @@ let rec instantiate_function_signature ~(lang : Lang.t)
                             args_taints;
                             guards = out_guards; } ]))
               )
+            in
+            sig_cache_store recursive_cache fun_exp fun_arg_offset args_taints
+              result;
+            result)
         | None ->
             (* No signature found for callback (parameter during signature
              * extraction). Preserve the ToSinkInCall effect, but update arg
@@ -2621,11 +2627,7 @@ let rec instantiate_function_signature ~(lang : Lang.t)
                        arg = fun_arg;
                        arg_offset = fun_arg_offset;
                        args_taints;
-                       guards = out_guards; } ]))
-        in
-        sig_cache_store recursive_cache fun_exp fun_arg_offset args_taints
-          result;
-        result))
+                       guards = out_guards; } ])))
   in
   let effects_list = taint_sig.effects |> Effects.elements in
   let call_effects = effects_list |> List.concat_map inst_effect in
