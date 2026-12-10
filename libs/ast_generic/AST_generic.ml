@@ -2570,6 +2570,12 @@ let is_implicit_param s = String.starts_with ~prefix:"!!_implicit_param!" s
  * ([OtherArg ((using_tag, _), [E x])]). *)
 let using_tag = "using"
 
+(* The self type of a Rust qualified path, `<T>::f` or `<T as Trait>::f`. The
+ * type arguments of [f] carry it as
+ * [OtherTypeArg ((qualified_path_type_tag, _), [T ty])]: it is not a generic
+ * argument of [f], which is an associated item of the type. *)
+let qualified_path_type_tag = "QualifiedPathType"
+
 (* Synthetic [parameter_classic] for a destructuring [ParamPattern].
  * Pass [~index:i] when constructing a parameter list with multiple
  * destructures so each gets a distinct [!!_implicit_param!_i] binder;
