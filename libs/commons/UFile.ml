@@ -333,6 +333,16 @@ let write_single_entry ~(file : Fpath.t) ~(expected : entry) (data : string) :
   | Special ->
       false
 
+let refused_output_entry (e : entry) : bool =
+  match e with
+  | Link -> true
+  | Reg { links; _ } -> links > 1
+  | Absent
+  | Unreadable
+  | Dir
+  | Special ->
+      false
+
 let write_output_file ~(file : Fpath.t) (data : string) : bool =
   match entry file with
   | Special
@@ -340,6 +350,7 @@ let write_output_file ~(file : Fpath.t) (data : string) : bool =
   | Unreadable ->
       write_file ~file data;
       true
+  | expected when refused_output_entry expected -> false
   | expected -> write_single_entry ~file ~expected data
 
 (* This function isn't very useful but we offer it for completeness. *)

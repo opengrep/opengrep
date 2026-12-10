@@ -332,7 +332,7 @@ let model ~(path : Fpath.t -> Fpath.t) (structure : structure) (graph : G.t) :
   (* whether [caller] is defined in the file of [site] *)
   let in_file_of_site (caller : Function_id.t) (site : Pos.t) : bool =
     match Function_id.file_of caller with
-    | Some (file : Fpath.t) -> Fpath.equal file site.file
+    | Some (file : Fpath.t) -> Fpath.equal file (Fpath.normalize site.file)
     | None -> false
   in
   let same_call

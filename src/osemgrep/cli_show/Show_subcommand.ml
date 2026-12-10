@@ -141,8 +141,9 @@ let write_graph_export (caps : < Cap.stdout ; .. >) (format : Graph_export.forma
         (fun (file : Fpath.t) ->
           match UFile.entry file with
           | UFile.Dir -> fail (spf "%s is a directory" (Fpath.to_string file))
-          | UFile.Link -> refuse_link file
-          | UFile.Reg { links; _ } when links > 1 -> refuse_link file
+          | (entry : UFile.entry) when UFile.refused_output_entry entry ->
+              refuse_link file
+          | UFile.Link
           | UFile.Reg _
           | UFile.Absent
           | UFile.Unreadable

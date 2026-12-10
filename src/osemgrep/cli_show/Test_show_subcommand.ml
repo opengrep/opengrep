@@ -299,6 +299,31 @@ let test_dump_intrafile_graph_dot_path (caps : caps) : Testo.t =
       in
       Exit_code.Check.ok exit_code)
 
+(* A call in a lambda has one call edge, from the lambda, when the file is
+   given as [./sub/lam.py]. *)
+let test_dump_intrafile_graph_lambda_dot_path (caps : caps) : Testo.t =
+  t ~checked_output:(Testo.stdout ()) __FUNCTION__ (fun () ->
+      let files =
+        [
+          F.Dir
+            ( "sub",
+              [
+                F.File
+                  ( "lam.py",
+                    "def util():\n    return 1\n\ndef outer():\n    f = lambda: util()\n    return f\n"
+                  );
+              ] );
+        ]
+      in
+      let exit_code =
+        Testutil_files.with_tempfiles ~chdir:true ~verbose:true files
+          (fun (_cwd : Fpath.t) ->
+            Show_subcommand.main caps
+              [| "opengrep-show"; "dump-intrafile-graph"; "./sub/lam.py";
+                 "--format"; "dot" |])
+      in
+      Exit_code.Check.ok exit_code)
+
 (* In DOT, a backslash in a path is written as is in [file], which Graphviz
    reads without escapes. *)
 let test_dump_intrafile_graph_dot_backslash (caps : caps) : Testo.t =
@@ -913,6 +938,7 @@ let tests (caps : caps) =
       test_dump_interfile_graph_structure caps;
       test_dump_intrafile_graph_no_site caps;
       test_dump_intrafile_graph_dot_path caps;
+      test_dump_intrafile_graph_lambda_dot_path caps;
       test_dump_intrafile_graph_dot_backslash caps;
       test_unresolved_super_call caps;
       test_resolved_super_call caps;

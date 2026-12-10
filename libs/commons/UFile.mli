@@ -169,6 +169,10 @@ type entry = Absent | Unreadable | Link | Dir | Reg of reg | Special
 
 val entry : Fpath.t -> entry
 
+(* Whether an output file is refused at [entry]: a symbolic link or a regular
+   file with other hard links, which an output is not written through. *)
+val refused_output_entry : entry -> bool
+
 (* Writes the data to [file] when [expected], the entry examined earlier, is
    a regular file with one directory entry and the open file is that same
    file, or creates the file when [expected] is [Absent]. Returns whether
