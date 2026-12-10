@@ -630,6 +630,26 @@ let rec m_name_inner a b =
    DotAccess, Id, etc), it's easier to intercept all of these "naming-related"
    matching procedures at a common point. This is where they all meet.
 *)
+(* Whether a name with this resolution is the binding it resolves to and not
+   one that a wildcard import brings. A binding of a function or a block
+   hides the import. A binding of the module is hidden by a wildcard import
+   written after it, as in Python and OCaml; in Rust an item hides a glob
+   import wherever it is written. *)
+and binding_hides_wildcard_import (lang : Lang.t) (kind : G.resolved_name_kind)
+    : bool =
+  match kind with
+  | G.Global -> Lang.equal lang Lang.Rust
+  | G.LocalVar
+  | G.Parameter
+  | G.EnclosedVar
+  | G.ImportedEntity _
+  | G.ImportedModule _
+  | G.GlobalName _
+  | G.TypeName
+  | G.Macro
+  | G.EnumConstant ->
+      true
+
 and m_name a b =
   let dotted_contains_mvars dotted =
     List.exists (fun (s, _) -> Mvar.is_metavar_name s) dotted
@@ -666,10 +686,12 @@ and m_name a b =
   (* For this case, we can just fail here, because this will be taken care of by
      the main `m_name_inner` call.
   *)
-  | ( ( Id (_, { id_resolved = { contents = Some _ }; _ })
-      | IdQualified { name_info = { id_resolved = { contents = Some _ }; _ }; _ }
+  | ( ( Id (_, { id_resolved = { contents = Some (kind, _) }; _ })
+      | IdQualified
+          { name_info = { id_resolved = { contents = Some (kind, _) }; _ }; _ }
         ),
-      _ ) ->
+      _ )
+    when binding_hides_wildcard_import tin.lang kind ->
       fail () tin
   | _ ->
       (* A pattern with type arguments is compared with the type arguments
