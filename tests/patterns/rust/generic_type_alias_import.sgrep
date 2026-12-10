@@ -1,0 +1,1 @@
+fn $F($M : std::collections::HashMap<$K, $V>) {}

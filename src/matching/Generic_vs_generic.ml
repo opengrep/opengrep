@@ -495,11 +495,26 @@ let rec m_name_inner a b =
       try_with_equivalences a b
   | G.Id ((str, tok), _info), G.IdQualified _ when Mvar.is_metavar_name str ->
       envf (str, tok) (MV.N b)
+  (* The same for a metavariable with type arguments, which are matched with
+     those of the last segment of the qualified name. *)
+  | ( G.IdQualified
+        {
+          name_last = (str, tok), Some type_arguments_a;
+          name_middle = None;
+          name_top = None;
+          _;
+        },
+      B.IdQualified
+        ({ name_last = idb, Some type_arguments_b; name_middle = Some _; _ } as
+         b1) )
+    when Mvar.is_metavar_name str ->
+      envf (str, tok) (MV.N (B.IdQualified { b1 with name_last = (idb, None) }))
+      >>= fun () -> m_type_arguments type_arguments_a type_arguments_b
   (* equivalence: aliasing (name resolving) part 2 (mostly for OCaml) *)
-  | ( G.IdQualified _a1,
+  | ( G.IdQualified ({ name_last = ida, type_arguments_a; _ } as a1),
       B.IdQualified
         ({
-           name_last = idb, _;
+           name_last = idb, type_arguments_b;
            name_info =
              {
                B.id_resolved =
@@ -514,6 +529,11 @@ let rec m_name_inner a b =
              };
            _;
          } as nameinfo) ) ->
+      (* The type arguments of the last segment contain other names, which a
+         wildcard import may bring into scope: the resolved name is matched
+         without them. *)
+      let a = G.IdQualified { a1 with name_last = (ida, None) } in
+      let nameinfo = { nameinfo with name_last = (idb, None) } in
       let dotted =
         G.canonical_to_dotted_of_source (H.dotted_ident_of_name b) canonical
       in
@@ -525,10 +545,10 @@ let rec m_name_inner a b =
                (B.IdQualified { nameinfo with name_info = static_empty_id_info })
         >||>
         (* try this time by replacing the qualifier by the resolved one *)
-        let new_qualifier =
+        let last, new_qualifier =
           match List.rev dotted with
           | [] -> raise Impossible
-          | _x :: xs -> List.rev xs |> List_.map (fun id -> (id, None))
+          | x :: xs -> (x, List.rev xs |> List_.map (fun id -> (id, None)))
         in
         let new_middle =
           match new_qualifier with
@@ -539,9 +559,13 @@ let rec m_name_inner a b =
           (B.IdQualified
              {
                nameinfo with
+               (* [idb] may be an alias of [last], the identifier the resolved
+                  name ends with. *)
+               name_last = (last, None);
                name_middle = new_middle;
                name_info = static_empty_id_info;
              }))
+      >>= fun () -> m_option m_type_arguments type_arguments_a type_arguments_b
   (* semantic! try to handle open in OCaml by querying LSP! The
    * target code is using an unqualified Id possibly because of some open!
    *)
@@ -642,19 +666,21 @@ and m_name a b =
   (* For this case, we can just fail here, because this will be taken care of by
      the main `m_name_inner` call.
   *)
-  | ( Id
-        ( _,
-          {
-            id_resolved =
-              {
-                contents =
-                  Some ((GlobalName _ | ImportedEntity _ | ImportedModule _), _);
-              };
-            _;
-          } ),
+  | ( ( Id (_, { id_resolved = { contents = Some _ }; _ })
+      | IdQualified { name_info = { id_resolved = { contents = Some _ }; _ }; _ }
+        ),
       _ ) ->
       fail () tin
   | _ ->
+      (* A pattern with type arguments is compared with the type arguments
+         of the name. *)
+      let type_arguments =
+        match (a, b) with
+        | ( G.IdQualified { name_last = _, Some _; _ },
+            B.IdQualified { name_last = _, type_arguments; _ } ) ->
+            type_arguments
+        | _ -> None
+      in
       List.fold_left
         (fun acc import ->
           acc
@@ -666,7 +692,8 @@ and m_name a b =
             List_.map (fun (s, _) -> (s, G.fake "")) import
           in
           let b_ids = import_with_fake_location @ dotted_b in
-          m_name_inner a (H.name_of_ids b_ids))
+          m_name_inner a
+            (H.add_type_args_opt_to_name (H.name_of_ids b_ids) type_arguments))
         (fail ()) tin.wildcard_imports tin
 
 and m_name_info a b =
