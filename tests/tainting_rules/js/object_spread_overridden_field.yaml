@@ -1,0 +1,10 @@
+rules:
+- id: taint
+  mode: taint
+  languages: [javascript]
+  message: "tainted data flows to sink through an object spread"
+  severity: INFO
+  pattern-sources:
+    - pattern: source()
+  pattern-sinks:
+    - pattern: sink(...)
