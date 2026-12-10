@@ -2975,7 +2975,10 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
           [ ({ G.e = G.Record _ | G.OtherExpr (("RecordWith", _), _); _ } as body) ],
           _ ) )
     when env.lang =*= Lang.Rust ->
-      expr env body
+      (* The record keeps the struct expression as its origin: it is the
+         expression that [Implicit_return] marks and that a pattern matches. *)
+      let ss, record = expr env body in
+      (ss, { record with eorig })
   | G.Constructor (cname, (tok1, esorig, tok2)) ->
       let cname = var_of_name cname in
       let results = List.map (fun eiorig ->
