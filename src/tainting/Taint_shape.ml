@@ -1366,10 +1366,12 @@ and clean_obj offset obj =
       Log.err (fun m -> m "clean_obj: Impossible happened: empty offset");
       obj
   | o :: offset -> (
-      let o, obj = internal_UNSAFE_find_offset_in_obj o obj in
-      match o with
-      | Oany -> Fields.map (clean_cell offset) obj
-      | o ->
+      match (o, internal_UNSAFE_find_offset_in_obj o obj) with
+      | Oany, (_, obj) -> Fields.map (clean_cell offset) obj
+      (* [o] is past the limit of tracked fields, so it has no cell, and the
+         cells of the other fields are not written. *)
+      | (Ofld _ | Oint _ | Ostr _ | Oslice _), (Oany, obj) -> obj
+      | (Ofld _ | Oint _ | Ostr _ | Oslice _), (o, obj) ->
           Fields.update o (Option.map (fun cell -> clean_cell offset cell)) obj)
 
 (* The offsets of the 'Clean' cells in [shape]. A cell at 'Oany' stands for
