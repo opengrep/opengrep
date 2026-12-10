@@ -245,11 +245,39 @@ let rec rewrite_type_alias_aux prev_bound = function
 let rewrite_type_alias toks = rewrite_type_alias_aux true toks
 
 (*****************************************************************************)
+(* Python 2: except E, v                                                      *)
+(*****************************************************************************)
+(* The Python 2 grammar has `'except' test [('as' | ',') test]`, so in
+ * `except E, v:` the comma binds the exception to `v` as `as` does. Python 3
+ * reads the same tokens as a tuple of exception types (PEP 758). In Python 2
+ * mode the first comma outside brackets in the clause is rewritten to AS.
+ *)
+let rec rewrite_except_comma (depth : int) (toks : T.token list) :
+    T.token list =
+  match toks with
+  | [] -> []
+  | T.COMMA ii :: xs when Int.equal depth 0 -> T.AS ii :: xs
+  | (T.COLON _ | T.NEWLINE _ | T.EOF _) :: _ when Int.equal depth 0 -> toks
+  | t :: xs when is_opening_bracket t ->
+      t :: rewrite_except_comma (depth + 1) xs
+  | t :: xs when is_closing_bracket t ->
+      t :: rewrite_except_comma (depth - 1) xs
+  | t :: xs -> t :: rewrite_except_comma depth xs
+
+let rec rewrite_python2_except (toks : T.token list) : T.token list =
+  match toks with
+  | [] -> []
+  | (T.EXCEPT _ as t) :: xs ->
+      t :: rewrite_python2_except (rewrite_except_comma 0 xs)
+  | t :: xs -> t :: rewrite_python2_except xs
+
+(*****************************************************************************)
 (* Entry point *)
 (*****************************************************************************)
-let fix_tokens toks =
+let fix_tokens ~(python2 : bool) (toks : T.token list) : T.token list =
   let toks = rewrite_match_case toks in
   let toks = rewrite_type_alias toks in
+  let toks = if python2 then rewrite_python2_except toks else toks in
   let rec aux indent xs =
     match xs with
     | [ T.NEWLINE ii; T.EOF _ ] -> add_dedent indent ii xs
