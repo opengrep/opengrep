@@ -2019,6 +2019,16 @@ and m_argument a b =
   | G.Arg a1, B.OtherArg ((tag, _), [ B.E b1 ])
     when String.equal tag G.using_tag ->
       m_expr a1 b1
+  (* Ruby: the keyword argument `k: v` is the pair `:k => v`, so the key of a
+   * pair in a pattern is matched with the symbol `:k`. *)
+  | ( G.Arg { e = G.Container (G.Tuple, (_, [ a_key; a_value ], _)); _ },
+      B.ArgKwd (b_keyword, b_value) ) ->
+      with_lang (fun (lang : Lang.t) ->
+          match lang with
+          | Lang.Ruby ->
+              m_expr a_key (B.L (B.Atom (G.fake ":", b_keyword)) |> G.e)
+              >>= fun () -> m_expr a_value b_value
+          | _ -> fail ())
   | G.Arg _, _
   | G.ArgKwd _, _
   | G.ArgKwdOptional _, _
