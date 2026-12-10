@@ -79,6 +79,20 @@ module type NAMESPACES = sig
      (JLS 6.3, C# 7.7.1). *)
   val locals_in_scope_before_binding : bool
 
+  (* Whether the scope of a name bound in a class block is the class block
+     only: a Python class attribute is not in scope in the methods and the
+     nested classes of its class (Python Language Reference 4.2.2), while a
+     Java or C# member is in scope in the whole body of its class, nested
+     types included, and in the bodies of its subclasses (JLS 6.3, 8.2,
+     C# 7.7.1). *)
+  val class_bindings_limited_to_class_block : bool
+
+  (* The builtin function through which an expression may bind any name of
+     the module, as Python's [exec(s)], [globals()[k] = v] and
+     [setattr(sys.modules[__name__], k, v)]; it is that builtin only where
+     the file does not bind its name. *)
+  val dynamic_binding_builtin : AST_generic.expr -> string option
+
   (* Whether an attribute of a definition of the given kind (an annotation, a
      decorator, or a clause that the generic AST carries as an attribute) is
      in the scope of the type parameters of the definition. *)
@@ -99,6 +113,8 @@ module Single : NAMESPACES = struct
   let type_namespaces : t list = []
   let imports_bind_modules = false
   let locals_in_scope_before_binding = false
+  let class_bindings_limited_to_class_block = false
+  let dynamic_binding_builtin (_ : AST_generic.expr) : string option = None
   let attribute_in_type_parameter_scope (_ : definition_kind)
       (_ : AST_generic.attribute) : bool =
     true
