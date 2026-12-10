@@ -1055,21 +1055,20 @@ and m_expr ?(is_root = false) ?(arguments_have_changed = true) a b =
       with_lang (fun lang ->
           if lang =*= Lang.Ruby || lang =*= Lang.Crystal then m_name na nb
           else fail ())
-  (* Elixir/Ruby equivalence: identifier-pattern `body` matches atom literal
+  (* Elixir equivalence: identifier-pattern `body` matches atom literal
      `:body` (or keyword form `body:` which lowers to the same atom). The
-     keyword shorthand is syntactic sugar for the atom literal in both
-     languages, so a rule written with a bare-identifier reference at a key
+     keyword shorthand is syntactic sugar for the atom literal, so a rule
+     written with a bare-identifier reference at a key
      position should match the corresponding atom-keyed map. Atom inner
      string is the bare name per AST_generic convention. Exclude metavars
-     so they fall through to the general metavar case below. *)
+     so they fall through to the general metavar case below. In Ruby an
+     identifier is a local variable or a method call, and does not match a
+     symbol. *)
   | G.N (G.Id ((str, _), _)), B.L (B.Atom (_, (atom_str, _)))
     when not (Mvar.is_metavar_name str) ->
       with_lang (fun lang ->
           match lang with
-          | Lang.Elixir
-          | Lang.Ruby
-            when String.equal str atom_str ->
-              return ()
+          | Lang.Elixir when String.equal str atom_str -> return ()
           | _ -> fail ())
   (* PatternHole consists of fake tokens only, and should match $_ but not $A *)
   | G.N (G.Id ((str, _), _)), B.OtherExpr (("PatternHole", _), [])
