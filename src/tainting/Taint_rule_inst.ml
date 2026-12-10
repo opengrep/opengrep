@@ -119,6 +119,10 @@ type t = {
   constructor_instance_vars : constructor_instance_vars;
       (** Written by the analysis of a constructor, read by the other methods
           of its class. *)
+  taint_liveness : bool;
+      (** Whether the CFGs that the analysis builds get the liveness of their
+          temporaries (Dataflow_liveness.of_fun_cfg), so that the temporaries
+          that no later node reads leave the environments. *)
 }
 (** Taint rule instantiated for a given file.
   *

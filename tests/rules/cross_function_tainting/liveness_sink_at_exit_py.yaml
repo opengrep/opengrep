@@ -1,0 +1,15 @@
+rules:
+  - id: liveness-sink-at-exit
+    mode: taint
+    languages:
+      - python
+    message: |
+      Taint that reaches the value of a function at its exit
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - patterns:
+          - pattern: $X
+        at-exit: true
+      - pattern: sink(...)
+    severity: ERROR

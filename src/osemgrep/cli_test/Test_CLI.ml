@@ -35,6 +35,8 @@ type conf = {
   disable_intrafile : bool;
   enable_interfile : bool;
   taint_interfile_depth : int option;
+  (* false with --no-taint-liveness *)
+  taint_liveness : bool;
   (* the ignore annotations of a scan apply to a test run too *)
   opengrep_ignore_pattern : string option;
   (* None when the flag was not given, in which case the engine defaults
@@ -221,7 +223,7 @@ let cmdline_term : conf Term.t =
    * of the corresponding '$ o_xx $' further below! *)
   let combine args common config disable_intrafile enable_interfile
       force_color interfile_depth json matching_diagnosis max_memory_mb
-      opengrep_ignore_pattern strict taint_intrafile timeout
+      no_taint_liveness opengrep_ignore_pattern strict taint_intrafile timeout
       timeout_threshold =
     let target =
       target_kind_of_roots_and_config (Fpath_.of_strings args) config
@@ -238,6 +240,7 @@ let cmdline_term : conf Term.t =
       disable_intrafile;
       enable_interfile;
       taint_interfile_depth = interfile_depth;
+      taint_liveness = not no_taint_liveness;
       opengrep_ignore_pattern;
       timeout;
       timeout_threshold;
@@ -251,7 +254,8 @@ let cmdline_term : conf Term.t =
     $ CLI_common.o_enable_interfile
     $ CLI_common.o_force_color ~default:Output.default.force_color
     $ CLI_common.o_interfile_depth $ o_json $ o_matching_diagnosis
-    $ o_max_memory_mb $ CLI_common.o_opengrep_ignore_pattern $ o_strict
+    $ o_max_memory_mb $ CLI_common.o_no_taint_liveness
+    $ CLI_common.o_opengrep_ignore_pattern $ o_strict
     $ CLI_common.o_taint_intrafile $ o_timeout $ o_timeout_threshold)
 
 let doc = "testing the rules"

@@ -3651,6 +3651,18 @@ let rec transfer : env -> fun_cfg:F.fun_cfg -> Lval_env.t D.transfn =
   env.effects_acc := Effects.union effects_lambdas !(env.effects_acc);
   let env_at_exit = { env with lval_env = out' } in
   check_tainted_control_at_exit node env_at_exit;
+  (* The temporaries that [fun_cfg.liveness] reports dead after the node leave
+   * the environment; in a lambda, those of the enclosing functions are not
+   * reported (see Dataflow_liveness.of_fun_cfg). *)
+  let out' =
+    match fun_cfg.liveness with
+    | None -> out'
+    | Some (liveness : Dataflow_liveness.t) ->
+        Dataflow_liveness.fold_dead_after liveness ni
+          (fun (lval_env : Lval_env.t) (var : IL.name) ->
+            Lval_env.remove_var var lval_env)
+          out'
+  in
   Log.debug (fun m ->
       m ~tags:transfer_tag "Taint transfer %s%s\n  %s:\n  IN:  %s\n  OUT: %s"
         (Option.map IL.str_of_name env.func.name ||| "<FUN>")
@@ -4306,3 +4318,6 @@ and (fixpoint :
 let fixpoint taint_inst ?in_env ?name ?class_name ?signature_db ?builtin_signature_db ?call_graph fun_cfg =
   fixpoint taint_inst ?in_env ?name ?class_name ?signature_db ?builtin_signature_db ?call_graph fun_cfg
 [@@profiling]
+
+let with_liveness ~(taint_liveness : bool) (fun_cfg : IL.fun_cfg) : IL.fun_cfg =
+  if taint_liveness then Dataflow_liveness.of_fun_cfg fun_cfg else fun_cfg

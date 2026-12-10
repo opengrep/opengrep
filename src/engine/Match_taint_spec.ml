@@ -522,6 +522,7 @@ let taint_config_of_spec_matches
                 recursive = false;
                 java_props_cache = Hashtbl.create 30;
                 constructor_instance_vars = Hashtbl.create 16;
+                taint_liveness = xconf.Match_env.taint_liveness;
             })
 
 let taint_config_of_rule ~per_file_formula_cache

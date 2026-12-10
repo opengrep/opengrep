@@ -1,0 +1,12 @@
+rules:
+  - id: liveness-parameter-out
+    mode: taint
+    languages:
+      - python
+    message: |
+      Taint that a function writes to a field of its parameter
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)
+    severity: ERROR

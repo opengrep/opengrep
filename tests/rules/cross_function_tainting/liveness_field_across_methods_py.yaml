@@ -1,0 +1,12 @@
+rules:
+  - id: liveness-field-across-methods
+    mode: taint
+    languages:
+      - python
+    message: |
+      Taint of a field that the constructor writes and a method reads
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)
+    severity: ERROR

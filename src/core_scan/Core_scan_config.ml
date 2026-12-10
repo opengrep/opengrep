@@ -74,6 +74,8 @@ type t = {
   matching_explanations : bool;
   taint_intrafile : bool;
   effect_guards : bool;
+  (* see Match_env.xconfig *)
+  taint_liveness : bool;
   (* a rule runs interfile only when this is set and its own options set
    * taint_interfile; otherwise that option is ignored *)
   enable_interfile : bool;
@@ -149,6 +151,7 @@ let default =
     matching_explanations = false;
     taint_intrafile = false;
     effect_guards = false;
+    taint_liveness = true;
     enable_interfile = false;
     disable_intrafile = false;
     taint_interfile_depth = None;

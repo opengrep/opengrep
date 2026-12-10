@@ -223,6 +223,18 @@ let o_interfile_depth : int option Term.t =
   in
   Arg.value (Arg.opt (Arg.some Arg.int) None info)
 
+let o_no_taint_liveness : bool Term.t =
+  let info =
+    Arg.info [ "no-taint-liveness" ]
+      ~doc:
+        "Do not run the liveness analysis of the taint analysis: the \
+         variables that no later statement reads stay in the taint \
+         environments, which may affect time and memory. In a function whose \
+         environments exceed the limit of tainted variables, findings can be \
+         lost."
+  in
+  Arg.value (Arg.flag info)
+
 (*************************************************************************)
 (* Term for all common CLI flags *)
 (*************************************************************************)

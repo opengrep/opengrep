@@ -336,7 +336,8 @@ module Make (F : Flow) = struct
   (* Helpers *)
   (*****************************************************************************)
 
-  let new_node_array (f : F.flow) v =
+  (* The length of an array indexed by the nodes of [f] *)
+  let node_array_length (f : F.flow) : int =
     let nb_nodes = f.graph#nb_nodes in
     let max_nodei = ref (-1) in
 
@@ -351,7 +352,13 @@ module Make (F : Flow) = struct
             *)
            if ni > !max_nodei then max_nodei := ni);
     assert (!max_nodei + 1 >= nb_nodes);
-    Array.make (!max_nodei + 1) v
+    !max_nodei + 1
+
+  let new_node_array (f : F.flow) v = Array.make (node_array_length f) v
+
+  let forward_weak_topological_order (flow : F.flow) : wto_element list =
+    weak_topological_order flow forward_succs (node_array_length flow)
+      flow.reachable flow.entry
 end
 
 (*

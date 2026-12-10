@@ -452,6 +452,7 @@ let init_file
         recursive = false;
         java_props_cache = Hashtbl.create 0;
         constructor_instance_vars = Hashtbl.create 16;
+        taint_liveness = xconf'.Match_env.taint_liveness;
       }
   in
   let glob_env, glob_effects = Taint_input_env.mk_file_env taint_inst ast in
@@ -464,7 +465,9 @@ let init_file
   let raw_info_map =
     match Hashtbl.find_opt function_maps abs_file with
     | Some info_map -> FunctionMap.filter (fun fid _ -> fid_filter fid) info_map
-    | None -> Match_tainting_mode.build_info_map ~lang ~fid_filter ast
+    | None ->
+        Match_tainting_mode.build_info_map ~lang
+          ~taint_liveness:taint_inst.taint_liveness ~fid_filter ast
   in
   let enriched_map =
     FunctionMap.map
@@ -1212,8 +1215,10 @@ let epilogue_file (sigs : rule_signatures)
      the dataflow check below dominates the cfg build. *)
   let (top_cfg, class_init_cfgs), cfg_secs =
     Common.with_time @@ fun () ->
-    ( Match_tainting_mode.build_top_level_cfg rs.lang fe.ast,
-      Match_tainting_mode.build_class_init_cfgs rs.lang fe.ast )
+    ( Match_tainting_mode.build_top_level_cfg rs.lang
+        ~taint_liveness:fe.taint_inst.taint_liveness fe.ast,
+      Match_tainting_mode.build_class_init_cfgs rs.lang
+        ~taint_liveness:fe.taint_inst.taint_liveness fe.ast )
   in
   let class_init_effects, class_init_secs =
     Common.with_time @@ fun () ->
@@ -2321,7 +2326,11 @@ let build_rule_states
             Hashtbl.find_opt (ast_table_for_lang full_ast_lookup lang) file
           with
           | Some ast ->
-              Some (file, Match_tainting_mode.build_info_map ~lang ~fid_filter ast)
+              Some
+                ( file,
+                  Match_tainting_mode.build_info_map ~lang
+                    ~taint_liveness:rsg.rsg_xconf.taint_liveness ~fid_filter
+                    ast )
           | None -> None)
     in
     let lowered_batches, (_failed_batches : (Fpath.t * rule_subgraph list) list list) =

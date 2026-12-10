@@ -1,0 +1,12 @@
+rules:
+  - id: liveness-loop-next-iteration
+    mode: taint
+    languages:
+      - python
+    message: |
+      Taint that a loop assigns after the sink and the next iteration reads
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)
+    severity: ERROR

@@ -149,6 +149,10 @@ let union ~lang le1 le2 =
            else IL.NameSet.union le1.reassigned_vars le2.reassigned_vars);
       }
 
+let remove_var (var : IL.name) (lval_env : t) : t =
+  let tainted = NameMap.remove var lval_env.tainted in
+  if phys_equal tainted lval_env.tainted then lval_env else { lval_env with tainted }
+
 let union_list ~lang ?(default = empty) les =
   List.fold_left (union ~lang) default les
 

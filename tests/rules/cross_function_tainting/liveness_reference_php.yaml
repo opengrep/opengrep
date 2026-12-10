@@ -1,0 +1,12 @@
+rules:
+  - id: liveness-reference
+    mode: taint
+    languages:
+      - php
+    message: |
+      Taint that a function writes through a reference parameter
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)
+    severity: ERROR

@@ -53,6 +53,8 @@ type conf = {
   dataflow_traces : bool;
   taint_intrafile : bool;
   effect_guards : bool;
+  (* false with --no-taint-liveness *)
+  taint_liveness : bool;
   (* a rule runs interfile only when this is set and its own options set
    * taint_interfile; otherwise that option is ignored *)
   enable_interfile : bool;
@@ -135,6 +137,7 @@ let default_conf : conf =
     inline_metavariables = false;
     taint_intrafile = false;
     effect_guards = false;
+    taint_liveness = true;
     enable_interfile = false;
     taint_interfile_depth = None;
     disable_intrafile = false;
@@ -437,6 +440,7 @@ let core_scan_config_of_conf (conf : conf) : Core_scan_config.t =
    matching_explanations;
    taint_intrafile;
    effect_guards;
+   taint_liveness;
    enable_interfile;
    taint_interfile_depth;
    disable_intrafile;
@@ -468,6 +472,7 @@ let core_scan_config_of_conf (conf : conf) : Core_scan_config.t =
         matching_explanations;
         taint_intrafile;
         effect_guards;
+        taint_liveness;
         enable_interfile;
         disable_intrafile;
         taint_interfile_depth;

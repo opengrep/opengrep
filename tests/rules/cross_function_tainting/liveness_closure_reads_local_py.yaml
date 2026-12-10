@@ -1,0 +1,12 @@
+rules:
+  - id: liveness-closure-reads-local
+    mode: taint
+    languages:
+      - python
+    message: |
+      Taint of a local variable that only a closure reads after its assignment
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)
+    severity: ERROR

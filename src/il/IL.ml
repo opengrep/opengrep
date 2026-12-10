@@ -531,7 +531,32 @@ and node_kind =
 type edge = Direct
 type cfg = (node, edge) CFG.t
 
-type fun_cfg = { params : param list; cfg : cfg; lambdas : lambdas_cfgs }
+(* The liveness of the temporaries of a CFG, which Dataflow_liveness
+   computes and reads. The rank of a node is the position of its strongly
+   connected component in a topological order of the components, -1 for a
+   node not reachable from the entry. *)
+type liveness = {
+  ranks : int array;
+  (* the least rank of the reachable predecessors of each node, its own
+     rank when it has none *)
+  least_predecessor_ranks : int array;
+  (* the temporaries whose death the analysis reports, in increasing order
+     of [last_ranks] *)
+  temporaries : name array;
+  (* the greatest rank of a node that mentions the temporary of the same
+     index *)
+  last_ranks : int array;
+}
+
+type fun_cfg = {
+  params : param list;
+  cfg : cfg;
+  lambdas : lambdas_cfgs;
+  (* None when the liveness has not been computed: the taint analysis
+     computes it, CFG_build does not *)
+  liveness : liveness option;
+}
+
 and lambdas_cfgs = fun_cfg NameMap.t
 
 (* an int representing the index of a node in the graph *)
