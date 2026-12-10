@@ -102,17 +102,33 @@ let union ~lang le1 le2 =
   | true, false -> le2
   | false, true -> le1
   | false, false ->
+      (* A join whose operands share a map or a set returns it. Otherwise
+       * the bindings of [le2] are added to the map of [le1], which keeps
+       * the nodes of [le1] that the bindings leave unchanged: the joins of
+       * environments that differ in a few variables share the rest. *)
       let tainted =
-        NameMap.union
-          (fun _ x y -> Some (Shape.unify_cell ~lang x y))
-          le1.tainted le2.tainted
+        if phys_equal le1.tainted le2.tainted then le1.tainted
+        else
+          NameMap.fold
+            (fun (var : IL.name) (cell2 : cell) (acc : cell NameMap.t) ->
+              match NameMap.find_opt var le1.tainted with
+              | None -> NameMap.add var cell2 acc
+              | Some cell1 when phys_equal cell1 cell2 -> acc
+              | Some cell1 ->
+                  NameMap.add var (Shape.unify_cell ~lang cell1 cell2) acc)
+            le2.tainted le1.tainted
       in
       {
         tainted;
-        control = Taints.union le1.control le2.control;
+        control =
+          (if phys_equal le1.control le2.control then le1.control
+           else Taints.union le1.control le2.control);
         taints_to_propagate =
-          Var_env.varmap_union Taints.union le1.taints_to_propagate
-            le2.taints_to_propagate;
+          (if phys_equal le1.taints_to_propagate le2.taints_to_propagate then
+             le1.taints_to_propagate
+           else
+             Var_env.varmap_union Taints.union le1.taints_to_propagate
+               le2.taints_to_propagate);
         pending_propagation_dests =
           (* THINK: Pending propagation is just meant to deal with
            * right-to-left propagation between call arguments, so for now
@@ -122,12 +138,15 @@ let union ~lang le1 le2 =
           (* INTERSECTION, not union: a guard survives a Join only if it
            * held on every incoming path. Post-join code therefore carries
            * no guard that was specific to a single branch. *)
-          Effect_guard.Set.inter le1.active_guards le2.active_guards;
+          (if phys_equal le1.active_guards le2.active_guards then le1.active_guards
+           else Effect_guard.Set.inter le1.active_guards le2.active_guards);
         dead = false;
         reassigned_vars =
           (* UNION: a variable reassigned on either incoming path may carry
            * a value that invalidates a guard reaching this point. *)
-          IL.NameSet.union le1.reassigned_vars le2.reassigned_vars;
+          (if phys_equal le1.reassigned_vars le2.reassigned_vars then
+             le1.reassigned_vars
+           else IL.NameSet.union le1.reassigned_vars le2.reassigned_vars);
       }
 
 let union_list ~lang ?(default = empty) les =
