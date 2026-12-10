@@ -707,25 +707,23 @@ end = struct
         | other -> other)
     | other -> other
 
+  (* The taints are not part of the identity of a [ToLval]: [fuse_guards]
+   * joins the taints that two effects give to the same l-value. *)
   let compare_taints_to_lval
-      { taints = ts1; lval = lv1; guards = _ }
-      { taints = ts2; lval = lv2; guards = _ } =
-    match Taints.compare ts1 ts2 with
-    | 0 -> T.compare_lval lv1 lv2
-    | other -> other
+      { taints = _; lval = lv1; guards = _ }
+      { taints = _; lval = lv2; guards = _ } =
+    T.compare_lval lv1 lv2
 
+  (* The taints of an argument are not part of the identity of a
+   * [ToSinkInCall]: [fuse_guards] joins the taints that two effects of the
+   * same call give to an argument. *)
   let compare_arg (arg1 : _ IL.argument) (arg2 : _ IL.argument) =
-    let compare_taints_and_shape (taints1, shape1) (taints2, shape2) =
-      match Taints.compare taints1 taints2 with
-      | 0 -> Shape.compare_shape shape1 shape2
-      | other -> other
-    in
     match (arg1, arg2) with
-    | Unnamed (taints1, shape1), Unnamed (taints2, shape2) ->
-        compare_taints_and_shape (taints1, shape1) (taints2, shape2)
-    | Named (name1, (taints1, shape1)), Named (name2, (taints2, shape2)) -> (
+    | Unnamed (_, shape1), Unnamed (_, shape2) ->
+        Shape.compare_shape shape1 shape2
+    | Named (name1, (_, shape1)), Named (name2, (_, shape2)) -> (
         match AST_generic.compare_ident name1 name2 with
-        | 0 -> compare_taints_and_shape (taints1, shape1) (taints2, shape2)
+        | 0 -> Shape.compare_shape shape1 shape2
         | other -> other)
     | Unnamed _, Named _ -> -1
     | Named _, Unnamed _ -> 1
