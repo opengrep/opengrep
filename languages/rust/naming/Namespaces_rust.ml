@@ -52,6 +52,15 @@ let searched_by : Lang_namespaces.use_position -> t list list = function
    scope *)
 let class_rebinds_import = Lang_namespaces.Every_scope
 let class_in_scope_in_its_definition = true
+let type_namespaces : t list = [ Type ]
+
+(* `use a::b` binds the last name of its path, not the first (Rust Reference,
+   Use declarations) *)
+let imports_bind_modules = false
+
+(* a `let` binding is in scope from the end of its statement (Rust Reference,
+   Scopes) *)
+let locals_in_scope_before_binding = false
 
 (* the path of an attribute is resolved outside the item it applies to *)
 let attribute_in_type_parameter_scope (_ : Lang_namespaces.definition_kind)

@@ -43,6 +43,13 @@ let searched_by : Lang_namespaces.use_position -> t list list = function
 
 let class_rebinds_import = Lang_namespaces.Every_scope
 let class_in_scope_in_its_definition = true
+(* an expression is resolved in the value namespace only, where a class
+   is found as a value *)
+let type_namespaces : t list = []
+let imports_bind_modules = false
+(* a [var] and a function declaration are in scope in the whole function
+   body that holds them (ECMAScript 14.3.2, 10.2.11) *)
+let locals_in_scope_before_binding = true
 
 (* a decorator is resolved from the declaration that encloses the decorated
    class or member, outside its type parameters *)
