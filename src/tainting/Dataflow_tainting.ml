@@ -889,14 +889,28 @@ let try_builtin_fallback (env : env) (kind : Shape_and_sig.builtin_kind)
 let is_type_or_module (name : IL.name) : bool =
   IdFlags.is_type_or_module !(name.id_info.id_flags)
 
+(* The class a declared type refers to, when the type is a class written as
+   a name or a dotted name, without type arguments. *)
+let class_of_type (ty : G.type_) : string option =
+  match ty.t with
+  | G.TyN (G.Id ((cls, _), _))
+  | G.TyN (G.IdQualified { name_last = (cls, _), _; _ })
+  | G.TyExpr
+      { e = G.N (G.Id ((cls, _), _)) | G.DotAccess (_, _, G.FN (G.Id ((cls, _), _))); _ } ->
+      Some cls
+  | _ -> None
+
 (* The builtin models of a call on a receiver. A receiver read gives the
    receiver's taint without the arguments'. A call on a type or on a module,
    such as [Paths.get(name)] or [requests.get(url)], calls a function whose
    result may depend on its arguments: where default propagation is on, it
    takes no receiver read. The other models apply to every receiver, as the
-   write [Registry.add(x)]. A default value is an argument, so a receiver
-   read with a default applies only where default propagation is on. *)
-let try_builtin_fallback_on_receiver (env : env) ~(on_type_or_module : bool)
+   write [Registry.add(x)]. A receiver read with a default also gives the
+   taint of the default, under every option, as the write [xs.append(x)]
+   gives the taint of its argument; it applies to a receiver whose declared
+   class is a dictionary class of the language, or is not known, so that
+   [cfg.get(section, option)] on a [ConfigParser] takes the receiver read. *)
+let try_builtin_fallback_on_receiver (env : env) (receiver : IL.name option)
     (func_name : string) (arity : int)
     (result : Shape_and_sig.Signature.t option) :
     Shape_and_sig.Signature.t option =
@@ -908,10 +922,20 @@ let try_builtin_fallback_on_receiver (env : env) ~(on_type_or_module : bool)
           Shape_and_sig.Signature.t option =
         try_builtin_fallback env kind func_name arity result
       in
-      let propagates = propagate_through_functions env in
+      let on_type_or_module = Option.exists is_type_or_module receiver in
+      let dictionary_receiver =
+        match
+          Option.bind receiver (fun (name : IL.name) ->
+              Option.bind !(name.id_info.id_type) class_of_type)
+        with
+        | None -> true
+        | Some cls ->
+            List.exists (String.equal cls)
+              (Lang_config.dictionary_classes env.taint_inst.lang)
+      in
       let receiver_read =
-        if propagates && on_type_or_module then None
-        else if propagates then
+        if on_type_or_module && propagate_through_functions env then None
+        else if dictionary_receiver then
           lookup Shape_and_sig.Builtin_receiver_read_with_default None
           |> lookup Shape_and_sig.Builtin_receiver_read
         else lookup Shape_and_sig.Builtin_receiver_read None
@@ -1064,8 +1088,7 @@ let lookup_signature_with_object_context (env : env) (fun_exp : IL.exp)
                 try_builtin_fallback env Shape_and_sig.Builtin_other
                   (fst qualified_name.ident) arity result
               in
-              try_builtin_fallback_on_receiver env
-                ~on_type_or_module:(is_type_or_module obj)
+              try_builtin_fallback_on_receiver env (Some obj)
                 (fst method_name.ident) arity result)
       | Fetch { base = Var _ | Mem _;
                 rev_offset = { o = Dot method_name; _ } :: receiver_offset } -> (
@@ -1094,12 +1117,12 @@ let lookup_signature_with_object_context (env : env) (fun_exp : IL.exp)
                   (Function_id.of_il_name method_name) arity
               in
               (* the receiver of [java.nio.file.Paths.get(s)] is [Paths] *)
-              let on_type_or_module =
+              let receiver =
                 match receiver_offset with
-                | { o = Dot receiver; _ } :: _ -> is_type_or_module receiver
-                | _ -> false
+                | { o = Dot receiver; _ } :: _ -> Some receiver
+                | _ -> None
               in
-              try_builtin_fallback_on_receiver env ~on_type_or_module
+              try_builtin_fallback_on_receiver env receiver
                 (fst method_name.ident) arity result)
       | Fetch
           {

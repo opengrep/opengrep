@@ -85,9 +85,9 @@ let python = {
     ArgTaintsThis { methods = ["extend"; "update"]; arity = 1; taint_arg_index = 0; returns_this = false };
     ThisTaintsReturn { methods = ["pop"]; arity = 0 };
     ThisTaintsReturn { methods = ["get"; "pop"; "setdefault"]; arity = 1 };
-    (* With default propagation, a read with a default takes the second
-       model, which also returns the default's taint; the first applies where
-       a rule's options turn default propagation off (see
+    (* A read with a default takes the second model, which also returns the
+       default's taint; the first applies where the declared class of the
+       receiver is not one of [dictionary_classes] (see
        Dataflow_tainting.try_builtin_fallback_on_receiver). *)
     ThisTaintsReturn { methods = ["get"; "pop"; "setdefault"]; arity = 2 };
     ThisAndArgTaintReturn { methods = ["get"; "pop"; "setdefault"]; arity = 2; taint_arg_index = 1 };
@@ -647,6 +647,33 @@ let union_type_constructors (lang : Lang.t) : string list list =
   | Lang.Python2
   | Lang.Python3 ->
       [ [ "typing"; "Optional" ]; [ "typing"; "Union" ] ]
+  | _ -> []
+
+(* The classes of the mappings whose read with a default, as [get(k, d)],
+   returns the default when the key is absent: the [dict] subclasses and the
+   [Mapping] classes of the standard library, under the names they are
+   written with. *)
+let dictionary_classes (lang : Lang.t) : string list =
+  match lang with
+  | Lang.Python
+  | Lang.Python2
+  | Lang.Python3 ->
+      [
+        "dict";
+        "Dict";
+        "defaultdict";
+        "DefaultDict";
+        "OrderedDict";
+        "Counter";
+        "ChainMap";
+        "UserDict";
+        "Mapping";
+        "MutableMapping";
+        "MappingProxyType";
+        "WeakKeyDictionary";
+        "WeakValueDictionary";
+        "Shelf";
+      ]
   | _ -> []
 
 (* Whether a named argument binds a parameter: in PHP the argument 'ids: $v'
