@@ -685,8 +685,11 @@ and m_name a b =
         (fun acc import ->
           acc
           >||>
-          (* By precondition, the pattern should not have any metavariables in it, meaning
-             that the location data of the imports we are inserting should not matter.
+          (* By precondition, no identifier of the path of the pattern is a metavariable,
+             so none binds an identifier of the import: the location data of the imports
+             we are inserting does not matter. A metavariable in the type arguments of
+             the pattern binds in the type arguments of the name, which keep their
+             location.
           *)
           let import_with_fake_location =
             List_.map (fun (s, _) -> (s, G.fake "")) import

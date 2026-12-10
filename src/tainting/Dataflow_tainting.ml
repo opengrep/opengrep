@@ -363,9 +363,9 @@ let add_this_field_to_lval_env env lval_env offset taints =
       Lval_env.add env.taint_inst.lang field rest taints lval_env
   | _ -> lval_env
 
-(* Own formal parameters are bound in the sig being computed; anything
-   else is free. [effects_from_arg_updates_at_exit] handles own params
-   on the [BArg] side. *)
+(* Own formal parameters are bound in the sig being computed.
+   [effects_from_arg_updates_at_exit] handles own params on the [BArg]
+   side. *)
 let is_own_param (env : env) (var : IL.name) : bool =
   List.exists (G.SId.equal var.IL.sid) env.func.param_sids
 
