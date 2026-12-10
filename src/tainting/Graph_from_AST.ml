@@ -129,14 +129,14 @@ let dedup_fn_ids (ids : (fn_id * Tok.t) list) : (fn_id * Tok.t) list =
 
 (* Anchored at the AST's first real token so [Function_id.key] embeds the
    file path; the engine checker and projidx must produce identical
-   [<top_level>] ids or cross-file edges can't resolve. *)
-let top_level_name_of_ast (ast : G.program) : IL.name =
-  let fake_tok =
-    try
-      Tok.fake_tok
-        (AST_generic_helpers.first_info_of_any (G.Pr ast)) "<top_level>"
-    with Tok.NoTokenLocation _ -> Tok.unsafe_fake_tok "<top_level>"
+   [<top_level>] ids or cross-file edges can't resolve. A file without a
+   token, empty or comments only, is anchored at its first position. *)
+let top_level_name_of_ast ~(file : Fpath.t) (ast : G.program) : IL.name =
+  let anchor =
+    try AST_generic_helpers.first_info_of_any (G.Pr ast)
+    with Tok.NoTokenLocation _ -> Tok.first_tok_of_file file
   in
+  let fake_tok = Tok.fake_tok anchor "<top_level>" in
   IL.{ ident = ("<top_level>", fake_tok); sid = G.SId.unsafe_default;
        id_info = G.empty_id_info () }
 
@@ -145,6 +145,11 @@ let class_init_il_name (class_str : string) : IL.name =
        sid = G.SId.unsafe_default; id_info = G.empty_id_info () }
 
 type unresolved_call = { site : Tok.t; callee : G.expr }
+
+(* Whether a callee binds a class of the project, in the scope of a caller *)
+type class_binding_test =
+  func_lookup:Func_lookup.t -> caller_parent_path:IL.name option list ->
+  G.expr -> bool
 
 type fdef_edges = {
   calls : (fn_id * Tok.t) list;
@@ -208,17 +213,6 @@ let site_tok_of_member_callee ~(lang : Lang.t) (callee : G.expr)
   | G.DotAccess (_, _, G.FN (G.Id ((_, method_tok), _))) -> method_tok
   | _ -> first_tok ()
 
-(* The site of a call outside every function, as [extract_toplevel_calls]
-   records it: the method token, Ruby/Crystal [ClassName.new()] included. *)
-let toplevel_site_tok_of_member_callee (callee : G.expr) (call : G.expr) :
-    Tok.t =
-  match callee.G.e with
-  | G.DotAccess (_, _, G.FN (G.Id ((_, method_tok), _))) -> method_tok
-  | _ ->
-    (match AST_generic_helpers.ii_of_any (G.E call) with
-     | tok :: _ -> tok
-     | [] -> Tok.unsafe_fake_tok "")
-
 let callee_bare_name_id_info (callee : G.expr) : G.id_info option =
   match callee.G.e with
   | G.N (G.Id (_, ii)) -> Some ii
@@ -257,15 +251,21 @@ let memo_lookup_or_compute ~(lang : Lang.t) (memo_tbl : callee_memo)
    | None -> ());
   result
 
-let extract_calls ~(lang : Lang.t)
+(* the code whose calls are extracted: the body of a function, or the
+   statements of a file outside every function *)
+type call_scope =
+  | Function_body of G.function_definition
+  | Top_level of G.program
+
+let extract_calls_in ~(lang : Lang.t)
     ~(identify_callee : Callee_resolution.call_site_resolver)
     ~(identify_callback : Callback_extraction.callback_site_resolver)
     ~(resolve_construction : Callee_resolution.construction_resolver)
     ~(resolve_invocation : Callee_resolution.invocation_resolver)
     ~(func_lookup : Func_lookup.t)
-    ~(record_unresolved : bool)
-    ?(caller_parent_path = [])
-    (fdef : G.function_definition) : fdef_edges =
+    ~(record_unresolved : class_binding_test option)
+    ~(caller_parent_path : fn_id)
+    (scope : call_scope) : fdef_edges =
   Log.debug (fun m -> m "CALL_EXTRACT: Starting extraction for function");
   let method_hofs = Lang_config.hof_method_names lang in
   let function_hofs = Lang_config.hof_function_specs lang in
@@ -317,7 +317,10 @@ let extract_calls ~(lang : Lang.t)
        | _ -> ());
       super#visit_directive () dir
   end in
-  imp_visitor#visit_function_definition () fdef;
+  (* the imports of the top level are not local imports *)
+  (match scope with
+   | Function_body fdef -> imp_visitor#visit_function_definition () fdef
+   | Top_level _ -> ());
   let local_imports =
     if Int.equal (Hashtbl.length local_imports) 0 then None
     else Some local_imports
@@ -350,9 +353,20 @@ let extract_calls ~(lang : Lang.t)
     memo_lookup_or_compute ~lang memo_tbl ~call_arity callee (fun () ->
         identify_callee ~func_lookup ~caller_parent_path ~call_arity callee)
   in
-  (* Lang-gated: off where nested lambdas need the enclosing scope. *)
+  (* Lang-gated: off where nested lambdas need the enclosing scope. The top
+     level never walks into a function. *)
   let skip_nested =
-    (Lang_config.get lang).Lang_config.skip_nested_in_extract_calls
+    match scope with
+    | Function_body _ ->
+      (Lang_config.get lang).Lang_config.skip_nested_in_extract_calls
+    | Top_level _ -> true
+  in
+  let fold_exprs (type acc) ~(skip_nested_fdefs : bool)
+      (f : acc -> G.expr -> acc) (init : acc) : acc =
+    match scope with
+    | Function_body fdef ->
+      Walker.fold_exprs_in_fdef ~skip_nested_fdefs f init fdef
+    | Top_level ast -> Walker.fold_exprs_in_program ~skip_nested_fdefs f init ast
   in
   let invoke_methods = (Lang_config.get lang).Lang_config.invoke_methods in
   let send_methods =
@@ -373,22 +387,32 @@ let extract_calls ~(lang : Lang.t)
   in
   (* [unresolved] with the call [call] of [written_callee], at the site the
      graph records for it *)
-  let record (written_callee : G.expr) (callee : G.expr) (call : G.expr)
+  let record ~(record_unresolved : class_binding_test option)
+      (written_callee : G.expr) (callee : G.expr) (call : G.expr)
       (unresolved : unresolved_call list) : unresolved_call list =
-    if record_unresolved then
+    match record_unresolved with
+    | Some (binds_class : class_binding_test)
+      when not (binds_class ~func_lookup ~caller_parent_path callee) ->
       add_unresolved (site_tok_of_member_callee ~lang callee call)
         written_callee unresolved
-    else unresolved
+    | Some _
+    | None -> unresolved
   in
-  let calls, callbacks, unresolved =
-    Walker.fold_exprs_in_fdef ~skip_nested_fdefs:skip_nested
-      (fun ((calls, callbacks, unresolved) as acc) e ->
+  let step ~(record_unresolved : class_binding_test option)
+      ((calls, callbacks, unresolved) as acc :
+        (fn_id * Tok.t) list
+        * (fn_id * Tok.t * IL.name option) list
+        * unresolved_call list) (e : G.expr) =
         match e.G.e with
         | G.Call ({ e = G.IdSpecial (G.Op _, _); _ }, _) -> acc
         | G.Call (written_callee, args) ->
           let callee = callee_with_member_identifier ~lang written_callee in
           let (_, args_list, _) = args in
-          let cbs = collect_callbacks e.G.e callee args in
+          let cbs =
+            match scope with
+            | Function_body _ -> collect_callbacks e.G.e callee args
+            | Top_level _ -> []
+          in
           let callbacks = cbs @ callbacks in
           (* Ruby/Crystal/Scala [f(args) do..end] parses as [Call(Call(f,args),[block])]; resolve the inner call. *)
           let call_callee, call_args_list, block_call =
@@ -404,7 +428,7 @@ let extract_calls ~(lang : Lang.t)
           let record (written_callee : G.expr) (callee : G.expr) (call : G.expr)
               (unresolved : unresolved_call list) : unresolved_call list =
             if block_call then unresolved
-            else record written_callee callee call unresolved
+            else record ~record_unresolved written_callee callee call unresolved
           in
           let call_callee, call_args_list =
             match named_by_send call_callee call_args_list with
@@ -475,11 +499,44 @@ let extract_calls ~(lang : Lang.t)
              in
              ((fn_id, tok) :: calls, callbacks, unresolved)
            | None -> acc)
-        | _ -> acc) ([], [], []) fdef
+        | _ -> acc
+  in
+  (* An unresolved call is recorded once, from the innermost function that
+     encloses it: where the calls are extracted through nested functions,
+     the unresolved calls are extracted again without them. *)
+  let calls, callbacks, unresolved =
+    fold_exprs ~skip_nested_fdefs:skip_nested
+      (step
+         ~record_unresolved:
+           (if skip_nested then record_unresolved else None))
+      ([], [], [])
+  in
+  let unresolved =
+    match record_unresolved with
+    | Some _ when not skip_nested ->
+      let _, _, unresolved =
+        fold_exprs ~skip_nested_fdefs:true (step ~record_unresolved) ([], [], [])
+      in
+      unresolved
+    | Some _
+    | None -> unresolved
   in
   { calls = calls |> dedup_fn_ids;
     callbacks = callbacks;
     unresolved }
+
+let extract_calls ~(lang : Lang.t)
+    ~(identify_callee : Callee_resolution.call_site_resolver)
+    ~(identify_callback : Callback_extraction.callback_site_resolver)
+    ~(resolve_construction : Callee_resolution.construction_resolver)
+    ~(resolve_invocation : Callee_resolution.invocation_resolver)
+    ~(func_lookup : Func_lookup.t)
+    ~(record_unresolved : class_binding_test option)
+    ?(caller_parent_path = [])
+    (fdef : G.function_definition) : fdef_edges =
+  extract_calls_in ~lang ~identify_callee ~identify_callback
+    ~resolve_construction ~resolve_invocation ~func_lookup ~record_unresolved
+    ~caller_parent_path (Function_body fdef)
 
 let extract_decorator_calls
     ~(identify_callee : Callee_resolution.call_site_resolver)
@@ -506,48 +563,24 @@ let extract_decorator_calls
   ) [] attrs
   |> dedup_fn_ids
 
+(* The calls outside every function, extracted as the calls of a function
+   body; the callbacks there are extracted by
+   [extract_toplevel_hof_callbacks]. *)
 let extract_toplevel_calls ~(lang : Lang.t)
     ~(identify_callee : Callee_resolution.call_site_resolver)
+    ~(identify_callback : Callback_extraction.callback_site_resolver)
+    ~(resolve_construction : Callee_resolution.construction_resolver)
+    ~(resolve_invocation : Callee_resolution.invocation_resolver)
     ~(func_lookup : Func_lookup.t)
-    ~(record_unresolved : bool)
+    ~(record_unresolved : class_binding_test option)
     (ast : G.program)
   : toplevel_edges =
-  (* Clear [local_imports]: not inherited at top level. *)
-  let func_lookup = Func_lookup.with_local_imports func_lookup None in
-  Log.debug (fun m -> m "CALL_EXTRACT: Starting extraction for top-level statements");
-  let memo_tbl : callee_memo = Hashtbl.create 64 in
-  let identify_callee_cached ~(call_arity : int) (callee : G.expr) : fn_id option =
-    memo_lookup_or_compute ~lang memo_tbl ~call_arity callee (fun () ->
-        identify_callee ~func_lookup ~caller_parent_path:[] ~call_arity callee)
+  let { calls; callbacks = _; unresolved } =
+    extract_calls_in ~lang ~identify_callee ~identify_callback
+      ~resolve_construction ~resolve_invocation ~func_lookup
+      ~record_unresolved ~caller_parent_path:[] (Top_level ast)
   in
-  let calls, unresolved =
-    Walker.fold_exprs_in_program ~skip_nested_fdefs:true
-      (fun ((calls, unresolved) as acc) e ->
-      match e.G.e with
-      | G.Call (written_callee, args) ->
-        let callee = callee_with_member_identifier ~lang written_callee in
-        let callee, args_list =
-          let _, args_list, _ = args in
-          match AST_generic_helpers.call_of_shell_command callee args_list with
-          | Some (command_callee, command_args) -> (command_callee, command_args)
-          | None -> (callee, args_list)
-        in
-        let call_arity = List.length args_list in
-        (match identify_callee_cached ~call_arity callee with
-         | Some fn_id ->
-           let tok = toplevel_site_tok_of_member_callee callee e in
-           Log.debug (fun m ->
-             m "CALL_EXTRACT: Found top-level call to %s" (show_fn_id fn_id));
-           ((fn_id, tok) :: calls, unresolved)
-         | None ->
-           if record_unresolved then
-             (calls,
-              add_unresolved (toplevel_site_tok_of_member_callee callee e)
-                written_callee unresolved)
-           else acc)
-      | _ -> acc) ([], []) ast
-  in
-  { toplevel_calls = dedup_fn_ids calls; toplevel_unresolved = unresolved }
+  { toplevel_calls = calls; toplevel_unresolved = unresolved }
 
 let extract_toplevel_hof_callbacks
     ~(lang : Lang.t)
@@ -568,7 +601,7 @@ let extract_toplevel_hof_callbacks
     | _ -> acc) [] ast
   |> dedup_fn_ids
 
-let build_call_graph ~(lang : Lang.t) (ast : G.program)
+let build_call_graph ~(lang : Lang.t) ~(file : Fpath.t) (ast : G.program)
     : Call_graph.G.t =
   let graph = Call_graph.G.create () in
   let skip_nested =
@@ -576,7 +609,7 @@ let build_call_graph ~(lang : Lang.t) (ast : G.program)
   in
 
   let top_level_node : node =
-    Function_id.of_il_name (top_level_name_of_ast ast)
+    Function_id.of_il_name (top_level_name_of_ast ~file ast)
   in
   Call_graph.G.add_vertex graph top_level_node;
 
@@ -652,7 +685,7 @@ let build_call_graph ~(lang : Lang.t) (ast : G.program)
               ~resolve_invocation:(fun ~caller_parent_path var_name ->
                 Option.map (fun (f : func_info) -> f.fn_id)
                   (find_func_in_scope funcs caller_parent_path var_name))
-              ~func_lookup ~record_unresolved:false
+              ~func_lookup ~record_unresolved:None
               ~caller_parent_path:fn_id fdef
           in
 
@@ -696,7 +729,16 @@ let build_call_graph ~(lang : Lang.t) (ast : G.program)
       ~identify_callee:
         (Callee_resolution.identify_callee ~lang ~all_funcs:funcs
            ~type_state:Type_state.empty)
-      ~func_lookup ~record_unresolved:false ast
+      ~identify_callback:
+        (fun ?func_lookup ?caller_parent_path ?scope ?arg:_ name ->
+          Callback_extraction.identify_callback ~all_funcs:funcs
+            ?func_lookup ?caller_parent_path ?scope name)
+      ~resolve_construction:(fun ~call_arity:_ ty ->
+        resolve_constructor_from_type ~lang ~all_funcs:funcs ty)
+      ~resolve_invocation:(fun ~caller_parent_path var_name ->
+        Option.map (fun (f : func_info) -> f.fn_id)
+          (find_func_in_scope funcs caller_parent_path var_name))
+      ~func_lookup ~record_unresolved:None ast
   in
   List.iter
     (fun (callee_fn_id, call_tok) ->
@@ -830,7 +872,8 @@ let build_call_graph ~(lang : Lang.t) (ast : G.program)
   graph
 
 (* Identify functions that contain byte ranges (from pattern matches) *)
-let find_functions_containing_ranges ~(lang : Lang.t) (ast : G.program)
+let find_functions_containing_ranges ~(lang : Lang.t) ~(file : Fpath.t)
+    (ast : G.program)
     (ranges : Range.t list) : Function_id.t list =
   (* Hash table to track ALL functions containing each range, along with function size *)
   (* The set is keyed by [compare_fn_id], which compares positions, so two
@@ -967,7 +1010,7 @@ let find_functions_containing_ranges ~(lang : Lang.t) (ast : G.program)
   List.fold_left (fun matching_funcs range ->
     let _, funcs_list = Hashtbl.find range_table range in
     if List.is_empty funcs_list then
-      let top_level_fn_id = [ None; Some (top_level_name_of_ast ast) ] in
+      let top_level_fn_id = [ None; Some (top_level_name_of_ast ~file ast) ] in
       if List.exists (Func_info.equal_fn_id top_level_fn_id) matching_funcs
       then matching_funcs
       else top_level_fn_id :: matching_funcs

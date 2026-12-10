@@ -1,0 +1,27 @@
+--- begin input files ---
+main.py
+pkg/__init__.py
+pkg/mod.py
+--- end input files ---
+id,kind,name,file,line,col,byte
+0,function,<top_level>,main.py,1,0,0
+1,function,<top_level>,pkg/__init__.py,1,0,0
+2,function,<top_level>,pkg/mod.py,1,0,0
+3,function,go,main.py,3,4,23
+4,method,run,pkg/mod.py,2,8,17
+5,class,pkg.mod.X,pkg/mod.py,1,6,6
+6,module,main,main.py,,,
+7,module,pkg,pkg/__init__.py,,,
+8,module,pkg.mod,pkg/mod.py,,,
+9,unresolved,Missing,,,,
+source,target,kind,file,line,col,byte
+3,4,call,main.py,4,8,37
+3,9,unresolved_call,main.py,5,4,47
+5,4,contains,,,,
+6,0,contains,,,,
+6,3,contains,,,,
+6,5,imports,main.py,1,0,0
+7,1,contains,,,,
+7,5,imports,pkg/__init__.py,1,0,0
+8,2,contains,,,,
+8,5,contains,,,,

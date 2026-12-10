@@ -62,6 +62,14 @@ val constructor_of_class :
   Names.Class_qn.t ->
   func_info list
 
+(* Whether [callee], a name or a dotted chain of names, binds a class of the
+   project in the scope of [caller_parent_path]. *)
+val callee_binds_project_class :
+  func_lookup:Func_lookup.t ->
+  caller_parent_path:IL.name option list ->
+  AST_generic.expr ->
+  bool
+
 val identify_callee_interfile :
   lang:Lang.t ->
   type_state:Type_state.t ->

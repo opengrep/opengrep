@@ -63,13 +63,18 @@ type ctx = {
   record_structure : bool;
 }
 
-(* The call edges of a file, [(callee, caller, call token)], and, empty
-   unless [record_structure], its unresolved calls and the range of the
-   body of each function of the file that is a vertex. *)
+(* The unresolved calls of a file, and each function of the file that is a
+   vertex with the definitions along its parent path, innermost first *)
+type file_structure = {
+  unresolved : unresolved_call list;
+  vertex_ancestors : (Function_id.t * Function_id.t list) list;
+}
+
+(* The call edges of a file, [(callee, caller, call token)], and its
+   structure, present when [record_structure]. *)
 type file_edges = {
   edges : (Function_id.t * Function_id.t * Tok.t) list;
-  unresolved : unresolved_call list;
-  function_bodies : (Function_id.t * Range.t) list;
+  structure : file_structure option;
 }
 
 (* Module-level bare-name value aliases ([f = sink] at module top level),

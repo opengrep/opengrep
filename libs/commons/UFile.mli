@@ -175,6 +175,15 @@ val entry : Fpath.t -> entry
    the file was written. Raises Unix.Unix_error as the system calls do. *)
 val write_single_entry : file:Fpath.t -> expected:entry -> string -> bool
 
+(* Writes the data to the output file [file]. A device or a named pipe, such
+   as /dev/null, is written by a plain open, neither truncated nor created; a
+   directory fails in that open, with the system's message, and so does an
+   entry that cannot be examined. Any other entry is written by
+   [write_single_entry]. Returns false for a symbolic link or a file with
+   other hard links, which is not written. Raises Unix.Unix_error and
+   Sys_error as the system calls do. *)
+val write_output_file : file:Fpath.t -> string -> bool
+
 (* Turn a file kind into a JSON string node and vice-versa *)
 val file_kind_to_yojson : Unix.file_kind -> Yojson.Safe.t
 val file_kind_of_yojson : Yojson.Safe.t -> (Unix.file_kind, string) result

@@ -10,6 +10,11 @@ val relative_to : project_root:Fpath.t -> Fpath.t -> Fpath.t
 (* Standalone-CLI conf: no size cap, ignores [.semgrepignore] but not [.gitignore]. *)
 val projidx_default_targeting_conf : Find_targets.conf
 
+(* Whether an --include or --exclude [selection] is a path under the
+   project root [project_root_abs], an absolute path, once symbolic links are
+   resolved. *)
+val selection_under_root : project_root_abs:Fpath.t -> string -> bool
+
 val discover_files :
   targeting_conf : Find_targets.conf ->
   lang : Lang.t ->

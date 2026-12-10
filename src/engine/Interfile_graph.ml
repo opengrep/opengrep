@@ -99,36 +99,16 @@ let text_of (any : AST_generic.any) : string =
   |> List.sort_uniq Tok.compare_pos
   |> List.map Tok.content_of_tok |> String.concat ""
 
-(* The byte offset of the identifier of [definition] *)
-let definition_offset (definition : Function_id.t) : int option =
-  match Tok.loc_of_tok (Function_id.tok definition) with
-  | Ok (loc : Tok.location) -> Some loc.pos.bytepos
-  | Error _ -> None
-
 let compare_call_sites (u1 : GE.unresolved_call) (u2 : GE.unresolved_call) :
     int =
   match Pos.compare u1.call_site u2.call_site with
   | 0 -> String.compare u1.callee u2.callee
   | by_site -> by_site
 
-(* The calls of [calls] at a token of the source, each once, in its
-   innermost caller. A call in an anonymous function without a vertex of its
-   own is extracted with that function and, where nested functions are not
-   skipped, again with the enclosing function, both times with the
-   enclosing function as caller; where nested functions are not skipped, a
-   call in a nested function or a lambda with a vertex is extracted with it
-   and again with each enclosing function. The callers of one call enclose
-   each other, so the innermost is the one whose identifier comes last. *)
+(* The calls of [calls] at a token of the source; the index records each
+   unresolved call once, from its innermost caller. *)
 let unresolved_calls (calls : PI.Types.unresolved_call list) :
     GE.unresolved_call list =
-  let innermost_first (u1 : GE.unresolved_call) (u2 : GE.unresolved_call) :
-      int =
-    match compare_call_sites u1 u2 with
-    | 0 ->
-      Option.compare Int.compare (definition_offset u2.caller)
-        (definition_offset u1.caller)
-    | by_site -> by_site
-  in
   List.filter_map
     (fun (u : PI.Types.unresolved_call) ->
       Option.map
@@ -138,70 +118,7 @@ let unresolved_calls (calls : PI.Types.unresolved_call list) :
               text_of (AST_generic.E u.uc_call.Graph_from_AST.callee) })
         (Call_graph.pos_of_tok u.uc_call.Graph_from_AST.site))
     calls
-  |> List.sort innermost_first
-  |> List.fold_left
-       (fun (kept : GE.unresolved_call list) (u : GE.unresolved_call) ->
-         match kept with
-         | (previous : GE.unresolved_call) :: _
-           when Int.equal (compare_call_sites previous u) 0 ->
-           kept
-         | _ -> u :: kept)
-       []
-  |> List.rev
-
-(* In a sweep of a file in offset order, the start of the body of a function
-   or the identifier of a definition. *)
-type event =
-  | Body_start of Function_id.t * Range.t
-  | Definition_at of Function_id.t * int
-
-let event_offset (event : event) : int =
-  match event with
-  | Body_start (_, (body : Range.t)) -> body.start
-  | Definition_at (_, (offset : int)) -> offset
-
-(* at one offset, a body opens before a definition there is read *)
-let compare_events (e1 : event) (e2 : event) : int =
-  let rank (event : event) : int =
-    match event with
-    | Body_start _ -> 0
-    | Definition_at _ -> 1
-  in
-  match Int.compare (event_offset e1) (event_offset e2) with
-  | 0 -> Int.compare (rank e1) (rank e2)
-  | by_offset -> by_offset
-
-(* Each definition of [events], all of one file, with the function whose
-   body most closely encloses its identifier. Bodies nest or are disjoint,
-   so in offset order the bodies that enclose an offset are a stack. *)
-let enclosing_functions (events : event list) :
-    (Function_id.t * Function_id.t) list =
-  let rec open_at (offset : int) (stack : (Function_id.t * Range.t) list) :
-      (Function_id.t * Range.t) list =
-    match stack with
-    | (_, (body : Range.t)) :: rest when body.end_ < offset ->
-      open_at offset rest
-    | _ -> stack
-  in
-  List.sort compare_events events
-  |> List.fold_left
-       (fun ((stack, found) :
-              (Function_id.t * Range.t) list
-              * (Function_id.t * Function_id.t) list) (event : event) ->
-         let stack = open_at (event_offset event) stack in
-         match event with
-         | Body_start (function_id, body) -> ((function_id, body) :: stack, found)
-         | Definition_at (definition, _) -> (
-           match
-             List.find_opt
-               (fun ((function_id, _) : Function_id.t * Range.t) ->
-                 not (Function_id.equal function_id definition))
-               stack
-           with
-           | Some (function_id, _) -> (stack, (definition, function_id) :: found)
-           | None -> (stack, found)))
-       ([], [])
-  |> snd
+  |> List.sort compare_call_sites
 
 (* the values of [bindings] at each key *)
 let multimap_of (bindings : (string * 'a) list) : 'a list String_map.t =
@@ -212,6 +129,8 @@ let multimap_of (bindings : (string * 'a) list) : 'a list String_map.t =
           Some (value :: Option.value ~default:[] values))
         map)
     String_map.empty bindings
+
+module Class_qn_map = Map.Make (Names.Class_qn)
 
 let found_at (map : 'a list String_map.t) (key : string) : 'a list =
   Option.value ~default:[] (String_map.find_opt key map)
@@ -320,21 +239,28 @@ let load_interfile_structure (caps : < Cap.fork >) ~(ncores : int)
            (Names.Module_qn.to_string fi.fi_module_path, fi.fi_file))
          st.files)
   in
+  let classes_by_class_qn : Function_id.t list Class_qn_map.t =
+    List.fold_left
+      (fun (map : Function_id.t list Class_qn_map.t)
+           (ci : PI.Types.class_info) ->
+        Class_qn_map.update ci.ci_qn
+          (fun (ids : Function_id.t list option) ->
+            Some (ci.ci_id :: Option.value ~default:[] ids))
+          map)
+      Class_qn_map.empty st.classes
+  in
   (* The class that defines [entry]: its enclosing class, or, for a method
-     declared outside its class body (Go), its receiver type, which the
-     language declares in the package of the method, so that its qualified
-     name is the qualifier of the method's. *)
+     declared outside its class body (Go), the class of its receiver type, by
+     the qualified name the index gives it. *)
   let class_of (entry : PI.Types.entry) : Function_id.t option =
-    match (entry.defining_class_id, entry.kind) with
+    match (entry.defining_class_id, entry.owner_class_qn) with
     | Some (class_id : Function_id.t), _ -> Some class_id
-    | None, PI.Types.K_method -> (
-      match Names.Def_qn.split_last entry.qn with
-      | Some ((owner : Names.Def_qn.t), _) -> (
-        match found_at classes_by_qn (Names.Def_qn.to_string owner) with
-        | [ (class_id : Function_id.t) ] -> Some class_id
-        | [] | _ :: _ :: _ -> None)
+    | None, Some (owner : Names.Class_qn.t) -> (
+      match Class_qn_map.find_opt owner classes_by_class_qn with
+      | Some [ (class_id : Function_id.t) ] -> Some class_id
+      | Some ([] | _ :: _ :: _)
       | None -> None)
-    | None, (K_function | K_class | K_companion) -> None
+    | None, None -> None
   in
   let class_by_definition : Function_id.t Function_tbl.t =
     List.filter_map
@@ -367,42 +293,29 @@ let load_interfile_structure (caps : < Cap.fork >) ~(ncores : int)
     | GE.Module_node _
     | GE.External_node _ -> None
   in
-  (* A definition outside a class body is in the function whose body most
-     closely encloses its identifier, found by a sweep of each file. *)
+  (* A function outside a class body is in the innermost function of its
+     parent path that is a vertex; a class, in the function the index records
+     for it. *)
   let function_by_definition : Function_id.t Function_tbl.t =
-    let events_by_file : event list Fpath.Map.t =
-      List.filter_map
-        (fun ((function_id, body) : Function_id.t * Range.t) ->
-          Option.map
-            (fun (file : Fpath.t) -> (file, Body_start (function_id, body)))
-            (Function_id.file_of function_id))
-        st.function_bodies
-      @ List.filter_map
-          (fun (definition : GE.node_ref) ->
-            match id_of_definition definition with
-            | Some (id : Function_id.t)
-              when not (Function_tbl.mem class_by_definition id) -> (
-              match (Function_id.file_of id, definition_offset id) with
-              | Some (file : Fpath.t), Some (offset : int) ->
-                Some (file, Definition_at (id, offset))
-              | _ -> None)
-            | Some _
-            | None -> None)
-          definitions
-      |> List.fold_left
-           (fun (map : event list Fpath.Map.t)
-                ((file, event) : Fpath.t * event) ->
-             Fpath.Map.update file
-               (fun (events : event list option) ->
-                 Some (event :: Option.value ~default:[] events))
-               map)
-           Fpath.Map.empty
-    in
-    Fpath.Map.fold
-      (fun (_ : Fpath.t) (events : event list)
-           (found : (Function_id.t * Function_id.t) list) ->
-        enclosing_functions events @ found)
-      events_by_file []
+    let vertex_set = GE.Function_set.of_list vertices in
+    let is_vertex (id : Function_id.t) : bool = GE.Function_set.mem id vertex_set in
+    List.filter_map
+      (fun ((vertex, ancestors) : Function_id.t * Function_id.t list) ->
+        Option.map
+          (fun (parent : Function_id.t) -> (vertex, parent))
+          (List.find_opt
+             (fun (ancestor : Function_id.t) ->
+               is_vertex ancestor && not (Function_id.equal ancestor vertex))
+             ancestors))
+      st.file_structure.vertex_ancestors
+    @ List.filter_map
+        (fun (ci : PI.Types.class_info) ->
+          match ci.ci_enclosing_function with
+          | Some (parent : Function_id.t) when is_vertex parent ->
+            Some (ci.ci_id, parent)
+          | Some _
+          | None -> None)
+        st.classes
     |> List.to_seq |> Function_tbl.of_seq
   in
   let container_of (id : Function_id.t) : GE.node_ref option =
@@ -570,6 +483,6 @@ let load_interfile_structure (caps : < Cap.fork >) ~(ncores : int)
       inherits;
       superclass_constraints;
       imports;
-      unresolved = unresolved_calls st.unresolved;
+      unresolved = unresolved_calls st.file_structure.unresolved;
     },
     st.failures )

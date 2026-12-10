@@ -79,10 +79,14 @@ type ctx = {
   record_structure : bool;
 }
 
+type file_structure = {
+  unresolved : unresolved_call list;
+  vertex_ancestors : (Function_id.t * Function_id.t list) list;
+}
+
 type file_edges = {
   edges : (Function_id.t * Function_id.t * Tok.t) list;
-  unresolved : unresolved_call list;
-  function_bodies : (Function_id.t * Range.t) list;
+  structure : file_structure option;
 }
 
 (* Module-level bare-name value aliases ([f = sink] / [const f = sink] at
@@ -661,10 +665,16 @@ let edges_for_file (ctx : ctx) (fi : file_info) : file_edges =
          from the class it sees *)
       stamp_var_types ~type_state:file_type_state ~slice_element_of_field
         fi.fi_ast);
-    let per_fdef_edges, per_fdef_unresolved, function_bodies =
+    (* the unresolved calls are recorded with the structure *)
+    let binds_class : FA.class_binding_test option =
+      if record_structure then
+        Some Callee_resolution.callee_binds_project_class
+      else None
+    in
+    let per_fdef_edges, per_fdef_unresolved, vertex_ancestors =
       staged "extract calls" @@ fun () ->
       Visit_function_defs.fold_with_parent_path ~lang
-        (fun ((edges, unresolved, function_bodies) as acc) opt_ent parent_path
+        (fun ((edges, unresolved, vertex_ancestors) as acc) opt_ent parent_path
              fdef ->
         (* A skipped anon attributes calls to its enclosing named ancestor, else the file's [<top_level>] node. *)
         let caller_kind =
@@ -767,22 +777,30 @@ let edges_for_file (ctx : ctx) (fi : file_info) : file_edges =
                    ~func_lookup ~caller_parent_path:fn_id)
               ~resolve_invocation:
                 (invocation_resolver ~func_lookup)
-              ~func_lookup ~record_unresolved:record_structure
+              ~func_lookup ~record_unresolved:binds_class
               ~caller_parent_path:fn_id fdef
           in
           (* a skipped anonymous function is not a vertex: its caller is the
              enclosing function *)
-          let function_bodies =
+          (* the definitions along the parent path of a vertex, innermost
+             first *)
+          let vertex_ancestors =
             match caller_node_opt with
             | Some (vertex : Function_id.t)
-              when record_structure && not (skip_anon opt_ent) -> (
-              match AST_generic_helpers.range_of_any_opt (G.S body_stmt) with
-              | Some ((first : Tok.location), (last : Tok.location)) ->
-                (vertex, Range.range_of_token_locations first last)
-                :: function_bodies
-              | None -> function_bodies)
+              when record_structure && not (skip_anon opt_ent) ->
+              let ancestors =
+                List.fold_left
+                  (fun ((prefixes, prefix) : FA.fn_id list * FA.fn_id)
+                       (name : IL.name option) ->
+                    let prefix = prefix @ [ name ] in
+                    (prefix :: prefixes, prefix))
+                  ([], []) parent_path
+                |> fst
+                |> List.filter_map FA.fn_id_to_node
+              in
+              (vertex, ancestors) :: vertex_ancestors
             | Some _
-            | None -> function_bodies
+            | None -> vertex_ancestors
           in
           let unresolved =
             match caller_node_opt with
@@ -809,7 +827,7 @@ let edges_for_file (ctx : ctx) (fi : file_info) : file_edges =
           let edges =
             match opt_ent with
             | None -> edges
-            | Some ent when ent.G.attrs = [] -> edges
+            | Some ent when List.is_empty ent.G.attrs -> edges
             | Some ent ->
               let dec_calls =
                 FA.extract_decorator_calls
@@ -824,7 +842,7 @@ let edges_for_file (ctx : ctx) (fi : file_info) : file_edges =
                   ~is_toplevel_lambda ~callee ~call_tok @ edges
               ) edges dec_calls
           in
-          (edges, unresolved, function_bodies))
+          (edges, unresolved, vertex_ancestors))
       ([], [], []) fi.fi_ast
     in
     let { FA.toplevel_calls; toplevel_unresolved } =
@@ -832,7 +850,14 @@ let edges_for_file (ctx : ctx) (fi : file_info) : file_edges =
         ~identify_callee:
           (Callee_resolution.identify_callee_interfile ~lang
                    ~type_state:file_type_state)
-        ~func_lookup ~record_unresolved:record_structure
+        ~identify_callback:
+          (Callback_extraction.identify_callback_interfile ~lang
+             ~type_state:file_type_state)
+        ~resolve_construction:
+          (construction_resolver ~lang ~type_state:file_type_state
+             ~func_lookup ~caller_parent_path:[])
+        ~resolve_invocation:(invocation_resolver ~func_lookup)
+        ~func_lookup ~record_unresolved:binds_class
         fi.fi_ast
     in
     let toplevel_call_edges =
@@ -879,9 +904,15 @@ let edges_for_file (ctx : ctx) (fi : file_info) : file_edges =
       ) [] toplevel_callbacks
     in
     { edges = per_fdef_edges @ toplevel_call_edges @ toplevel_callback_edges;
-      unresolved =
-        List.fold_left
-          (fun (unresolved : unresolved_call list) (call : FA.unresolved_call) ->
-            { uc_caller = top_level_node; uc_call = call } :: unresolved)
-          per_fdef_unresolved toplevel_unresolved;
-      function_bodies }
+      structure =
+        (if record_structure then
+           Some
+             { unresolved =
+                 List.fold_left
+                   (fun (unresolved : unresolved_call list)
+                        (call : FA.unresolved_call) ->
+                     { uc_caller = top_level_node; uc_call = call }
+                     :: unresolved)
+                   per_fdef_unresolved toplevel_unresolved;
+               vertex_ancestors }
+         else None) }

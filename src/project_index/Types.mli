@@ -12,6 +12,9 @@ type entry = {
   file : Fpath.t;
   range : Range.t option;
   defining_class_id : Function_id.t option;
+  (* the class of a method declared outside its class body, a Go receiver
+     type, by its qualified name *)
+  owner_class_qn : Names.Class_qn.t option;
   entity : G.entity option;
 }
 
@@ -61,6 +64,8 @@ type class_info = {
   ci_singleton_exposure : Index_lang_rules.singleton_exposure;
   ci_imports : import list;
   ci_decorator_names : string list;
+  (* the innermost function whose body holds the class *)
+  ci_enclosing_function : Function_id.t option;
   ci_entity : G.entity option;
 }
 

@@ -86,6 +86,7 @@ val check_class_inits_prebuilt :
 
 val build_top_level_cfg :
   Lang.t ->
+  file:Fpath.t ->
   taint_liveness:bool ->
   AST_generic.program ->
   IL.name * IL.fun_cfg

@@ -299,6 +299,22 @@ let test_dump_intrafile_graph_dot_path (caps : caps) : Testo.t =
       in
       Exit_code.Check.ok exit_code)
 
+(* In DOT, a backslash in a path is written as is in [file], which Graphviz
+   reads without escapes. *)
+let test_dump_intrafile_graph_dot_backslash (caps : caps) : Testo.t =
+  t ~checked_output:(Testo.stdout ()) __FUNCTION__ (fun () ->
+      let files =
+        [ F.File ("a\\b.py", "def g():\n    return 0\n\ndef f():\n    return g()\n") ]
+      in
+      let exit_code =
+        Testutil_files.with_tempfiles ~chdir:true ~verbose:true files
+          (fun (_cwd : Fpath.t) ->
+            Show_subcommand.main caps
+              [| "opengrep-show"; "dump-intrafile-graph"; "a\\b.py";
+                 "--format"; "dot" |])
+      in
+      Exit_code.Check.ok exit_code)
+
 (* The [tables] of the interfile export of the project [files], as CSV *)
 let interfile_project_tables (caps : caps) (lang : string) (files : F.t list)
     (tables : string list) : unit =
@@ -376,7 +392,7 @@ let test_unresolved_call_in_lambda (caps : caps) : Testo.t =
         [ "nodes.csv"; "edges.csv" ])
 
 (* A resolved call in a Python lambda bound to a variable is not an
-   unresolved call. *)
+   unresolved call, and has an edge from the lambda only. *)
 let test_resolved_call_in_lambda (caps : caps) : Testo.t =
   t ~checked_output:(Testo.stdout ()) __FUNCTION__ (fun () ->
       interfile_tables caps "python" "a.py"
@@ -506,7 +522,7 @@ let test_error_unwritable_output (caps : caps) : Testo.t =
   test_error caps __FUNCTION__
     [| "opengrep-show"; "dump-intrafile-graph"; "a.py"; "--format"; "dot";
        "--output"; "missing/graph.dot" |]
-    "cannot write the graph: the directory of missing/graph.dot does not exist"
+    "cannot write the graph: missing/graph.dot: No such file or directory"
 
 let test_error_output_without_format (caps : caps) : Testo.t =
   test_error caps __FUNCTION__
@@ -558,7 +574,7 @@ let test_error_output_is_directory (caps : caps) : Testo.t =
             failwith "opengrep show should fail"
           with
           | Error.Semgrep_error (msg, None)
-            when String.equal msg "cannot write the graph: out is a directory" ->
+            when String.equal msg "cannot write the graph: out: Is a directory" ->
               ()))
 
 (* The dot export of [a.py] written to [output], in a directory that also
@@ -577,22 +593,40 @@ let write_dot_export (caps : caps) (files : F.t list) (output : string)
       Exit_code.Check.ok exit_code;
       check ())
 
-(* An output path that is a symbolic link is replaced by the export; the
-   file the link points to is left as it was. *)
+(* The dot export of [a.py] to [output], in a directory that also holds
+   [files], fails with the message of an output that is a link, and leaves
+   [target.txt] as it was. *)
+let refused_dot_export (caps : caps) (files : F.t list) (output : string)
+    (prepare : unit -> unit) : unit =
+  Testutil_files.with_tempfiles ~chdir:true ~verbose:true
+    (F.File ("a.py", "def f():\n    return 0\n")
+    :: F.File ("target.txt", "kept") :: files)
+    (fun (_cwd : Fpath.t) ->
+      prepare ();
+      (try
+         let _exit =
+           Show_subcommand.main caps
+             [| "opengrep-show"; "dump-intrafile-graph"; "a.py"; "--format";
+                "dot"; "--output"; output |]
+         in
+         failwith "opengrep show should fail"
+       with
+      | Error.Semgrep_error (msg, None)
+        when String.equal msg
+               (Printf.sprintf
+                  "cannot write the graph: %s is a symbolic link or has other \
+                   hard links"
+                  output) ->
+          ());
+      if not (String.equal (UFile.read_file (Fpath.v "target.txt")) "kept")
+      then failwith "the file was written through the link")
+
+(* An output path that is a symbolic link is refused, as scan refuses it. *)
 let test_output_symlink_not_followed (caps : caps) : Testo.t =
   t __FUNCTION__ (fun () ->
-      write_dot_export caps
-        [ F.File ("target.txt", "kept"); F.Symlink ("out.dot", "target.txt") ]
-        "out.dot" Fun.id
-        (fun () ->
-          if not (String.equal (UFile.read_file (Fpath.v "target.txt")) "kept")
-          then failwith "the target of the link was written";
-          match (Unix.lstat "out.dot").Unix.st_kind with
-          | Unix.S_REG -> ()
-          | _ -> failwith "the output is not a regular file"))
+      refused_dot_export caps [ F.Symlink ("out.dot", "target.txt") ] "out.dot"
+        Fun.id)
 
-(* An output path that is a hard link is replaced by the export; the other
-   name of the file keeps its contents. *)
 (* The export has the mode the umask gives a new file. *)
 let test_output_mode_follows_umask (caps : caps) : Testo.t =
   t __FUNCTION__ (fun () ->
@@ -610,15 +644,16 @@ let test_output_mode_follows_umask (caps : caps) : Testo.t =
                          mode expected))))
         [ (0o022, 0o644); (0o077, 0o600) ])
 
+(* An output path that is a hard link is refused; the other name of the
+   file keeps its contents. *)
 let test_output_hard_link_not_written (caps : caps) : Testo.t =
   t __FUNCTION__ (fun () ->
-      write_dot_export caps [ F.File ("target.txt", "kept") ] "out.dot"
-        (fun () -> Unix.link "target.txt" "out.dot")
-        (fun () ->
-          if not (String.equal (UFile.read_file (Fpath.v "target.txt")) "kept")
-          then failwith "the other name of the file was written"))
+      refused_dot_export caps [] "out.dot" (fun () ->
+          Unix.link "target.txt" "out.dot"))
 
-let test_error_csv_symlinked_directory (caps : caps) : Testo.t =
+(* A csv output directory reached through a symbolic link receives the
+   tables. *)
+let test_csv_symlinked_directory (caps : caps) : Testo.t =
   t __FUNCTION__ (fun () ->
       let files =
         [ F.File ("a.py", "def f():\n    return 0\n"); F.Dir ("real", []);
@@ -626,27 +661,28 @@ let test_error_csv_symlinked_directory (caps : caps) : Testo.t =
       in
       Testutil_files.with_tempfiles ~chdir:true ~verbose:true files
         (fun (_cwd : Fpath.t) ->
-          try
-            let _exit =
-              Show_subcommand.main caps
-                [| "opengrep-show"; "dump-intrafile-graph"; "a.py"; "--format";
-                   "csv"; "--output"; "out" |]
-            in
-            failwith "opengrep show should fail"
-          with
-          | Error.Semgrep_error (msg, None)
-            when String.equal msg
-                   "the csv format writes nodes.csv and edges.csv: give an \
-                    existing directory, not a symbolic link, with --output" ->
-              ()))
+          let exit_code =
+            Show_subcommand.main caps
+              [| "opengrep-show"; "dump-intrafile-graph"; "a.py"; "--format";
+                 "csv"; "--output"; "out" |]
+          in
+          Exit_code.Check.ok exit_code;
+          if
+            not
+              (Sys.file_exists "real/nodes.csv"
+              && Sys.file_exists "real/edges.csv")
+          then failwith "the tables are not in the directory the link points to"))
 
-let test_error_output_under_symlinked_directory (caps : caps) : Testo.t =
-  test_error_with_files caps __FUNCTION__
-    [ F.Dir ("real", []); F.Symlink ("linked", "real") ]
-    [| "opengrep-show"; "dump-intrafile-graph"; "a.py"; "--format"; "dot";
-       "--output"; "linked/graph.dot" |]
-    "cannot write the graph: the directory of linked/graph.dot is a symbolic \
-     link; give the directory it points to"
+(* An output file in a directory reached through a symbolic link is
+   written. *)
+let test_output_under_symlinked_directory (caps : caps) : Testo.t =
+  t __FUNCTION__ (fun () ->
+      write_dot_export caps
+        [ F.Dir ("real", []); F.Symlink ("linked", "real") ]
+        "linked/graph.dot" Fun.id
+        (fun () ->
+          if not (Sys.file_exists "real/graph.dot") then
+            failwith "the export is not in the directory the link points to"))
 
 let test_error_include_outside_root (caps : caps) : Testo.t =
   test_error_with_files caps __FUNCTION__
@@ -707,14 +743,20 @@ let test_unresolved_block_call (caps : caps) : Testo.t =
         "def f\n  missing(1) do |x|\n    x\n  end\nend\n"
         [ "nodes.csv"; "edges.csv" ])
 
+(* Outside every function too. *)
+let test_unresolved_top_level_block_call (caps : caps) : Testo.t =
+  t ~checked_output:(Testo.stdout ()) __FUNCTION__ (fun () ->
+      interfile_tables caps "ruby" "a.rb" "missing(1) do |x|\n  x\nend\n"
+        [ "nodes.csv"; "edges.csv" ])
+
 let test_error_graph_option_elsewhere (caps : caps) : Testo.t =
   test_error caps __FUNCTION__
     [| "opengrep-show"; "dump-ast"; "a.py"; "--output"; "out" |]
     "--format, --output, --include and --exclude apply to \
      dump-intrafile-graph and dump-interfile-graph only"
 
-(* In csv, a text field that a spreadsheet would read as a formula is
-   written after a single quote. *)
+(* A csv field carries the value the other formats carry, also when it
+   starts with a character that a spreadsheet reads as a formula. *)
 let test_csv_formula_field (caps : caps) : Testo.t =
   t ~checked_output:(Testo.stdout ()) __FUNCTION__ (fun () ->
       interfile_nodes caps "python" "=a.py" "def f():\n    return 0\n")
@@ -727,6 +769,26 @@ let test_inherits_reopened_class (caps : caps) : Testo.t =
         [ F.File ("a.rb", "class A\n  def x\n  end\nend\n");
           F.File ("b.rb", "class A\n  def y\n  end\nend\n");
           F.File ("c.rb", "class C < A\nend\n") ]
+        [ "nodes.csv"; "edges.csv" ])
+
+(* A call of an imported project class without an explicit constructor is
+   not an unresolved call; a call of an unknown name is. *)
+let test_class_without_constructor (caps : caps) : Testo.t =
+  t ~checked_output:(Testo.stdout ()) __FUNCTION__ (fun () ->
+      interfile_project_tables caps "python"
+        [ F.Dir
+            ("pkg",
+             [ F.File ("__init__.py", "from .mod import X\n");
+               F.File ("mod.py", "class X:\n    def run(self):\n        return 0\n") ]);
+          F.File ("main.py", "from pkg import X\n\ndef go():\n    X().run()\n    Missing()\n") ]
+        [ "nodes.csv"; "edges.csv" ])
+
+(* Each file without a token, empty or comments only, has its own
+   [<top_level>] node, at the start of the file. *)
+let test_top_level_of_tokenless_files (caps : caps) : Testo.t =
+  t ~checked_output:(Testo.stdout ()) __FUNCTION__ (fun () ->
+      interfile_project_tables caps "python"
+        [ F.File ("a.py", ""); F.File ("b.py", "# a comment\n") ]
         [ "nodes.csv"; "edges.csv" ])
 
 (* A C1 control character in a path is written as U+FFFD. *)
@@ -776,6 +838,15 @@ let test_interfile_exclude (caps : caps) : Testo.t =
   t ~checked_output:(Testo.stdout ()) __FUNCTION__ (fun () ->
       vendored_project_nodes caps [ "--exclude"; "vendor" ])
 
+(* An --exclude written [./vendor] or [vendor/] selects [vendor]. *)
+let test_interfile_exclude_dot_slash (caps : caps) : Testo.t =
+  t ~checked_output:(Testo.stdout ()) __FUNCTION__ (fun () ->
+      vendored_project_nodes caps [ "--exclude"; "./vendor" ])
+
+let test_interfile_exclude_trailing_slash (caps : caps) : Testo.t =
+  t ~checked_output:(Testo.stdout ()) __FUNCTION__ (fun () ->
+      vendored_project_nodes caps [ "--exclude"; "vendor/" ])
+
 (* Without --exclude, the graph holds every file. *)
 let test_interfile_no_exclude (caps : caps) : Testo.t =
   t ~checked_output:(Testo.stdout ()) __FUNCTION__ (fun () ->
@@ -803,6 +874,7 @@ let tests (caps : caps) =
       test_dump_interfile_graph_structure caps;
       test_dump_intrafile_graph_no_site caps;
       test_dump_intrafile_graph_dot_path caps;
+      test_dump_intrafile_graph_dot_backslash caps;
       test_unresolved_super_call caps;
       test_resolved_super_call caps;
       test_resolved_ruby_new caps;
@@ -821,15 +893,17 @@ let tests (caps : caps) =
       test_error_output_without_format caps;
       test_error_intrafile_exclude caps;
       test_interfile_exclude caps;
+      test_interfile_exclude_dot_slash caps;
+      test_interfile_exclude_trailing_slash caps;
       test_interfile_no_exclude caps;
       test_error_output_is_directory caps;
       test_output_symlink_not_followed caps;
       test_output_hard_link_not_written caps;
       test_output_mode_follows_umask caps;
-      test_error_csv_symlinked_directory caps;
+      test_csv_symlinked_directory caps;
       test_export_control_character caps;
       test_export_c1_character caps;
-      test_error_output_under_symlinked_directory caps;
+      test_output_under_symlinked_directory caps;
       test_error_graph_option_elsewhere caps;
       test_error_include_outside_root caps;
       test_unresolved_call_in_anonymous_lambda caps;
@@ -840,9 +914,12 @@ let tests (caps : caps) =
       test_inherits_import_order caps;
       test_error_include_symlink_outside_root caps;
       test_unresolved_block_call caps;
+      test_unresolved_top_level_block_call caps;
       test_csv_pair_not_mixed caps;
       test_csv_formula_field caps;
       test_inherits_reopened_class caps;
+      test_top_level_of_tokenless_files caps;
+      test_class_without_constructor caps;
       test_interfile_symlinked_root caps;
       test_dump_intrafile_graph_default caps;
       (* TODO? engine_path and command_for_core *)

@@ -253,8 +253,8 @@ let build_project_call_graph (caps : < Cap.fork >)
     ~(go_packages : Scope_go.package_index)
     ~(record_structure : bool)
     (file_infos : file_info list)
-    : Call_graph.G.t * class_fun_info list * unresolved_call list
-      * (Function_id.t * Range.t) list * Core_error.t list =
+    : Call_graph.G.t * class_fun_info list * Pipeline.file_structure option
+      * Core_error.t list =
   let skip_anon (opt_ent : G.entity option) =
     not cfg.Index_lang_rules.include_anonymous_funcs && Option.is_none opt_ent
   in
@@ -916,7 +916,7 @@ let build_project_call_graph (caps : < Cap.fork >)
     let key = Fpath.to_string fi.fi_file in
     if not (Hashtbl.mem top_level_nodes key) then begin
       let node =
-        Function_id.of_il_name (FA.top_level_name_of_ast fi.fi_ast)
+        Function_id.of_il_name (FA.top_level_name_of_ast ~file:fi.fi_file fi.fi_ast)
       in
       Hashtbl.replace top_level_nodes key node;
       Call_graph.G.add_vertex graph node
@@ -985,17 +985,22 @@ let build_project_call_graph (caps : < Cap.fork >)
          | Error _ -> n)
       0 per_file_edges
   in
-  let unresolved : unresolved_call list =
-    List.concat_map (function
-      | Ok ({ unresolved; _ } : Pipeline.file_edges) -> unresolved
-      | Error _ -> [])
-      per_file_edges
-  in
-  let function_bodies : (Function_id.t * Range.t) list =
-    List.concat_map (function
-      | Ok ({ function_bodies; _ } : Pipeline.file_edges) -> function_bodies
-      | Error _ -> [])
-      per_file_edges
+  let structure : Pipeline.file_structure option =
+    if record_structure then
+      let recorded : Pipeline.file_structure list =
+        List.filter_map (function
+          | Ok ({ structure; _ } : Pipeline.file_edges) -> structure
+          | Error _ -> None)
+          per_file_edges
+      in
+      Some
+        { unresolved =
+            List.concat_map
+              (fun (s : Pipeline.file_structure) -> s.unresolved) recorded;
+          vertex_ancestors =
+            List.concat_map
+              (fun (s : Pipeline.file_structure) -> s.vertex_ancestors) recorded }
+    else None
   in
   let phase2_failures =
     timed (Printf.sprintf "call graph: add call edges (%d emitted)" n_emitted)
@@ -1128,7 +1133,7 @@ let build_project_call_graph (caps : < Cap.fork >)
       m "[interfile timing] project index: call graph: edge merge (add edges, \
          dispatch/override/overload): %.2fs"
         (Unix.gettimeofday () -. t_merge_start));
-  (graph, inherited_by_class, unresolved, function_bodies,
+  (graph, inherited_by_class, structure,
    phase1_failures @ phase2_failures)
 
 let project_root_abs_of (project_root : Fpath.t) : Fpath.t =
@@ -1136,8 +1141,7 @@ let project_root_abs_of (project_root : Fpath.t) : Fpath.t =
 
 (* One run of the index: [scanned] and [skipped] count the files parsed and
    the files that failed to parse; [skipped_tokens] holds the skipped tokens
-   of each partially parsed file; [unresolved] and [function_bodies] are
-   empty unless the run records the structure of the project. *)
+   of each partially parsed file. *)
 type index_run = {
   entries : entry list;
   graph : Call_graph.G.t;
@@ -1148,8 +1152,8 @@ type index_run = {
   failures : Core_error.t list;
   classes : class_info list;
   reexport_map : (Names.Module_qn.t, Names.Module_qn.t) Hashtbl.t;
-  unresolved : unresolved_call list;
-  function_bodies : (Function_id.t * Range.t) list;
+  (* present when the run records the structure *)
+  structure : Pipeline.file_structure option;
 }
 
 let run_pipeline (caps : < Cap.fork >)
@@ -1297,7 +1301,7 @@ let run_pipeline (caps : < Cap.fork >)
   Log.debug (fun m -> m "Wrapper synthesis: %d dunders emitted"
     (List.length synth_from_wrappers));
   let entries_pre_mro = all_entries @ synth_from_wrappers in
-  let graph, inherited_by_class, unresolved, function_bodies, worker_failures =
+  let graph, inherited_by_class, structure, worker_failures =
     timed "call graph (edges + fixpoint)" @@ fun () ->
     build_project_call_graph caps ~cfg ~lang ~ncores ~entries:entries_pre_mro
       ~class_infos:all_classes ~reexport_map ~go_packages ~record_structure
@@ -1321,7 +1325,7 @@ let run_pipeline (caps : < Cap.fork >)
                    method_name;
             kind = K_method;
             file = ci.ci_file; range = ci.ci_range;
-            defining_class_id = Some ci.ci_id;
+            defining_class_id = Some ci.ci_id; owner_class_qn = None;
             entity = None })
           (Func_info.bare_name func.Func_info.fn_id))
         funcs)
@@ -1335,7 +1339,7 @@ let run_pipeline (caps : < Cap.fork >)
   { entries = final_entries; graph; scanned; skipped; files = all_files;
     skipped_tokens = all_skipped_tokens;
     failures = parse_failures @ worker_failures; classes = all_classes;
-    reexport_map; unresolved; function_bodies }
+    reexport_map; structure }
 
 let collect (caps : < Cap.fork >)
     ?(targeting_conf : Find_targets.conf =
@@ -1382,8 +1386,7 @@ type structure = {
   reexport_map : (Names.Module_qn.t, Names.Module_qn.t) Hashtbl.t;
   parents :
     (Function_id.t * Function_id.t * Index_lang_rules.parent_position) list;
-  unresolved : unresolved_call list;
-  function_bodies : (Function_id.t * Range.t) list;
+  file_structure : Pipeline.file_structure;
   failures : Core_error.t list;
 }
 
@@ -1409,7 +1412,10 @@ let collect_structure (caps : < Cap.fork >)
   in
   { graph = run.graph; entries = run.entries; classes = run.classes;
     files = run.files; reexport_map = run.reexport_map; parents;
-    unresolved = run.unresolved; function_bodies = run.function_bodies;
+    file_structure =
+      (* the run records the structure, so it is present *)
+      Option.value run.structure
+        ~default:{ Pipeline.unresolved = []; vertex_ancestors = [] };
     failures = run.failures }
 
 let resolve_ast_for_file (caps : < Cap.fork >)

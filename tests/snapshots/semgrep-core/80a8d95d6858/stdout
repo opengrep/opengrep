@@ -10,7 +10,6 @@ id,kind,name,file,line,col,byte
 source,target,kind,file,line,col,byte
 1,3,call,a.py,5,18,55
 2,1,contains,,,,
-2,3,call,a.py,5,18,55
 4,0,contains,,,,
 4,2,contains,,,,
 4,3,contains,,,,

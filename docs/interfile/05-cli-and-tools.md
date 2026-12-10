@@ -172,15 +172,15 @@ are part of the graph unless they are excluded.
 | `networkx` | NetworkX node-link JSON | `networkx.node_link_graph` |
 | `csv` | `nodes.csv` and `edges.csv` in the existing directory given with `--output` | pandas, Neo4j, spreadsheets |
 
-The export is written to a new file, with the mode the umask gives a new
-file, that replaces the entry at the `--output` path, so a symbolic link
-or a hard link there is replaced, not written through; the directory that holds the output, and a csv output
-directory, must not be a symbolic link (symbolic links higher up the
-path are followed).  Every format writes a byte that is not UTF-8, a
+A single-file export is written to the `--output` path as `scan
+--output` writes its file: a new file has the mode the umask gives it,
+and a path that is a symbolic link or has other hard links is refused,
+not written through.  The csv tables are written to new files in the
+output directory, which then replace `nodes.csv` and `edges.csv`, so a
+failed export leaves the previous pair.  An output directory may be
+reached through a symbolic link.  Every format writes a byte that is not UTF-8, a
 control character (C0, DEL, C1) or the noncharacter U+FFFE or U+FFFF of
-a name or a path as U+FFFD.  In csv, a text field that starts with `=`,
-`+`, `-` or `@`, which a spreadsheet would read as a formula, is written
-after a single quote.
+a name or a path as U+FFFD.
 
 Every format carries the same graph.  Each node has an identifier, a
 `kind` and a `name` (DOT also writes the name as the `label` Graphviz
@@ -270,10 +270,9 @@ Known limits of the export:
   strings and expansions, PHP inline HTML) gives unresolved calls with
   that text, and an OCaml operator call without an edge is one.
 - A call the call graph does not resolve is an unresolved call even when
-  its target is in the project: Java `this(...)` and `super(...)`, C#
-  `base(...)`, an instantiation of a class without an explicit
-  constructor, and a Ruby call with a `do ... end` block outside every
-  function.
+  its target is in the project: Java `this(...)` and `super(...)`, and C#
+  `base(...)`.  A call of a project class without an explicit constructor
+  is neither an edge nor an unresolved call.
 - The callee text is the text of its tokens without separators, and
   lacks a token the generic AST drops, such as the closing quote of a C#
   interpolated string.
@@ -298,11 +297,11 @@ Known limits of the export:
   no `imports` edge.
 - `--include` of a path with no file gives an empty graph without a
   warning.
-- A file with no token (empty, or comments only) gives a `<top_level>`
-  node with no file, shared by all such files.
-- DOT escapes a backslash in every attribute, as a `label` needs;
-  Graphviz reads it back unescaped in other attributes, so a `file` with
-  a backslash reads back doubled.
+- DOT escapes a backslash in the `label` only, where Graphviz reads
+  escapes. In another attribute Graphviz keeps backslashes as written,
+  except that one before a double quote escapes it, so a run of an odd
+  number of backslashes before a double quote or at the end of a value
+  is written, and reads back, with one more backslash.
 
 ## Configuration knobs you don't usually need
 

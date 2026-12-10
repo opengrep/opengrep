@@ -119,6 +119,22 @@ let cmd_index (project_root_str : string) (lang_str : string)
     | None -> ([], [])
     | Some path -> PI.Discover.read_pyrefly_includes_excludes path
   in
+  let project_root_abs =
+    Fpath.normalize (PI.Project_index.project_root_abs_of project_root)
+  in
+  match
+    List.find_opt
+      (fun (selection : string) ->
+        not (PI.Discover.selection_under_root ~project_root_abs selection))
+      (includes @ excludes)
+  with
+  | Some (selection : string) ->
+    Printf.eprintf
+      "--include and --exclude take a path under the project root %s: %s is \
+       not\n"
+      (Fpath.to_string project_root) selection;
+    2
+  | None ->
   let includes = includes @ toml_inc in
   let excludes = excludes @ toml_exc in
   if includes <> [] || excludes <> [] then
@@ -199,7 +215,7 @@ let cmd_dump_interfile_ast (project_root_opt : string option) (lang_str : string
          None)
     | None ->
       let res = Parse_target.parse_and_resolve_name lang file in
-      ignore (Graph_from_AST.build_call_graph ~lang res.ast);
+      ignore (Graph_from_AST.build_call_graph ~lang ~file res.ast);
       if Parsing_result2.has_error res then begin
         Printf.eprintf "dump-interfile-ast: failed to fully parse %s\n" file_str;
         None

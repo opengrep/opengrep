@@ -40,6 +40,10 @@ type edge_kind =
   | Superclass_constraint
   | Imports
   | Unresolved_call
+[@@deriving ord]
+
+(* an edge of the call graph: callee, caller, kind and call site *)
+type call_edge = Function_id.t * Function_id.t * edge_kind * Pos.t option
 
 let string_of_node_kind (kind : node_kind) : string =
   match kind with
@@ -188,9 +192,7 @@ let compare_edges (e1 : edge) (e2 : edge) : int =
     [
       Int.compare e1.source e2.source;
       Int.compare e1.target e2.target;
-      String.compare
-        (string_of_edge_kind e1.edge_kind)
-        (string_of_edge_kind e2.edge_kind);
+      compare_edge_kind e1.edge_kind e2.edge_kind;
       Option.compare Int.compare e1.site_byte e2.site_byte;
       Option.compare Int.compare e1.site_line e2.site_line;
     ]
@@ -316,17 +318,52 @@ let model ~(path : Fpath.t -> Fpath.t) (structure : structure) (graph : G.t) :
             name = callee; file = None; line = None; col = None; byte = None })
         unresolved_callees
   in
-  (* [G] holds an edge from callee to caller *)
+  (* [G] holds an edge from callee to caller. Where nested functions are
+     walked with their enclosing function, a call in a nested function has an
+     edge from each enclosing function; the callers enclose each other, so the
+     innermost is the one whose definition comes last, and only its edge is
+     kept. *)
+  let definition_offset (f : Function_id.t) : int =
+    match Tok.loc_of_tok (Function_id.tok f) with
+    | Ok (loc : Tok.location) -> loc.pos.bytepos
+    | Error _ -> -1
+  in
+  let same_call
+      ((callee1, _, kind1, site1) : call_edge)
+      ((callee2, _, kind2, site2) : call_edge) : int =
+    match Function_id.compare callee1 callee2 with
+    | 0 -> (
+      match compare_edge_kind kind1 kind2 with
+      | 0 -> Option.compare Pos.compare site1 site2
+      | by_kind -> by_kind)
+    | by_callee -> by_callee
+  in
   let call_edges =
     G.fold_edges_e
-      (fun (e : G.E.t) (acc : edge list) ->
+      (fun (e : G.E.t) (acc : call_edge list) ->
         let label = G.E.label e in
-        site_edge ~path
-          (Vertex_map.find (G.E.dst e) function_ids)
-          (Vertex_map.find (G.E.src e) function_ids)
-          (of_call_graph_kind label.kind) label.call_site
+        (G.E.src e, G.E.dst e, of_call_graph_kind label.kind, label.call_site)
         :: acc)
       graph []
+    |> List.sort (fun ((_, caller1, _, _) as e1 : call_edge)
+                      ((_, caller2, _, _) as e2 : call_edge) ->
+           match same_call e1 e2 with
+           | 0 ->
+             Int.compare (definition_offset caller2) (definition_offset caller1)
+           | by_call -> by_call)
+    |> List.fold_left
+         (fun (kept : call_edge list) (e : call_edge) ->
+           match (kept, e) with
+           | previous :: _, (_, _, _, Some _) when Int.equal (same_call previous e) 0 ->
+             kept
+           | _ -> e :: kept)
+         []
+    |> List.map
+         (fun ((callee, caller, kind, site) : call_edge) ->
+           site_edge ~path
+             (Vertex_map.find caller function_ids)
+             (Vertex_map.find callee function_ids)
+             kind site)
   in
   let between (source : node_ref) (target : node_ref)
       (make : int -> int -> edge) : edge option =
@@ -446,9 +483,9 @@ let edge_attributes : (string * attribute_type) list =
 (* DOT and CSV *)
 (*****************************************************************************)
 
-(* A DOT quoted string: a backslash and a double quote are escaped, and a
-   newline is written as [\n]. *)
-let dot_string (s : string) : string =
+(* The [label] of a node, a Graphviz escString: a backslash and a double
+   quote are escaped, and a newline is written as [\n]. *)
+let dot_label (s : string) : string =
   "\""
   ^ escape
       (fun (c : char) ->
@@ -460,10 +497,37 @@ let dot_string (s : string) : string =
       s
   ^ "\""
 
+(* Any other DOT quoted string. Graphviz reads a backslash before a double
+   quote as an escape of the quote, and keeps every other backslash, so a
+   double quote is escaped and a run of an odd number of backslashes before
+   a double quote or at the end of the value is given one more backslash. *)
+let dot_string (s : string) : string =
+  let pieces = Str.full_split (Str.regexp "\\\\+") s in
+  let rec write (pieces : Str.split_result list) : string list =
+    match pieces with
+    | [] -> []
+    | Str.Delim run :: rest ->
+        let before_quote =
+          match rest with
+          | [] -> true
+          | Str.Text text :: _ -> String.starts_with ~prefix:"\"" text
+          | Str.Delim _ :: _ -> false
+        in
+        let run =
+          if before_quote && String.length run mod 2 = 1 then run ^ "\\"
+          else run
+        in
+        run :: write rest
+    | Str.Text text :: rest ->
+        String.concat "\\\"" (String.split_on_char '"' text) :: write rest
+  in
+  "\"" ^ String.concat "" (write pieces) ^ "\""
+
 let dot_attributes (values : (string * value) list) : string =
   List.map
     (fun ((attribute, v) : string * value) ->
       match v with
+      | Str s when String.equal attribute "label" -> attribute ^ "=" ^ dot_label s
       | Str s -> attribute ^ "=" ^ dot_string s
       | Int i -> Printf.sprintf "%s=%d" attribute i)
     values
@@ -492,15 +556,6 @@ let csv_field (s : string) : string =
     "\"" ^ (String.split_on_char '"' s |> String.concat "\"\"") ^ "\""
   else s
 
-(* A text field that a spreadsheet would read as a formula, one that starts
-   with [=], [+], [-] or [@], is written after a single quote. *)
-let csv_text (s : string) : string =
-  if
-    String.starts_with ~prefix:"=" s || String.starts_with ~prefix:"+" s
-    || String.starts_with ~prefix:"-" s || String.starts_with ~prefix:"@" s
-  then "'" ^ s
-  else s
-
 let csv_table (header : string list) (rows : string list list) : string =
   List.map
     (fun (row : string list) -> String.concat "," (List.map csv_field row) ^ "\r\n")
@@ -513,7 +568,7 @@ let csv_row (columns : string list) (values : (string * value) list) :
   List.map
     (fun (column : string) ->
       match List.assoc_opt column values with
-      | Some (Str s) -> csv_text s
+      | Some (Str s) -> s
       | Some (Int i) -> string_of_int i
       | None -> "")
     columns

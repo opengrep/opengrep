@@ -306,7 +306,7 @@ let extract_specs_for_rule
             else
               let fids =
                 Graph_from_AST.find_functions_containing_ranges
-                  ~lang ast ranges
+                  ~lang ~file:target.abs_path ast ranges
               in
               List.map (fun (fid : Function_id.t) ->
                 (Interfile_graph.absolutify_fid
@@ -1199,7 +1199,7 @@ let epilogue_relevant (sigs : rule_signatures) (file_path : Fpath.t)
   let rs = sigs.sig_rule_state in
   let top_fid =
     Function_id.of_il_name
-      (Graph_from_AST.top_level_name_of_ast fe.ast)
+      (Graph_from_AST.top_level_name_of_ast ~file:file_path fe.ast)
     |> Interfile_graph.absolutify_fid
          (path_root_for_file rs.target_root_map file_path)
   in
@@ -1215,7 +1215,7 @@ let epilogue_file (sigs : rule_signatures)
      the dataflow check below dominates the cfg build. *)
   let (top_cfg, class_init_cfgs), cfg_secs =
     Common.with_time @@ fun () ->
-    ( Match_tainting_mode.build_top_level_cfg rs.lang
+    ( Match_tainting_mode.build_top_level_cfg rs.lang ~file:file_path
         ~taint_liveness:fe.taint_inst.taint_liveness fe.ast,
       Match_tainting_mode.build_class_init_cfgs rs.lang
         ~taint_liveness:fe.taint_inst.taint_liveness fe.ast )

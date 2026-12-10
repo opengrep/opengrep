@@ -333,6 +333,15 @@ let write_single_entry ~(file : Fpath.t) ~(expected : entry) (data : string) :
   | Special ->
       false
 
+let write_output_file ~(file : Fpath.t) (data : string) : bool =
+  match entry file with
+  | Special
+  | Dir
+  | Unreadable ->
+      write_file ~file data;
+      true
+  | expected -> write_single_entry ~file ~expected data
+
 (* This function isn't very useful but we offer it for completeness. *)
 let is_dir_or_lnk path =
   match (UUnix.lstat !!path).st_kind with

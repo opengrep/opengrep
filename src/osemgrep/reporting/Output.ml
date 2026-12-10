@@ -451,22 +451,12 @@ let dispatch
         (try
            if not (Sys.file_exists !!parent) then UFile.make_directories parent;
            (* the entry is examined again here, after the scan *)
-           match UFile.entry file with
-           (* a device or a named pipe, such as /dev/null, is written by a
-              plain open: it is neither truncated nor created. A directory
-              fails in that open, with the system's message; an entry that
-              cannot be examined is opened the same way. *)
-           | UFile.Special
-           | UFile.Dir
-           | UFile.Unreadable ->
-               UFile.write_file ~file str
-           | expected ->
-               if not (UFile.write_single_entry ~file ~expected str) then
-                 Error.abort
-                   (spf
-                      "Cannot write output to %s: it is a symbolic link or \
-                       has other hard links"
-                      dest)
+           if not (UFile.write_output_file ~file str) then
+             Error.abort
+               (spf
+                  "Cannot write output to %s: it is a symbolic link or has \
+                   other hard links"
+                  dest)
          with
         | Unix.Unix_error (err, _, _) ->
             Error.abort

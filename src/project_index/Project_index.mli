@@ -56,8 +56,7 @@ type structure = {
   reexport_map : (Names.Module_qn.t, Names.Module_qn.t) Hashtbl.t;
   parents :
     (Function_id.t * Function_id.t * Index_lang_rules.parent_position) list;
-  unresolved : Types.unresolved_call list;
-  function_bodies : (Function_id.t * Range.t) list;
+  file_structure : Pipeline.file_structure;
   failures : Core_error.t list;
 }
 

@@ -79,58 +79,21 @@ let write_graph_export (caps : < Cap.stdout ; .. >) (format : Graph_export.forma
   let fail : 'a. string -> 'a =
    fun (msg : string) -> Error.abort (spf "cannot write the graph: %s" msg)
   in
-  (* The text goes to a new file in the directory of [file], which
-     [publish] renames over [file]: the rename replaces the entry [file], so
-     a symbolic link or a hard link there never redirects the write to
-     another file. *)
-  let stage (file : Fpath.t) (text : string) : string =
-    if UFile.is_dir ~follow_symlinks:false file then
-      fail (spf "%s is a directory" (Fpath.to_string file));
-    if not (UFile.is_dir ~follow_symlinks:true (Fpath.parent file)) then
-      fail
-        (spf "the directory of %s does not exist" (Fpath.to_string file));
-    (* without its trailing slash, through which [lstat] follows a link *)
-    if
-      not
-        (UFile.is_dir ~follow_symlinks:false
-           (Fpath.rem_empty_seg (Fpath.parent file)))
-    then
-      fail
-        (spf
-           "the directory of %s is a symbolic link; give the directory it \
-            points to"
-           (Fpath.to_string file));
-    (* A new file, created exclusively with the mode 0666 that the umask
-       restricts, as any new file; a name taken is tried again. *)
-    let random = Random.State.make_self_init () in
-    let rec create (attempts : int) : string * Unix.file_descr =
-      let temp =
-        Filename.concat
-          (Fpath.to_string (Fpath.parent file))
-          (spf ".opengrep-graph-%d-%08x.tmp" (Unix.getpid ())
-             (Random.State.bits random))
-      in
-      match
-        Unix.openfile temp
-          [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_EXCL; Unix.O_CLOEXEC ]
-          0o666
-      with
-      | descr -> (temp, descr)
-      | exception Unix.Unix_error (Unix.EEXIST, (_ : string), (_ : string))
-        when attempts > 1 ->
-          create (attempts - 1)
-    in
+  (* A table goes to a new file in [dir], which [publish] renames over its
+     file, so that both tables are in place before either replaces the
+     previous one. *)
+  let stage (dir : Fpath.t) (text : string) : string =
     try
-      let temp, descr = create 100 in
-      let channel = Unix.out_channel_of_descr descr in
+      let temp, channel =
+        Filename.open_temp_file ~perms:0o666 ~temp_dir:(Fpath.to_string dir)
+          ".opengrep-graph-" ".tmp"
+      in
       Fun.protect
         ~finally:(fun () -> close_out channel)
         (fun () -> output_string channel text);
       temp
     with
     | Sys_error (msg : string) -> fail msg
-    | Unix.Unix_error ((err : Unix.error), (_ : string), (arg : string)) ->
-        fail (spf "%s: %s" arg (Unix.error_message err))
   in
   let discard (temp : string) : unit =
     try Sys.remove temp with
@@ -145,12 +108,21 @@ let write_graph_export (caps : < Cap.stdout ; .. >) (format : Graph_export.forma
   in
   match (Graph_export.export format ~path ~structure graph, output) with
   | Document text, None -> CapConsole.print_no_nl caps#stdout text
-  | Document text, Some file -> publish (stage file text) file
-  | Tables { nodes; edges }, Some dir
-    when UFile.is_dir ~follow_symlinks:false (Fpath.rem_empty_seg dir) ->
-      (* both tables are staged before either replaces its file, so a failed
-         staging leaves the previous pair; a failed step removes the staged
-         files that it leaves unpublished *)
+  | Document text, Some file -> (
+      (* as scan writes --output *)
+      match UFile.write_output_file ~file text with
+      | true -> ()
+      | false ->
+          fail
+            (spf "%s is a symbolic link or has other hard links"
+               (Fpath.to_string file))
+      | exception Unix.Unix_error ((err : Unix.error), (_ : string), (_ : string))
+        ->
+          fail (spf "%s: %s" (Fpath.to_string file) (Unix.error_message err))
+      | exception Sys_error (msg : string) -> fail msg)
+  | Tables { nodes; edges }, Some dir when UFile.is_dir ~follow_symlinks:true dir
+    ->
+      (* a failed step removes the staged files that it leaves unpublished *)
       let nodes_file = Fpath.(dir / "nodes.csv") in
       let edges_file = Fpath.(dir / "edges.csv") in
       let discarding : type a. string -> (unit -> a) -> a =
@@ -160,16 +132,21 @@ let write_graph_export (caps : < Cap.stdout ; .. >) (format : Graph_export.forma
             discard temp;
             raise exn
       in
-      let nodes_temp = stage nodes_file nodes in
-      let edges_temp =
-        discarding nodes_temp (fun () -> stage edges_file edges)
-      in
+      (* a rename onto a directory fails, so a table whose entry is a
+         directory is refused before either table replaces its file *)
+      List.iter
+        (fun (file : Fpath.t) ->
+          if UFile.is_dir ~follow_symlinks:false file then
+            fail (spf "%s is a directory" (Fpath.to_string file)))
+        [ nodes_file; edges_file ];
+      let nodes_temp = stage dir nodes in
+      let edges_temp = discarding nodes_temp (fun () -> stage dir edges) in
       discarding edges_temp (fun () -> publish nodes_temp nodes_file);
       publish edges_temp edges_file
   | Tables _, (Some _ | None) ->
       Error.abort
         "the csv format writes nodes.csv and edges.csv: give an existing \
-         directory, not a symbolic link, with --output"
+         directory with --output"
 
 let output_without_format () : 'a =
   Error.abort
@@ -350,7 +327,7 @@ let run_conf (caps : < caps ; .. >) (conf : Show_CLI.conf) : Exit_code.t =
       Exit_code.ok ~__LOC__
   | DumpIntrafileGraph (file, lang, dump) ->
       let ast = Parse_target.parse_and_resolve_name_warn_if_partial lang file in
-      let graph = Graph_from_AST.build_call_graph ~lang ast in
+      let graph = Graph_from_AST.build_call_graph ~lang ~file ast in
       (match dump with
        | { includes = _ :: _; _ } | { excludes = _ :: _; _ } ->
          Error.abort
@@ -376,29 +353,18 @@ let run_conf (caps : < caps ; .. >) (conf : Show_CLI.conf) : Exit_code.t =
           (spf "the project root %s is not a directory"
              (Fpath.to_string project_root));
       let { Show_CLI.includes; excludes; _ } = dump in
-      (* an --include or --exclude selects files of the project: it is a
-         path under the project root *)
-      let root_abs =
+      let project_root_abs =
         Fpath.normalize
           (Opengrep_project_index.Project_index.project_root_abs_of
              project_root)
       in
-      (* the root and a selection with their symbolic links resolved, so
-         that a link under the root to a directory outside it is refused *)
-      let root_real = Fpath.v (Unix.realpath (Fpath.to_string root_abs)) in
       List.iter
         (fun (selection : string) ->
-          let under_root =
-            match Fpath.of_string selection with
-            | Ok (path : Fpath.t) ->
-                let selected = Fpath.normalize (Fpath.append root_abs path) in
-                Fpath.is_prefix root_abs selected
-                && ((not (Sys.file_exists (Fpath.to_string selected)))
-                   || Fpath.is_prefix root_real
-                        (Fpath.v (Unix.realpath (Fpath.to_string selected))))
-            | Error _ -> false
-          in
-          if not under_root then
+          if
+            not
+              (Opengrep_project_index.Discover.selection_under_root
+                 ~project_root_abs selection)
+          then
             Error.abort
               (spf
                  "--include and --exclude take a path under the project root \

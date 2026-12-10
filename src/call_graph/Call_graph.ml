@@ -99,13 +99,6 @@ let string_of_call_site (site : Pos.t option) : string =
       Printf.sprintf "%s:%d:%d" (Fpath.to_string pos.file) pos.line pos.column
   | None -> "-"
 
-let show_site (site : Pos.t option) : string =
-  match site with
-  | Some (pos : Pos.t) ->
-      Printf.sprintf "%s:%d:%d bytepos=%d" (Fpath.to_string pos.file) pos.line
-        pos.column pos.bytepos
-  | None -> "none"
-
 (* Query call graph to find callee node based on call site token.
    Note: edges go callee -> caller, so we use pred_e to get edges into caller. *)
 let lookup_callee_from_graph (graph : G.t option)
@@ -131,7 +124,7 @@ let lookup_callee_from_graph (graph : G.t option)
 
         Log.debug (fun m ->
             m "CALL_GRAPH LOOKUP: caller=%s call_pos=(%s) incoming_edges=%d"
-              (show_node caller) (show_site call_pos)
+              (show_node caller) (string_of_call_site call_pos)
               (List.length incoming_edges));
 
         (* Find edge with matching call_site position; a fake call token has
@@ -161,7 +154,7 @@ let lookup_callee_from_graph (graph : G.t option)
                            Some
                              (Printf.sprintf "callee=%s site=(%s)"
                                 (show_node (G.E.src edge))
-                                (show_site (Some site)))
+                                (string_of_call_site (Some site)))
                          | _ -> None)
                 in
                 m "CALL_GRAPH LOOKUP: same-line edges: %s"
