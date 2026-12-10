@@ -767,6 +767,7 @@ and vof_type_argument = function
 
 and vof_keyword_attribute = function
   | SealedClass -> OCaml.VSum ("SealedClass", [])
+  | PartialDeclaration -> OCaml.VSum ("PartialDeclaration", [])
   | AnnotationClass -> OCaml.VSum ("AnnotationClass", [])
   | RecordClass -> OCaml.VSum ("RecordClass", [])
   | EnumClass -> OCaml.VSum ("EnumClass", [])

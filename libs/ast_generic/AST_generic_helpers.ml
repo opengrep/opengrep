@@ -381,6 +381,18 @@ let rec expr_to_pattern e =
   | OtherExpr (("PatternHole", tok), []) -> OtherPat (("PatternHole", tok), [])
   | OtherExpr (tag, [ E e ]) -> OtherPat (tag, [ P (expr_to_pattern e) ])
   | Cast (ty, _tok, expr) -> PatTyped (expr_to_pattern expr, ty)
+  (* A declaration without initialiser in a destructuring target, as C#'s
+   * `(var x, T y) = e`. *)
+  | StmtExpr
+      {
+        s =
+          DefStmt
+            ({ name = EN (Id (id, info)); _ }, VarDef { vinit = None; vtype; _ });
+        _;
+      } -> (
+      match vtype with
+      | None -> PatId (id, info)
+      | Some ty -> PatTyped (PatId (id, info), ty))
   | LetPattern (p, {e = N (Id (i, info)); _} ) -> PatAs (p, (i, info))
   (* coupling: emitted by Python_to_generic for `case ... if guard:`. *)
   | OtherExpr (("CasePatWhen", _), [ E inner; E guard ]) ->
