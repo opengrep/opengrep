@@ -516,12 +516,12 @@ For more information see https://opengrep.dev.
     (uuidm (>= 0.9.9))
     (cohttp (= 6.3.0))
     cohttp-lwt-unix
-    tls-lwt ; needed for TLS support in the cohttp HTTP client (only TLS 1.3 seems to work)
+    (tls-lwt (= 2.1.3)) ; needed for TLS support in the cohttp HTTP client (only TLS 1.3 seems to work)
     emile
     (digestif (>= 1.0.0))
     tls-mirage
     ; concurrency
-    lwt
+    (lwt (= 6.1.2)) ; with lwt 6.1.3 and tls-lwt 2.1.5, an HTTPS request crashes on macOS
     lwt_ppx
     (conf-libev (<> :os win32)) ; for lwt, to get better FD perf
     (memprof-limits (= "dev")) ; NOTE: Just to invalidate CI cache for now.
