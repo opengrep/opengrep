@@ -799,7 +799,14 @@ let record_or_dict_like_obj ~lang taints_and_shapes : shape =
                      (Cell (Xtaint.of_taints taints, Bot))
                in
                match shape with
-               | Obj obj' -> unify_obj ~lang obj obj'
+               | Obj obj' ->
+                   let obj =
+                     match Fields.find_opt T.Oany obj' with
+                     | Some (unknown_key : cell) ->
+                         join_entries_before_unknown_key ~lang obj unknown_key
+                     | None -> obj
+                   in
+                   unify_obj ~lang obj obj'
                | Bot
                | Arg _
                | Fun _ ->

@@ -1956,20 +1956,26 @@ and check_tainted_expr ?(arity = 0) env exp : Taints.t * S.shape * Lval_env.t =
                      let e_taints, e_shape, lval_env =
                        check { env with lval_env } e
                      in
-                     let taints_acc =
+                     let taints_acc, unknown_key_taints =
                        match e_shape with
                        (* A later field of the record overrides the field of
                           [e] at its key. The fields of [e] that the record
                           keeps are in [record_shape], whose taints are added
-                          below. *)
-                       | S.Obj _ -> taints_acc |> Taints.union e_taints
+                          below. The taints of [e] that none of its fields
+                          carries are those of its unknown keys. *)
+                       | S.Obj _ ->
+                           ( taints_acc |> Taints.union e_taints,
+                             Taints.diff e_taints
+                               (Shape.gather_all_taints_in_shape e_shape) )
                        | S.Bot
                        | S.Arg _
                        | S.Fun _ ->
-                           taints_acc |> Taints.union e_taints
-                           |> add_taints_from_shape e_shape
+                           ( taints_acc |> Taints.union e_taints
+                             |> add_taints_from_shape e_shape,
+                             e_taints )
                      in
-                     ((lval_env, taints_acc), `Spread (e_taints, e_shape))
+                     ( (lval_env, taints_acc),
+                       `Spread (unknown_key_taints, e_shape) )
                  | Entry (ke, ve) ->
                      let ke_taints, ke_shape, lval_env =
                        check { env with lval_env } ke
