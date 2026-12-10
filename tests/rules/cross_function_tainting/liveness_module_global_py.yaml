@@ -1,0 +1,12 @@
+rules:
+  - id: liveness-module-global
+    mode: taint
+    languages:
+      - python
+    message: |
+      Taint of a global that the module assigns and a function reads
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)
+    severity: ERROR

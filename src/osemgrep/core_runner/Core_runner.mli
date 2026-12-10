@@ -29,6 +29,8 @@ type conf = {
   dataflow_traces : bool;
   taint_intrafile : bool;
   effect_guards : bool;
+  (* false with --no-taint-liveness *)
+  taint_liveness : bool;
   (* a rule runs interfile only when this is set and its own options set
    * taint_interfile; otherwise that option is ignored *)
   enable_interfile : bool;

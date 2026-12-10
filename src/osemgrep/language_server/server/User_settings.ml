@@ -94,6 +94,7 @@ let core_runner_conf_of_t settings : Core_runner.conf =
       inline_metavariables = false;
       taint_intrafile = settings.taint_intrafile || settings.pro_intrafile;
       effect_guards = false;
+      taint_liveness = Core_runner.default_conf.taint_liveness;
       (* the targets of the language server carry no project root, from
          which the interfile analysis builds its call graph *)
       enable_interfile = false;

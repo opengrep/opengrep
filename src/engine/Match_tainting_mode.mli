@@ -12,6 +12,7 @@ type fun_info = {
 
 val build_info_map :
   lang:Lang.t ->
+  taint_liveness:bool ->
   ?fid_filter:(Function_id.t -> bool) ->
   AST_generic.program ->
   fun_info Shape_and_sig.FunctionMap.t
@@ -70,6 +71,7 @@ val extract_and_check :
 
 val build_class_init_cfgs :
   Lang.t ->
+  taint_liveness:bool ->
   AST_generic.program ->
   (IL.name option * IL.fun_cfg) list
 
@@ -84,6 +86,7 @@ val check_class_inits_prebuilt :
 
 val build_top_level_cfg :
   Lang.t ->
+  taint_liveness:bool ->
   AST_generic.program ->
   IL.name * IL.fun_cfg
 

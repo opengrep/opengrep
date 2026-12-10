@@ -571,6 +571,7 @@ let core_scan_config (conf : Test_CLI.conf) (rules : Rule.t list)
       Option.value conf.max_memory_mb
         ~default:Core_runner.default_conf.max_memory_mb;
     effect_guards = false;
+    taint_liveness = conf.taint_liveness;
     enable_interfile = conf.enable_interfile;
     disable_intrafile = conf.disable_intrafile;
     taint_interfile_depth = conf.taint_interfile_depth;

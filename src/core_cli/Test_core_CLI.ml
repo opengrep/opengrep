@@ -142,17 +142,14 @@ let interfile_files : F.t list =
     F.File ("local.py", "def go():\n    sink(source())\n");
   ]
 
-(* The files of the findings of a scan of [interfile_files] by an engine CLI
-   run with [flags]. The run is in a directory of its own, so that the
-   interfile graph covers these files only. *)
-let interfile_finding_paths (caps : Cap.all_caps) (flags : string) :
-    string list =
+(* The JSON output of an engine CLI run of [cmd], which must contain -json,
+   in a directory of its own that holds [files] *)
+let core_output_of_run (caps : Cap.all_caps) (files : F.t list) (cmd : string)
+    : Semgrep_output_v1_t.core_output =
   let executable = executable_in (Fpath.v (Sys.getcwd ())) in
-  F.with_tempfiles ~chdir:true interfile_files (fun (_root : Fpath.t) ->
+  F.with_tempfiles ~chdir:true files (fun (_root : Fpath.t) ->
       let res, stdout_output =
-        Testo.with_capture stdout (fun () ->
-            run_main ~executable caps
-              ("-rules rules.yaml -targets targets.json -json" ^ flags))
+        Testo.with_capture stdout (fun () -> run_main ~executable caps cmd)
       in
       (match res with
       | Ok () -> ()
@@ -168,10 +165,19 @@ let interfile_finding_paths (caps : Cap.all_caps) (flags : string) :
         | last :: _ -> last
         | [] -> failwith "no output"
       in
-      (Semgrep_output_v1_j.core_output_of_string json).results
-      |> List_.map (fun (m : Semgrep_output_v1_t.core_match) ->
-             Fpath.to_string m.path)
-      |> List.sort_uniq String.compare)
+      Semgrep_output_v1_j.core_output_of_string json)
+
+(* The files of the findings of a scan of [interfile_files] by an engine CLI
+   run with [flags]. The run is in a directory of its own, so that the
+   interfile graph covers these files only. *)
+let interfile_finding_paths (caps : Cap.all_caps) (flags : string) :
+    string list =
+  (core_output_of_run caps interfile_files
+     ("-rules rules.yaml -targets targets.json -json" ^ flags))
+    .results
+  |> List_.map (fun (m : Semgrep_output_v1_t.core_match) ->
+         Fpath.to_string m.path)
+  |> List.sort_uniq String.compare
 
 let test_enable_interfile (caps : Cap.all_caps) () =
   Alcotest.(check (list string))
@@ -185,6 +191,69 @@ let test_enable_interfile (caps : Cap.all_caps) () =
     "with -enable_interfile and -disable_intrafile the rule runs per target"
     [ "local.py" ]
     (interfile_finding_paths caps " -enable_interfile -disable_intrafile")
+
+(* In [capped], the first argument of the sink carries the taint of a
+   source and the condition of the second holds the temporaries of six
+   more. In [capped_ok], the first argument is clean. *)
+let tainted_vars_cap_files : F.t list =
+  [
+    F.File
+      ( "rule.yaml",
+        {|rules:
+  - id: tainted-vars-cap
+    mode: taint
+    languages: [python]
+    message: tainted
+    severity: ERROR
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)
+        exact: true
+|}
+      );
+    F.File
+      ( "cap.py",
+        "def capped():\n\
+        \    sink(w(source()), 1 if (g(h(source())) + g(h(source())) + \
+         g(h(source())) + g(h(source())) + g(h(source())) + g(h(source()))) \
+         else 2)\n\
+         \n\
+         \n\
+         def capped_ok():\n\
+        \    sink(w(1), 1 if (g(h(source())) + g(h(source())) + \
+         g(h(source())) + g(h(source())) + g(h(source())) + g(h(source()))) \
+         else 2)\n" );
+  ]
+
+(* The lines of the findings in [tainted_vars_cap_files] of an engine CLI run
+   with at most [max_tainted_vars] tainted variables in an environment, 0
+   for no limit, and [flags] *)
+let tainted_vars_cap_finding_lines (caps : Cap.all_caps)
+    ~(max_tainted_vars : int) (flags : string) : int list =
+  (core_output_of_run caps tainted_vars_cap_files
+     (spf "-rules rule.yaml -lang python -json -max_tainted_vars %d cap.py%s"
+        max_tainted_vars flags))
+    .results
+  |> List_.map (fun (m : Semgrep_output_v1_t.core_match) -> m.start.line)
+  |> List.sort Int.compare
+
+(* An environment over the cap loses a variable with a fake token
+   (Taint_lval_env.check_tainted_lvals_limit). The liveness of the
+   temporaries removes those that no later node reads, so the environment
+   stays under the cap and the flow is found. Without a cap the flow is
+   found with -no_taint_liveness too, which shows that it is a true
+   positive. Unit_taint_liveness shows what -no_taint_liveness changes in
+   the environments. *)
+let test_tainted_vars_cap (caps : Cap.all_caps) () =
+  Alcotest.(check (list int))
+    "with the liveness of the temporaries the flow under the cap is found"
+    [ 2 ]
+    (tainted_vars_cap_finding_lines caps ~max_tainted_vars:10 "");
+  Alcotest.(check (list int))
+    "without a cap the flow is found with -no_taint_liveness" [ 2 ]
+    (tainted_vars_cap_finding_lines caps ~max_tainted_vars:0
+       " -no_taint_liveness")
 
 let semgrep_core_tests (caps : Cap.all_caps) : Testo.t list =
   Testo.categorize "semgrep-core CLI (e2e)"
@@ -228,6 +297,9 @@ let semgrep_core_tests (caps : Cap.all_caps) : Testo.t list =
       t "an interfile rule runs interfile only under -enable_interfile, and \
          not under -disable_intrafile"
         (test_enable_interfile caps);
+      t "the liveness of the temporaries keeps a flow under the cap of \
+         tainted variables"
+        (test_tainted_vars_cap caps);
       (* a call that the taint goes through is a step with the steps inside
          the function called as its children *)
       t ~checked_output:(Testo.stdout ()) ~normalize

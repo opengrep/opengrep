@@ -39,6 +39,13 @@ val fixpoint :
   * @param name is the name of the function being analyzed, if it has a name.
   * *)
 
+val with_liveness : taint_liveness:bool -> IL.fun_cfg -> IL.fun_cfg
+(** The CFG on which [fixpoint] runs: with [taint_liveness], the CFG and
+    those of its lambdas carry the liveness of their temporaries, which
+    [fixpoint] removes from the environments where no later node reads them.
+    The liveness is computed where the CFG is built, once for all the
+    analyses of the CFG. *)
+
 (* TODO: Move to module 'Taint' maybe. *)
 val drop_taints_if_bool_or_number :
   Rule_options.t -> Taint.Taint_set.t -> 'a Type.t -> Taint.Taint_set.t

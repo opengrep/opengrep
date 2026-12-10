@@ -305,7 +305,10 @@ let check_fundef (taint_inst : Taint_rule_inst.t) (name : IL.name) ?glob_env
     ?class_name ?signature_db ?builtin_signature_db ?call_graph fdef =
   let fdef = AST_to_IL.function_definition taint_inst.lang fdef in
   check_fundef_with_cfg taint_inst name ?glob_env ?class_name ?signature_db
-    ?builtin_signature_db ?call_graph (CFG_build.cfg_of_fdef fdef)
+    ?builtin_signature_db ?call_graph
+    (CFG_build.cfg_of_fdef fdef
+    |> Dataflow_tainting.with_liveness
+         ~taint_liveness:taint_inst.taint_liveness)
 
 (* The implicit receiver is reached as [BThis] not [BArg], so stripping it
    keeps [BArg] indices aligned. *)
@@ -347,6 +350,7 @@ let filter_implicit_receiver_params (lang : Lang.t) (info : fun_info)
 (* [fid_filter] skips IL/CFG build for out-of-subgraph fns.  Records get [file_ast]/[taint_inst] = [None]; callers set them when needed. *)
 let build_info_map
     ~(lang : Lang.t)
+    ~(taint_liveness : bool)
     ?(fid_filter : (Function_id.t -> bool) option)
     (ast : G.program)
     : fun_info Shape_and_sig.FunctionMap.t =
@@ -360,7 +364,10 @@ let build_info_map
       ~(is_lambda_assignment : bool)
       (fdef : G.function_definition) : fun_info =
     let fdef_il = AST_to_IL.function_definition lang fdef in
-    let cfg = CFG_build.cfg_of_fdef fdef_il in
+    let cfg =
+      CFG_build.cfg_of_fdef fdef_il
+      |> Dataflow_tainting.with_liveness ~taint_liveness
+    in
     { name; class_name_str; method_properties; is_static;
       cfg; fdef; is_lambda_assignment;
       file_ast = None; taint_inst = None }
@@ -570,8 +577,8 @@ let extract_and_check
     (updated_db, findings)
 
 (* Class-body initialisers/static blocks aren't call-graph functions.  CFG build is lang+AST only, so it's split out for multi-rule reuse. *)
-let build_class_init_cfgs (lang : Lang.t) (ast : G.program)
-    : (IL.name option * IL.fun_cfg) list =
+let build_class_init_cfgs (lang : Lang.t) ~(taint_liveness : bool)
+    (ast : G.program) : (IL.name option * IL.fun_cfg) list =
   let acc = ref [] in
   Visit_class_defs.visit
     (fun (opt_ent : G.entity option)
@@ -586,8 +593,11 @@ let build_class_init_cfgs (lang : Lang.t) (ast : G.program)
         |> G.stmt1
       in
       let stmts = AST_to_IL.stmt lang fields in
-      let cfg, lambdas = CFG_build.cfg_of_stmts stmts in
-      acc := (opt_name, IL.{ params = []; cfg; lambdas }) :: !acc)
+      acc :=
+        ( opt_name,
+          CFG_build.fun_cfg_of_stmts stmts
+          |> Dataflow_tainting.with_liveness ~taint_liveness )
+        :: !acc)
     ast;
   !acc
 
@@ -617,18 +627,20 @@ let check_class_inits
     ?(call_graph : Call_graph.G.t option)
     () : Shape_and_sig.Effects.t =
   check_class_inits_prebuilt taint_inst
-    (build_class_init_cfgs taint_inst.lang ast)
+    (build_class_init_cfgs taint_inst.lang
+       ~taint_liveness:taint_inst.taint_liveness ast)
     ?signature_db ?builtin_signature_db ?call_graph ()
 
 (* Check the top-level statements.
  * In scripting languages it is not unusual to write code outside
  * function declarations and we want to check this too. We simply
  * treat the program itself as an anonymous function. *)
-let build_top_level_cfg (lang : Lang.t) (ast : G.program)
-    : IL.name * IL.fun_cfg =
+let build_top_level_cfg (lang : Lang.t) ~(taint_liveness : bool)
+    (ast : G.program) : IL.name * IL.fun_cfg =
   let xs = AST_to_IL.stmt lang (G.stmt1 ast) in
-  let cfg, lambdas = CFG_build.cfg_of_stmts xs in
-  (Graph_from_AST.top_level_name_of_ast ast, IL.{ params = []; cfg; lambdas })
+  ( Graph_from_AST.top_level_name_of_ast ast,
+    CFG_build.fun_cfg_of_stmts xs
+    |> Dataflow_tainting.with_liveness ~taint_liveness )
 
 let check_top_level_prebuilt
     (taint_inst : Taint_rule_inst.t)
@@ -653,7 +665,8 @@ let check_top_level
     ?(call_graph : Call_graph.G.t option)
     () : Shape_and_sig.Effects.t =
   check_top_level_prebuilt taint_inst
-    (build_top_level_cfg taint_inst.lang ast)
+    (build_top_level_cfg taint_inst.lang
+       ~taint_liveness:taint_inst.taint_liveness ast)
     ?signature_db ?builtin_signature_db ?call_graph ()
 
 let check_rule per_file_formula_cache (rule : R.taint_rule) match_hook
@@ -740,7 +753,9 @@ let check_rule per_file_formula_cache (rule : R.taint_rule) match_hook
 
           (* Absolutify keys + info.name to match absolute-path graph vertices. *)
           let info_map =
-            let raw = build_info_map ~lang ast in
+            let raw =
+              build_info_map ~lang ~taint_liveness:taint_inst.taint_liveness ast
+            in
             match xtarget.project_root with
             | None -> raw
             | Some root ->

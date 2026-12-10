@@ -162,6 +162,11 @@ val union : lang:Lang.t -> env -> env -> env
      best case scenario to reduce FPs. *)
 
 val union_list : lang:Lang.t -> ?default:env -> env list -> env
+
+val remove_var : IL.name -> env -> env
+(** The environment without the taint of a variable; physically the same
+    environment when it holds none. *)
+
 val equal : env -> env -> bool
 
 val equal_by_lval : Lang.t -> env -> env -> IL.lval -> bool

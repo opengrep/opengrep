@@ -91,6 +91,7 @@ let equivalences_file = ref None
 (* intrafile tainting mode *)
 let taint_intrafile = ref Core_scan_config.default.taint_intrafile
 let disable_intrafile = ref Core_scan_config.default.disable_intrafile
+let taint_liveness = ref Core_scan_config.default.taint_liveness
 
 (* interfile tainting mode *)
 let enable_interfile = ref Core_scan_config.default.enable_interfile
@@ -362,6 +363,7 @@ let mk_config () : Core_scan_config.t =
     filter_irrelevant_rules = !filter_irrelevant_rules;
     taint_intrafile = !taint_intrafile;
     effect_guards = false;
+    taint_liveness = !taint_liveness;
     enable_interfile = !enable_interfile;
     disable_intrafile = !disable_intrafile;
     taint_interfile_depth = !taint_interfile_depth;
@@ -704,6 +706,12 @@ let options caps (actions : unit -> Arg_.cmdline_actions) =
       Arg.Set disable_intrafile,
       " disable intrafile tainting mode, even for rules whose options set \
        taint_intrafile; also disables interfile tainting mode" );
+    ( "-no_taint_liveness",
+      Arg.Clear taint_liveness,
+      " do not run the liveness analysis of the taint analysis: the \
+       variables that no later statement reads stay in the taint \
+       environments, which may affect time and memory; in a function whose \
+       environments exceed -max_tainted_vars, findings can be lost" );
     ( "-enable_interfile",
       Arg.Set enable_interfile,
       " run the rules whose options set interfile or taint_interfile in \

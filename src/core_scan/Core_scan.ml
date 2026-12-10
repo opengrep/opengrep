@@ -704,6 +704,7 @@ let interfile_xconfig (config : Core_scan_config.t)
     matching_conf = config.matching_conf;
     matching_explanations = false;
     filter_irrelevant_rules = NoPrefiltering;
+    taint_liveness = config.taint_liveness;
   }
 
 (*****************************************************************************)
@@ -757,6 +758,7 @@ let mk_target_handler (caps : < Cap.time_limit >) (config : Core_scan_config.t)
           matching_conf = config.matching_conf;
           matching_explanations = config.matching_explanations;
           filter_irrelevant_rules = prefilter_cache_opt;
+          taint_liveness = config.taint_liveness;
         }
       in
       let rules, dependency_match_table = sca_rules_filtering target rules in

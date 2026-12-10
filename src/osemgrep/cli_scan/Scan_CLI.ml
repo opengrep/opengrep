@@ -1195,8 +1195,8 @@ let validate_CLI_conf ~validate ~rules_source ~core_runner_conf ~json
 
 let test_CLI_conf ~test ~target_roots ~config ~json ~force_color ~optimizations
     ~strict ~taint_intrafile ~disable_intrafile ~enable_interfile
-    ~taint_interfile_depth ~opengrep_ignore_pattern ~timeout ~timeout_threshold
-    ~max_memory_mb ~common : Test_CLI.conf option =
+    ~taint_interfile_depth ~taint_liveness ~opengrep_ignore_pattern ~timeout
+    ~timeout_threshold ~max_memory_mb ~common : Test_CLI.conf option =
   if test then
     let target =
       Test_CLI.target_kind_of_roots_and_config
@@ -1221,6 +1221,7 @@ let test_CLI_conf ~test ~target_roots ~config ~json ~force_color ~optimizations
           disable_intrafile;
           enable_interfile;
           taint_interfile_depth;
+          taint_liveness;
           opengrep_ignore_pattern;
           timeout;
           timeout_threshold;
@@ -1254,7 +1255,8 @@ let cmdline_term caps ~allow_empty_config : conf Term.t =
       no_progress_bar num_jobs nosem opengrep_ignore_pattern optimizations
       output output_enclosing_context pattern project_root enable_interfile
       taint_interfile_depth taint_intrafile disable_intrafile
-      effect_guards replacement rewrite_rule_ids sarif sarif_outputs
+      effect_guards no_taint_liveness replacement rewrite_rule_ids sarif
+      sarif_outputs
       scan_unknown_extensions semgrepignore_filename severity show_supported_languages
       skin skip_invalid_configs
       strict target_roots test text text_outputs time_flag timeout
@@ -1357,6 +1359,7 @@ let cmdline_term caps ~allow_empty_config : conf Term.t =
         matching_explanations;
         taint_intrafile;
         effect_guards;
+        taint_liveness = not no_taint_liveness;
         enable_interfile;
         taint_interfile_depth;
         disable_intrafile;
@@ -1431,7 +1434,8 @@ let cmdline_term caps ~allow_empty_config : conf Term.t =
     let test : Test_CLI.conf option =
       test_CLI_conf ~test ~target_roots ~config ~json ~force_color
         ~optimizations ~strict ~taint_intrafile ~disable_intrafile
-        ~enable_interfile ~taint_interfile_depth ~opengrep_ignore_pattern
+        ~enable_interfile ~taint_interfile_depth
+        ~taint_liveness:(not no_taint_liveness) ~opengrep_ignore_pattern
         ~timeout ~timeout_threshold ~max_memory_mb ~common:common_of_dispatched
     in
     (* warnings *)
@@ -1510,7 +1514,7 @@ let cmdline_term caps ~allow_empty_config : conf Term.t =
     $ o_output $ o_output_enclosing_context $ o_pattern $ o_project_root
     $ CLI_common.o_enable_interfile $ CLI_common.o_interfile_depth
     $ CLI_common.o_taint_intrafile $ CLI_common.o_disable_intrafile
-    $ o_effect_guards
+    $ o_effect_guards $ CLI_common.o_no_taint_liveness
     $ o_replacement
     $ o_rewrite_rule_ids $ o_sarif $ o_sarif_outputs $ o_scan_unknown_extensions
     $ o_semgrepignore_filename $ o_severity $ o_show_supported_languages

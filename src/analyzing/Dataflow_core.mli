@@ -64,6 +64,17 @@ module Make (F : Flow) : sig
 
   val new_node_array : F.flow -> 'a -> 'a array
 
+  (** An element of a weak topological order: a node, or a component (a
+      cycle) with its head and the order of its body. *)
+  type wto_element = Vertex of nodei | Component of nodei * wto_element list
+
+  (** The weak topological order (Bourdoncle) of the nodes reachable from
+      the entry, the order of [Weak_topological_order]. Its elements are a
+      topological order of the strongly connected components of the graph:
+      an edge between two of them goes from an earlier element to a later
+      one. *)
+  val forward_weak_topological_order : F.flow -> wto_element list
+
   (* debugging output *)
   val display_mapping : F.flow -> 'env mapping -> ('env -> string) -> unit
 end

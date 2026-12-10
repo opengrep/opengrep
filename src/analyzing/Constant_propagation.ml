@@ -663,8 +663,7 @@ let propagate_dataflow lang ast =
         AST_to_IL.stmt lang (G.Block (Tok.unsafe_fake_bracket ast) |> G.s)
       in
       (* Top-level function. No need to use CFG_build.cfg_of_gfdef here. *)
-      let cfg, lambdas = CFG_build.cfg_of_stmts xs in
-      propagate_dataflow_one_function lang IL.{ params = []; cfg; lambdas }
+      propagate_dataflow_one_function lang (CFG_build.fun_cfg_of_stmts xs)
   | _ ->
       (* We consider the top-level function the interior of a degenerate function,
          and simply run constant propagation on that.
@@ -674,8 +673,7 @@ let propagate_dataflow lang ast =
       *)
       let xs = AST_to_IL.stmt lang (G.stmt1 ast) in
       (* Top-level function. No need to use CFG_build.cfg_of_gfdef here. *)
-      let cfg, lambdas = CFG_build.cfg_of_stmts xs in
-      let top = IL.{ params = []; cfg; lambdas } in
+      let top = CFG_build.fun_cfg_of_stmts xs in
       (* A function is lowered once: a lambda gets the CFG that lowering its
          enclosing function or the top level built for it. *)
       let lambda_cfgs : IL.fun_cfg Function_orig_table.t =

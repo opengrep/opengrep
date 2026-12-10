@@ -26,7 +26,10 @@ let check_var_def (taint_inst : Taint_rule_inst.t) env id ii expr =
     |> G.e |> G.exprstmt
   in
   let xs = AST_to_IL.stmt taint_inst.lang assign in
-  let cfg, lambdas = CFG_build.cfg_of_stmts xs in
+  let fun_cfg =
+    CFG_build.fun_cfg_of_stmts xs
+    |> Dataflow_tainting.with_liveness ~taint_liveness:taint_inst.taint_liveness
+  in
   Log.debug (fun m ->
       m
         "Taint_input_env:\n\
@@ -36,10 +39,9 @@ let check_var_def (taint_inst : Taint_rule_inst.t) env id ii expr =
         (fst id));
   let effects, end_mapping =
     (* There could be taint effects indeed, e.g. if 'expr' is `sink(taint)`. *)
-    Dataflow_tainting.fixpoint taint_inst ~in_env:env
-      IL.{ params = []; cfg; lambdas }
+    Dataflow_tainting.fixpoint taint_inst ~in_env:env fun_cfg
   in
-  let out_env = end_mapping.(cfg.exit).Dataflow_core.out_env in
+  let out_env = end_mapping.(fun_cfg.cfg.exit).Dataflow_core.out_env in
   let lval : IL.lval = { base = Var name; rev_offset = [] } in
   let xtaint = Taint_lval_env.find_lval_xtaint taint_inst.lang out_env lval in
   (xtaint, effects)

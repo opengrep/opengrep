@@ -90,7 +90,7 @@ let cmdline_term : conf Term.t =
       opengrep_ignore_pattern
       optimizations output rewrite_rule_ids sarif sarif_outputs
       scan_unknown_extensions skin subdir suppress_errors enable_interfile
-      taint_interfile_depth taint_intrafile disable_intrafile
+      taint_interfile_depth taint_intrafile disable_intrafile no_taint_liveness
       text text_outputs time_flag timeout
       timeout_interfile timeout_threshold use_git vim vim_outputs =
     let output_format : Output_format.t =
@@ -162,6 +162,7 @@ let cmdline_term : conf Term.t =
         matching_explanations;
         taint_intrafile;
         effect_guards = false;
+        taint_liveness = not no_taint_liveness;
         enable_interfile;
         taint_interfile_depth;
         disable_intrafile;
@@ -278,6 +279,7 @@ let cmdline_term : conf Term.t =
     $ o_suppress_errors $ CLI_common.o_enable_interfile
     $ CLI_common.o_interfile_depth
     $ CLI_common.o_taint_intrafile $ CLI_common.o_disable_intrafile
+    $ CLI_common.o_no_taint_liveness
     $ SC.o_text $ SC.o_text_outputs
     $ SC.o_time $ SC.o_timeout $ SC.o_timeout_interfile
     $ SC.o_timeout_threshold $ SC.o_use_git $ SC.o_vim $ SC.o_vim_outputs)

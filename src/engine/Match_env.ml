@@ -53,6 +53,10 @@ type xconfig = {
    *)
   matching_explanations : bool;
   filter_irrelevant_rules : prefilter_config;
+  (* whether the taint analysis computes the liveness of the temporaries of
+     its CFGs, for all the rules: in the interfile analysis the CFGs of a
+     file are shared by the rules *)
+  taint_liveness : bool;
 }
 
 type env = {
@@ -150,4 +154,5 @@ let default_xconfig =
      * true when running as part of the regular code path (not testing code)
      *)
     filter_irrelevant_rules = NoPrefiltering;
+    taint_liveness = true;
   }
