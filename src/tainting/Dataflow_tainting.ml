@@ -894,7 +894,8 @@ let is_type_or_module (name : IL.name) : bool =
    such as [Paths.get(name)] or [requests.get(url)], calls a function whose
    result may depend on its arguments: where default propagation is on, it
    takes no receiver read. The other models apply to every receiver, as the
-   write [Registry.add(x)]. *)
+   write [Registry.add(x)]. A default value is an argument, so a receiver
+   read with a default applies only where default propagation is on. *)
 let try_builtin_fallback_on_receiver (env : env) ~(on_type_or_module : bool)
     (func_name : string) (arity : int)
     (result : Shape_and_sig.Signature.t option) :
@@ -910,6 +911,9 @@ let try_builtin_fallback_on_receiver (env : env) ~(on_type_or_module : bool)
       let propagates = propagate_through_functions env in
       let receiver_read =
         if propagates && on_type_or_module then None
+        else if propagates then
+          lookup Shape_and_sig.Builtin_receiver_read_with_default None
+          |> lookup Shape_and_sig.Builtin_receiver_read
         else lookup Shape_and_sig.Builtin_receiver_read None
       in
       lookup Shape_and_sig.Builtin_other receiver_read

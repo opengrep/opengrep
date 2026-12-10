@@ -1327,10 +1327,14 @@ type signature_database = {
 }
 
 (* The kind of a builtin model. A receiver read is a method whose result is
-   the receiver's taint, as the collection read [list.get(i)]. Any other
-   model is a [Builtin_other]: a function, a method that takes a function, a
-   method that writes its receiver. *)
-type builtin_kind = Builtin_other | Builtin_receiver_read
+   the receiver's taint, as the collection read [list.get(i)]; a receiver
+   read with a default also returns one argument, as [d.get(k, default)].
+   Any other model is a [Builtin_other]: a function, a method that takes a
+   function, a method that writes its receiver. *)
+type builtin_kind =
+  | Builtin_other
+  | Builtin_receiver_read
+  | Builtin_receiver_read_with_default
 [@@deriving ord, show]
 
 (** Separate database for builtin function signatures.
