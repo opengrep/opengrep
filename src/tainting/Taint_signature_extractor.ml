@@ -406,7 +406,7 @@ let mk_global_assumptions_with_sids (lang : Lang.t)
              {
                ident = (var_name, fake_tok);
                sid;
-               id_info = G.empty_id_info ();
+               id_info = G.basic_id_info (G.Global, sid);
              }
          in
          let il_lval : IL.lval = { base = Var var_id; rev_offset = [] } in
