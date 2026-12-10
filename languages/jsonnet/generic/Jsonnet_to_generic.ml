@@ -354,10 +354,15 @@ and map_obj_member env v : G.field =
 and map_field env v : G.definition =
   let { fld_name; fld_attr; fld_hidden; fld_value } = v in
   let entname = map_field_name env fld_name in
-  let _fld_attrTODO = (map_option map_attribute) env fld_attr in
+  let attrs =
+    (map_option map_attribute) env fld_attr
+    |> Option.map (fun (plus : G.tok) ->
+           G.OtherAttribute ((G.plus_field_tag, plus), []))
+    |> Option.to_list
+  in
   let _fld_hiddenTODO = (map_wrap map_hidden) env fld_hidden in
   let fld_value = map_expr env fld_value in
-  let ent = { G.name = entname; tparams = None; attrs = [] } in
+  let ent = { G.name = entname; tparams = None; attrs } in
   (* alt? FldDefColon? *)
   let def =
     G.VarDef { G.vinit = Some fld_value; vtype = None; vtok = G.no_sc }

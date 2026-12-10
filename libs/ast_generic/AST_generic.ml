@@ -2576,6 +2576,11 @@ let using_tag = "using"
  * argument of [f], which is an associated item of the type. *)
 let qualified_path_type_tag = "QualifiedPathType"
 
+(* The tag of the attribute of a Jsonnet field [f+: v], which adds [v] to the
+ * field [f] of the object it extends
+ * ([OtherAttribute ((plus_field_tag, _), [])]). *)
+let plus_field_tag = "PlusField"
+
 (* Synthetic [parameter_classic] for a destructuring [ParamPattern].
  * Pass [~index:i] when constructing a parameter list with multiple
  * destructures so each gets a distinct [!!_implicit_param!_i] binder;

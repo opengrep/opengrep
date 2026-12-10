@@ -1645,7 +1645,7 @@ and map_expression_except_range (env : env) (x : CST.expression_except_range) =
       let body =
         List.fold_left
           (fun (body : G.expr) ((dots, base) : Tok.t * G.expr) ->
-            G.OtherExpr (("RecordWith", dots), [ G.E body; G.E base ]) |> G.e)
+            G.OtherExpr (("RecordWith", dots), [ G.E base; G.E body ]) |> G.e)
           (G.Record (l, fields, r) |> G.e)
           bases
       in
