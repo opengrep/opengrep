@@ -22,7 +22,10 @@ val capture_and_log_stderr : (unit -> 'a) -> 'a
    is found. *)
 val resolve_program : Cmd.t -> (Bos.Cmd.t, [> Rresult.R.msg ]) result
 
-(* Restricts the search for programs to the absolute entries of PATH. *)
+(* Restricts the search for programs to the absolute entries of PATH, for
+   this process and the programs it starts. On Windows it also sets
+   NoDefaultCurrentDirectoryInExePath, so that the current directory is not
+   searched first. Called once, at start-up. *)
 val restrict_program_search : unit -> unit
 
 val string_of_run_with_stderr :

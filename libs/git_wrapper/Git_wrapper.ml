@@ -51,6 +51,9 @@ module Log = Log_git_wrapper.Log
  *)
 let git : Cmd.name = Cmd.Name "git"
 
+(* Given to every git command: a bare repository is used only when given
+   explicitly, never one found from the working directory, which can be
+   among the scanned files. *)
 let git_options : Cmd.args = [ "-c"; "safe.bareRepository=explicit" ]
 let git_cmd (args : Cmd.args) : Cmd.t = (git, git_options @ args)
 
@@ -700,7 +703,8 @@ let run_with_worktree (caps : < Cap.chdir ; Cap.tmp >) ~commit ?branch f =
   | Error (`Msg e) -> raise (Error e)
 
 (* Makes a path that git lists from the root of the repository relative to
-   [cwd]. *)
+   [cwd]. A file outside [cwd] keeps a '../' prefix; git's '--relative' would
+   drop it from the diff. *)
 let path_from_cwd ?(cwd : Fpath.t option) () : string -> string =
   let abs_cwd =
     (match cwd with
@@ -758,6 +762,8 @@ let status ?cwd ?commit () =
   let removed = ref [] in
   let unmerged = ref [] in
   let renamed = ref [] in
+  (* '-z --name-status' gives a status letter, then two paths for a rename
+     and one for any other change. *)
   let rec parse (entries : string list) : unit =
     match entries with
     | typ :: path :: tail -> (

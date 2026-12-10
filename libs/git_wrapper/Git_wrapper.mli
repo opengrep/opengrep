@@ -115,7 +115,9 @@ type status = {
 }
 [@@deriving show]
 
-(* The status of the whole repository, with paths relative to [cwd]. *)
+(* The status of the whole repository, with paths relative to [cwd], the
+   current directory by default. A changed file outside it is listed with a
+   '../' prefix. *)
 val status : ?cwd:Fpath.t -> ?commit:string -> unit -> status
 
 (*
