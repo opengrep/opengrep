@@ -240,7 +240,7 @@ let scan_baseline_and_remove_duplicates (caps : < Cap.chdir ; Cap.tmp >)
           Git_wrapper.run_with_worktree caps ~commit (fun () ->
               Globals.reset ();
               (* relative paths refer to the same files in the baseline
-                 worktree *)
+                 worktree; an absolute path is the file of the head *)
               let in_baseline ({ target_fpath; _ } : Target_and_root.t) : bool =
                 let x = !!(from_cwd target_fpath) in
                 Sys.file_exists x
@@ -271,7 +271,13 @@ let scan_baseline_and_remove_duplicates (caps : < Cap.chdir ; Cap.tmp >)
               in
               let interfile_targets () : replay_input =
                   (* targets and their project roots, found again in the
-                     baseline worktree as in the head scan *)
+                     baseline worktree as in the head scan. An interfile
+                     match depends on files that have no match of their own,
+                     so the matched targets alone do not reproduce it, and a
+                     finding of the baseline would be reported as new.
+                     Without its root a target falls back to the current
+                     directory: a scan from a subdirectory, or with several
+                     roots, would miss the files outside it. *)
                   (* the roots relative to the current directory, as the
                      targets are: an absolute root is the head checkout, and
                      the replay would scan that, not the baseline *)
@@ -399,11 +405,14 @@ let scan_baseline (caps : < Cap.chdir ; Cap.tmp >) (conf : Scan_CLI.conf)
     | Find_targets.Rev rev -> rev
   in
   let status = Git_wrapper.status ~cwd:(Fpath.v ".") ~commit () in
-  (* Paths are matched relative to the current directory; the targets are
-     scanned and reported as given. *)
+  (* Paths are matched relative to the current directory, the form git
+     lists; the targets are scanned and reported as given. A target of an
+     absolute root, or of a root above the current directory, would
+     otherwise match none of git's paths, and the scan would report nothing. *)
   let cwd = Rpath.getcwd () |> Rpath.to_fpath |> Fpath.to_dir_path in
-  (* [cwd] is resolved, so the directory of each target is resolved too; a
-     target that is a symlink keeps the name git lists. *)
+  (* [cwd] is resolved, so the directory of each target is resolved too: a
+     root can go through a symbolic link ('/tmp' on macOS, a junction on
+     Windows). A target that is a symlink keeps the name git lists. *)
   let resolved_dirs : (Fpath.t, Fpath.t) Hashtbl.t = Hashtbl.create 16 in
   let resolve_dir (dir : Fpath.t) : Fpath.t =
     match Hashtbl.find_opt resolved_dirs dir with

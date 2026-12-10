@@ -449,9 +449,11 @@ let filter_paths
          Hashtbl.replace roots (root_ppath root) ());
   (* The files under an ignored directory are dropped untested and the
      directory is reported once, as pysemgrep did; an ignored ancestor
-     above the scanning root is left to the filter below. The files under
-     a directory below a scanning root that is not a real directory are
-     dropped too. *)
+     above the scanning root is left to the filter below, since the path to
+     the root may go through a symlink. The files under a directory below a
+     scanning root that is not a real directory are dropped too: git lists
+     what its index holds, which can be a directory where the checkout has
+     a symlink. *)
   let under_dropped_dir (fppath : Fppath.t) : bool =
     (* the ancestors from the project root down; [below] is the number of
        segments of the file under the ancestor being looked at *)
