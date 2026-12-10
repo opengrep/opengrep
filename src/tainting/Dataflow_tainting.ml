@@ -3491,6 +3491,10 @@ let prune_branch_if_unreachable (lang : Lang.t) (cond : IL.exp)
       Lval_env.mark_dead in'
   | _ -> in'
 
+let guards_are_recognised (env : env) : bool =
+  env.taint_inst.options.effect_guards
+  || Lang.equal env.taint_inst.lang Lang.Clojure
+
 (* Guards for a branch condition ([Effect_guard.of_branch_cond] converts
  * the cond to DNF and splits a single conjunction into one guard per
  * literal, so the active-guard set tracks atoms individually and
@@ -3503,9 +3507,10 @@ let prune_branch_if_unreachable (lang : Lang.t) (cond : IL.exp)
  * [top]). *)
 let recognised_guards (env : env) ~(negated : bool) (params : IL.param list)
     (cond : IL.exp) : Effect_guard.t list =
-  if env.taint_inst.options.effect_guards then
+  if not (guards_are_recognised env) then []
+  else if env.taint_inst.options.effect_guards then
     Effect_guard.of_branch_cond ~negated params cond
-  else if Lang.equal env.taint_inst.lang Lang.Clojure then
+  else
     Effect_guard.of_branch_cond ~negated params cond
     |> List.filter (fun (g : Effect_guard.t) ->
            g.cond
@@ -3513,7 +3518,6 @@ let recognised_guards (env : env) ~(negated : bool) (params : IL.param list)
                   clause
                   |> List.for_all (fun (l : Effect_guard.literal) ->
                          Effect_guard.is_length_atom l.atom.node)))
-  else []
 
 let rec transfer : env -> fun_cfg:F.fun_cfg -> Lval_env.t D.transfn =
  fun enter_env ~fun_cfg
@@ -3595,8 +3599,10 @@ let rec transfer : env -> fun_cfg:F.fun_cfg -> Lval_env.t D.transfn =
          * it is dropped at stamp time: the IL is non-SSA, so a later read of
          * this name may observe a different value than a guard established
          * earlier on the path assumed. *)
+        (* Without recognised guards the active guards stay empty, and
+         * [Lval_env.live_guards] never reads the reassigned variables. *)
         (match opt_lval with
-        | Some { IL.base = IL.Var name; _ } ->
+        | Some { IL.base = IL.Var name; _ } when guards_are_recognised env ->
             Lval_env.mark_reassigned name out_lval_env
         | _ -> out_lval_env)
     | NCond (_tok, e)
