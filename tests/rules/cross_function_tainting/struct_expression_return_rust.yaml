@@ -1,0 +1,11 @@
+rules:
+  - id: struct_expression_return_rust
+    message: tainted data reaches a sink
+    languages:
+      - rust
+    severity: ERROR
+    mode: taint
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)
