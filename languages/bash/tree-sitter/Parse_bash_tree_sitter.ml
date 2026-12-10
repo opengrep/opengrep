@@ -571,21 +571,39 @@ and expansion (env : env) ((v1, v2, v3, v4) : CST.expansion) :
   in
   (* TODO: need to handle all the cases other than just a variable
      like ${foo} *)
+  (* Operand punctuation (e.g. '|' in '${v%%|*}') is operand text, not an operator:
+     keep it with its own token range. *)
+  let punctuation (x : CST.expansion_punctuation) =
+    match x with
+    | `SEMI tok (* ";" *)
+    | `BAR tok (* "|" *)
+    | `AMP tok (* "&" *)
+    | `LPAR tok (* "(" *)
+    | `RPAR tok (* ")" *)
+    | `LT tok (* "<" *)
+    | `GT tok (* ">" *) ->
+        Special_character (str env tok)
+  in
   let opt_variable, words =
     match v3 with
     | Some x -> (
         match x with
-        | `Var_name_EQ_opt_choice_conc (v1, v2, v3) ->
+        | `Var_name_EQ_opt_choice_conc_rep_expa_punc_opt_choice_conc (v1, v2, v3, v4)
+          ->
             (* TODO *)
             let var_name = Simple_variable_name (str env v1) in
             let _v2 = token env v2 (* "=" *) in
-            let words =
-              match v3 with
+            let literal_opt = function
               | Some x -> [ literal env x ]
               | None -> []
             in
+            let words =
+              literal_opt v3
+              @ List.concat
+                  (List_.map (fun (p, lit) -> punctuation p :: literal_opt lit) v4)
+            in
             (Some var_name, words)
-        | `Choice_subs_opt_tok_prec_p1_slash_opt_regex_rep_choice_choice_conc
+        | `Choice_subs_opt_tok_prec_p1_slash_opt_regex_choice_rep_choice_choice_conc
             (v1, v2, v3) ->
             let _v2_TODO () =
               match v2 with
@@ -599,20 +617,25 @@ and expansion (env : env) ((v1, v2, v3, v4) : CST.expansion) :
                   todo env (v1, v2)
               | None -> todo env ()
             in
+            let operand x =
+              match x with
+              | `Choice_conc x -> Some (literal env x)
+              | `Expa_punc x -> Some (punctuation x)
+              | `COLON _ (* ":" *)
+              | `COLONQMARK _ (* ":?" *)
+              | `EQ _ (* "=" *)
+              | `COLONDASH _ (* ":-" *)
+              | `PERC _ (* "%" *)
+              | `DASH _ (* "-" *)
+              | `HASH _ (* "#" *) ->
+                  None
+            in
             let operands =
-              List_.filter_map
-                (fun x ->
-                  match x with
-                  | `Choice_conc x -> Some (literal env x)
-                  | `COLON _ (* ":" *)
-                  | `COLONQMARK _ (* ":?" *)
-                  | `EQ _ (* "=" *)
-                  | `COLONDASH _ (* ":-" *)
-                  | `PERC _ (* "%" *)
-                  | `DASH _ (* "-" *)
-                  | `HASH _ (* "#" *) ->
-                      None)
-                v3
+              match v3 with
+              | `Rep_choice_choice_conc xs -> List_.filter_map operand xs
+              (* the zero-width operator marker carries no text *)
+              | `Expa_op_rep1_choice_choice_conc (_marker, xs) ->
+                  List_.filter_map operand xs
             in
             (match v1 with
             | `Subs x ->
