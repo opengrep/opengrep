@@ -1172,7 +1172,7 @@ let run_pipeline (caps : < Cap.fork >)
   let process (file : Fpath.t) =
     let file = absolutize file in
     let { Parsing_result2.ast; skipped_tokens; _ } =
-      Parse_target.parse_and_resolve_name lang file
+      Parse_target.parse_and_resolve_name ~mark_types_and_modules:true lang file
     in
     let mp =
       Module_paths.module_qn_of_file ~cfg ~go_modules ~rust_crates

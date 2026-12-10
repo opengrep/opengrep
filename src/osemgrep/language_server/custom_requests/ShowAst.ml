@@ -65,7 +65,7 @@ let on_request _server (params : Jsonrpc.Structured.t option) =
   let lang = Lang.lang_of_filename_exn file in
   (* copied from -dump_ast *)
   let { Parsing_result2.ast; _ } =
-    if named then Parse_target.parse_and_resolve_name lang file
+    if named then Parse_target.parse_and_resolve_name ~mark_types_and_modules:true lang file
     else Parse_target.just_parse_with_lang lang file
   in
   let v = Meta_AST.vof_any (AST_generic.Pr ast) in

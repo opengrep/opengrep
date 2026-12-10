@@ -8,7 +8,7 @@ let range_to_ast (file : Fpath.t) (lang : Lang.t) (s : string) : AST_generic.any
   let r = Range.range_of_linecol_spec s file in
   let ast = Parse_target.parse_and_resolve_name_fail_if_partial lang file in
   let a_opt = Range_to_AST.any_at_range_all r ast in
-  Naming_AST.resolve lang ast;
+  Naming_AST.resolve ~mark_types_and_modules:true lang ast;
   Constant_propagation.propagate_basic lang ast;
   Constant_propagation.propagate_dataflow lang ast;
   match a_opt with

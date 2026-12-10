@@ -33,7 +33,7 @@ let timed (name : string) (f : unit -> 'a) : 'a =
 let parse_file (lang : Lang.t) (file : Fpath.t)
     : G.program * Tok.location list =
   let { Parsing_result2.ast; skipped_tokens; _ } =
-    Parse_target.parse_and_resolve_name lang file
+    Parse_target.parse_and_resolve_name ~mark_types_and_modules:true lang file
   in
   (ast, skipped_tokens)
 

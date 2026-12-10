@@ -387,7 +387,9 @@ type env = {
   (* Rust: the constants and unit structs declared so far, to which an
      identifier pattern refers instead of binding a new variable. *)
   path_pattern_items : SIdSet.t ref;
-  file_bindings : file_bindings;
+  (* the bindings on which a mark of a type or a module depends; [None]: no
+     use is marked *)
+  file_bindings : file_bindings option;
 }
 
 let fresh_binding (env : env) : int =
@@ -455,7 +457,7 @@ let namespaces_of ((module N) : (module Lang_namespaces.NAMESPACES)) :
   }
 
 let default_env (namespaces : namespaces) (lang : Lang.t) (file : string)
-    (file_bindings : file_bindings) : env =
+    (file_bindings : file_bindings option) : env =
   {
     ctx = ref [ AtToplevel ];
     names = default_scopes ();
@@ -575,24 +577,30 @@ let lookup_position_opt ~(class_attr : bool)
    bind values may hide the type, as a field that a class inherits or a
    static import brings in does (JLS 6.4.2, C# 12.8.4). *)
 let refers_to_type (env : env) (ns : namespace_hash) (s : string) : bool =
-  mem_namespace ns env.namespaces.type_namespaces
-  && (not env.file_bindings.value_wildcard_import)
-  && not (Common.SSet.mem s env.file_bindings.value_names)
+  match env.file_bindings with
+  | None -> false
+  | Some (bindings : file_bindings) ->
+      mem_namespace ns env.namespaces.type_namespaces
+      && (not bindings.value_wildcard_import)
+      && not (Common.SSet.mem s bindings.value_names)
 
 (* Whether a use of [s], unresolved or resolved to a module, refers to the
    module that an import binds: every binding of [s] in the file is an
    import of a module, as in [try: import simplejson as json] followed by
    [except ImportError: import json], and no wildcard import may bind [s]. *)
 let refers_to_module (env : env) (s : string) : bool =
-  env.namespaces.imports_bind_modules
-  && (not env.file_bindings.value_wildcard_import)
-  && (not (Common.SSet.mem s env.file_bindings.value_names))
-  &&
-  match Common.SMap.find_opt s env.file_bindings.import_names with
-  | Some (_ :: _ as imports) -> List.for_all Fun.id imports
-  | Some []
-  | None ->
-      false
+  match env.file_bindings with
+  | None -> false
+  | Some (bindings : file_bindings) -> (
+      env.namespaces.imports_bind_modules
+      && (not bindings.value_wildcard_import)
+      && (not (Common.SSet.mem s bindings.value_names))
+      &&
+      match Common.SMap.find_opt s bindings.import_names with
+      | Some (_ :: _ as imports) -> List.for_all Fun.id imports
+      | Some []
+      | None ->
+          false)
 
 let set_type_or_module (id_info : id_info) : unit =
   id_info.id_flags := IdFlags.set_type_or_module !(id_info.id_flags)
@@ -2315,18 +2323,13 @@ class ['self] file_bindings_visitor (namespaces : namespaces) =
       super#visit_directive bindings d
   end
 
-let no_file_bindings : file_bindings =
-  {
-    value_names = Common.SSet.empty;
-    import_names = Common.SMap.empty;
-    value_wildcard_import = false;
-  }
-
 (* The bindings of the file, read only where a name may be marked as a type
    or a module. *)
-let file_bindings_of_program (namespaces : namespaces) (prog : program) :
-    file_bindings =
-  if namespaces.expressions_refer_to_types || namespaces.imports_bind_modules
+let file_bindings_of_program ~(mark_types_and_modules : bool)
+    (namespaces : namespaces) (prog : program) : file_bindings option =
+  if
+    mark_types_and_modules
+    && (namespaces.expressions_refer_to_types || namespaces.imports_bind_modules)
   then (
     let bindings =
       {
@@ -2337,14 +2340,16 @@ let file_bindings_of_program (namespaces : namespaces) (prog : program) :
       }
     in
     (new file_bindings_visitor namespaces)#visit_program bindings prog;
-    {
-      value_names = !(bindings.values);
-      import_names = !(bindings.imports);
-      value_wildcard_import = !(bindings.wildcard);
-    })
-  else no_file_bindings
+    Some
+      {
+        value_names = !(bindings.values);
+        import_names = !(bindings.imports);
+        value_wildcard_import = !(bindings.wildcard);
+      })
+  else None
 
-let resolve (lang : Lang.t) (prog : program) : unit =
+let resolve ~(mark_types_and_modules : bool) (lang : Lang.t) (prog : program) :
+    unit =
   (* The real file of the program, read off its first real token; used to
      stamp every resolved-name sid with its genuine source path. *)
   let file =
@@ -2354,7 +2359,8 @@ let resolve (lang : Lang.t) (prog : program) : unit =
   in
   let namespaces = namespaces_of (namespaces_of_lang lang) in
   let env =
-    default_env namespaces lang file (file_bindings_of_program namespaces prog)
+    default_env namespaces lang file
+      (file_bindings_of_program ~mark_types_and_modules namespaces prog)
   in
 
   (* coupling: we do similar things in Constant_propagation.ml so if you
