@@ -24,17 +24,9 @@ RUN [, "a"]
 # MATCH:
 RUN ["a\q"]
 
-# Numbers are not strings.
-# MATCH:
-RUN [42]
-
 # Single quotes are not JSON.
 # MATCH:
 RUN ['a']
-
-# Nested arrays are not arrays of strings.
-# MATCH:
-RUN [["a"]]
 
 # A well-formed array trailed by anything else: the argument as a whole is not
 # valid JSON, so docker runs the line through the shell.

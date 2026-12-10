@@ -138,6 +138,25 @@ let intersect_ranges config ~debug_matches xs ys =
   @ merge (Fun.flip left_merge) xs ys
 [@@profiling]
 
+(* Whether [x] and [y] match the same node: their ranges are equal, or one
+ * of them matches a shell command with its redirections and the other the
+ * command (see [Core_match.redirected_command_range_loc]). *)
+let same_node config (x : t) (y : t) : bool =
+  let equal (a : t) (b : t) = included_in config a b && included_in config b a in
+  let command (rv : t) : t option =
+    rv.origin.redirected_command_range_loc
+    |> Option.map (fun ((start_loc, end_loc) : Core_match.range_loc) ->
+           { rv with r = Range.range_of_token_locations start_loc end_loc })
+  in
+  equal x y
+  || (match command y with
+     | Some y -> equal x y
+     | None -> false)
+  ||
+  match command x with
+  | Some x -> equal x y
+  | None -> false
+
 let difference_ranges config pos neg =
   let surviving_pos =
     pos
@@ -154,8 +173,9 @@ let difference_ranges config pos neg =
                     | Inside -> included_in config x y
                     (* pattern-not-regex: x and y exclude each other *)
                     | Regexp -> included_in config x y || included_in config y x
-                    (* pattern-not: we require the ranges to be equal *)
-                    | Plain -> included_in config x y && included_in config y x
+                    (* pattern-not: we require the ranges to be equal, as
+                     * those of matches of the same node *)
+                    | Plain -> same_node config x y
                     (* not: { anywhere: y } -- y cannot occur *)
                     | Anywhere -> true)))
   in

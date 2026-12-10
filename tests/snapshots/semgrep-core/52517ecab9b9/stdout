@@ -1,0 +1,10 @@
+--- begin input files ---
+dockerfile-eval.yaml
+unterminated_quote.dockerfile
+--- end input files ---
+Initialized empty Git repository in <TMP>/<MASKED>/.git/
+[main (root-commit) <MASKED>] Add files
+ 2 files changed, 10 insertions(+)
+ create mode 100644 dockerfile-eval.yaml
+ create mode 100644 unterminated_quote.dockerfile
+{"version":"<MASKED>","results":[{"check_id":"eval","path":"unterminated_quote.dockerfile","start":{"line":4,"col":5,"offset":46},"end":{"line":4,"col":11,"offset":52},"extra":{"metavars":{"$X":{"start":{"line":4,"col":10,"offset":51},"end":{"line":4,"col":11,"offset":52},"abstract_content":"d"}},"message":"eval","metadata":{},"severity":"INFO","fingerprint":"24ed267e2767bc067427d3a2c5f92dbe0cfb648e1086c9463f11644c0671d491011774c4a10a6b2b95a794bd502332bbae6c9fb3e6fac3d2a9d186b0679521cd_0","lines":"RUN eval d","is_ignored":false,"validation_state":"NO_VALIDATOR","engine_kind":"Opengrep"}}],"errors":[{"code":3,"level":"warn","type":["PartialParsing",[{"path":"unterminated_quote.dockerfile","start":{"line":2,"col":10,"offset":21},"end":{"line":2,"col":14,"offset":25}}]],"message":"Syntax error at line unterminated_quote.dockerfile:2:\n reached EOF without closing quote `\"`","path":"unterminated_quote.dockerfile","spans":[{"file":"unterminated_quote.dockerfile","start":{"line":2,"col":10,"offset":21},"end":{"line":2,"col":14,"offset":25}}]}],"paths":{"scanned":["unterminated_quote.dockerfile"]},"interfile_languages_used":[],"skipped_rules":[]}

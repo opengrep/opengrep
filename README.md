@@ -34,6 +34,8 @@ More information: [opengrep.dev](https://opengrep.dev/)
 
 **Supported Languages:** Apex · Bash · C · C++ · C# · Clojure · Crystal · Dart · Dockerfile · Elixir · Go · HTML · Java · JavaScript · JSON · Jsonnet · JSX · Julia · Kotlin · Lisp · Lua · OCaml · PHP · Python · R · Ruby · Rust · Scala · Scheme · Solidity · Swift · Terraform · TSX · TypeScript · Visual Basic · XML · YAML · Generic (ERB, Jinja, etc.)
 
+Dockerfile rules scan the files named `Dockerfile` or `Containerfile` (also in lowercase) and the files with the extensions `.dockerfile`, `.Dockerfile`, `.containerfile` and `.Containerfile`.
+
 ## Installation
 
 ### Quick install (recommended)

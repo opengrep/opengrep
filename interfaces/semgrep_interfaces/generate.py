@@ -292,14 +292,17 @@ LANGUAGES : List[Language] = [
     Language(
         comment="""'Dockerfile' is the only standard name for Dockerfiles.
 The extension '.Dockerfile' is cited in the official documentation as
-a popular extension. Whatever naming scheme is used in practice and is
-not ambiguous is welcome here.
+a popular extension. 'Containerfile' is the name that Podman and Buildah
+read, in the same format. Whatever naming scheme is used in practice and
+is not ambiguous is welcome here.
 """,
         id_="dockerfile",
         name="Dockerfile",
         keys=["dockerfile", "docker"],
         # Extensions don't need start with a "."?
-        exts=[".dockerfile", ".Dockerfile", "Dockerfile", "dockerfile"],
+        exts=[".dockerfile", ".Dockerfile", "Dockerfile", "dockerfile",
+              ".containerfile", ".Containerfile", "Containerfile",
+              "containerfile"],
         example_ext=".dockerfile",
         maturity=Maturity.ALPHA,
         shebangs=[]

@@ -37,4 +37,4 @@ val parse_and_resolve_name_strict : Lang.t -> Fpath.t -> AST_generic.program
 val just_parse_with_lang_ref : (Lang.t -> Fpath.t -> Parsing_result2.t) ref
 
 (* returns a Output_from_core.PartialParsing error *)
-val errors_from_skipped_tokens : Tok.location list -> Core_error.ErrorSet.t
+val errors_from_skipped_tokens : Parsing_error.skipped list -> Core_error.ErrorSet.t

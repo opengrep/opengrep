@@ -1,0 +1,12 @@
+rules:
+  - id: brace-taint
+    message: sink gets the output of source_cmd
+    languages: [bash]
+    severity: ERROR
+    mode: taint
+    options:
+      taint_assume_safe_functions: true
+    pattern-sources:
+      - pattern: $(source_cmd)
+    pattern-sinks:
+      - pattern: sink ...

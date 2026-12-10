@@ -47,6 +47,16 @@ type rec_point_lvals =
   | Loop_rec_point of lval list (* loop binding lvals *)
   | Fn_rec_point of lval (* one parameter, destructured in body. *)
 
+module SIdSet = Set.Make (G.SId)
+
+(* The sids of the labels that start and end the statements of subshells *)
+type subshell_bounds = { enters : SIdSet.t; leaves : SIdSet.t }
+
+(* The names of the labels of a subshell, for the dumps of the IL *)
+let subshell_enter_label : string = "__subshell_enter"
+let subshell_leave_label : string = "__subshell_leave"
+let subshell_exit_label : string = "__subshell_exit"
+
 type env = {
   lang : Lang.t;
   (* The real file of the program being lowered.  Every synthetic-temp sid is
@@ -63,7 +73,26 @@ type env = {
      number of loops up, we keep a stack of break labels instead of just one
   *)
   break_labels : label list;
-  cont_label : label option;
+  (* The continue labels of the enclosing loops, innermost first, for
+     `continue n` *)
+  cont_labels : label list;
+  (* Bash: the label at the end of the subshell being lowered, which
+     `return` and `exit` jump to, so that the assignments of the subshell
+     are restored *)
+  subshell_exit : label option;
+  (* Bash: the labels that start and end the statements of the subshells
+     lowered so far, which [subshell_copies] of an enclosing subshell skips;
+     one per lowering, shared by its environments *)
+  subshell_bounds : subshell_bounds ref;
+  (* Bash: the standard input of the commands being lowered, with the token
+     of the operator that connects it: the output of the previous stage of
+     a pipeline, or the value of a here-string or of a here-document. None
+     when it is unknown, as outside a pipeline or for a file. *)
+  stdin : (Tok.t * exp) option;
+  (* Bash: the variable that collects the standard output of the commands
+     being lowered, the output of a stage of a pipeline or of a command
+     substitution; None when nothing reads it *)
+  stdout : lval option;
   rec_point_label : label option;
   rec_point_lvals : rec_point_lvals option;
   inside_function : bool;
@@ -96,15 +125,19 @@ type env = {
    * the consumer sends in, which no argument of the method says anything
    * about. *)
   yield_block : name option;
-  (* The variable that the output of each command of the function being
-   * lowered is appended to, and that the function returns, when its result
-   * is that output (see [AST_generic_helpers.command_output_attribute]). *)
-  command_output : name option;
+  (* The variable that collects the output of the function being lowered,
+   * which the function returns, when its result is that output (see
+   * [AST_generic_helpers.command_output_attribute]) *)
+  command_output : lval option;
 }
 
 let empty_env (lang : Lang.t) (file : string) : env =
   { break_labels = [];
-    cont_label = None;
+    cont_labels = [];
+    subshell_exit = None;
+    subshell_bounds = ref { enters = SIdSet.empty; leaves = SIdSet.empty };
+    stdin = None;
+    stdout = None;
     rec_point_label = None;
     rec_point_lvals = None;
     inside_function = false;
@@ -115,9 +148,115 @@ let empty_env (lang : Lang.t) (file : string) : env =
     idx_counter = Atomic.make 1;
     lang }
 
+(* The environment of the body of a function or lambda: the jumps of the
+   enclosing scope do not reach it. *)
+let function_body_env (env : env) : env =
+  {
+    env with
+    cont_labels = [];
+    break_labels = [];
+    subshell_exit = None;
+    stdin = None;
+    stdout = None;
+    rec_point_label = None;
+    rec_point_lvals = None;
+  }
+
 (* Enter a destructuring-assignment context; see [pattern_binds_lvals]. *)
 let assign_pattern_env (env : env) : env =
   { env with pattern_binds_lvals = true }
+
+(*****************************************************************************)
+(* Language predicates *)
+(*****************************************************************************)
+(* The control flow facts of the languages that the lowering follows *)
+
+(* The key of the named argument that passes the standard input to a Bash
+ * command, which is not the name of a shell variable *)
+let stdin_argument : string = "<stdin>"
+
+(* Languages whose pipelines and background commands run in subshells *)
+let commands_run_in_subshells : Lang.t -> bool = function
+  | Bash
+  | Dockerfile ->
+      true
+  | _ -> false
+
+(* Languages in which a switch is a level of `continue n`, which
+ * `continue 1` leaves as `break` does: PHP. *)
+let switch_is_continue_level : Lang.t -> bool = function
+  | Php -> true
+  | _ -> false
+
+(* Languages in which `&&` and `||` evaluate their right operand only when
+ * the left one does not decide the result, also when their value is
+ * discarded: in Ruby and Crystal they are control flow, and in Bash and
+ * Dockerfile they are lists of commands. *)
+let and_or_statements_are_lazy : Lang.t -> bool = function
+  | Ruby
+  | Crystal
+  | Bash
+  | Dockerfile ->
+      true
+  | _ -> false
+
+(* Languages in which `break n` and `continue n` with an n greater than the
+ * number of enclosing loops act on the outermost loop: Bash. In PHP such
+ * a jump is a compile-time error. *)
+let jump_level_beyond_loops_is_outermost : Lang.t -> bool = function
+  | Bash
+  | Dockerfile ->
+      true
+  | _ -> false
+
+(* Languages whose switch runs only the body of the case that matches *)
+let no_switch_fallthrough : Lang.t -> bool = function
+  | Bash
+  | Dockerfile
+  | Go
+  | Ruby
+  | Crystal
+  | Rust
+  | Move_on_sui
+  | Move_on_aptos
+  | Clojure
+  | Elixir
+  | Kotlin
+  | Python
+  | Python2
+  | Python3
+  | Scala
+  | Vb ->
+      true
+  | _ -> false
+
+(* Languages in which a bare `break` inside a switch exits the enclosing
+ * loop: the switch (Kotlin `when`; Rust, Move and Python `match`; Ruby,
+ * Crystal and Bash `case`) is not a target of `break`. *)
+let break_skips_switch : Lang.t -> bool = function
+  | Bash
+  | Dockerfile
+  | Kotlin
+  | Rust
+  | Move_on_sui
+  | Move_on_aptos
+  | Ruby
+  | Crystal
+  | Python
+  | Python2
+  | Python3 ->
+      true
+  | _ -> false
+
+(* Languages in which `next` and `break` outside a loop act on the block
+ * that holds them, a lambda in the IL: `next v` ends the block with [v], and
+ * `break v` also ends the call that yielded to the block, with [v]. Both are
+ * given as a return from the lambda: Ruby and Crystal. *)
+let jumps_leave_block : Lang.t -> bool = function
+  | Ruby
+  | Crystal ->
+      true
+  | _ -> false
 
 (*****************************************************************************)
 (* Error management *)
@@ -1719,13 +1858,181 @@ and assign_to_record env (tok1, fields, tok2) rhs_exp lhs_orig : stmts * exp =
 (* We set `void` to `true` when the value of the expression is being discarded, in
  * which case, for certain expressions and in certain languages, we assume that the
  * expression has side-effects. See translation of operators below. *)
+(* Bash dispatches a simple command by its name, after the expansions: a
+ * command whose name is the literal word 'break', 'continue', 'return' or
+ * 'exit' runs that builtin, which leaves or resumes a loop, leaves the
+ * function, or ends the shell (or the subshell that runs it). They are
+ * lowered as those jumps; a 'break n' or 'continue n' outside any loop,
+ * which bash reports, is an ordinary call. The prefix assignments of a
+ * builtin outside POSIX mode set the environment of the builtin only: their
+ * values are evaluated and not assigned. Outside POSIX mode a function of
+ * the same name would be called instead of the builtin; the lowering does
+ * not resolve the functions of the program and treats the name as the
+ * builtin. 'exit' in a function ends the function here, the extent of the
+ * CFG of its body. *)
+and shell_control env (args : G.argument list) : stmts option =
+  match H.shell_command_parts args with
+  | { e = G.L (G.String (_, (name, tok), _)); _ } :: words, values ->
+      let ss_values =
+        List.concat_map (fun (value : G.expr) -> fst (expr env value)) values
+      in
+      let goto_level (labels : label list) : stmts option =
+        let level =
+          match words with
+          | [] -> Some 1
+          | [ { e = G.L (G.String (_, (n, _), _)); _ } ] -> int_of_string_opt n
+          | _ -> None
+        in
+        let* n = level in
+        let* lbl = nth_enclosing_label env labels n in
+        Some [ mk_s (Goto (tok, lbl)) ]
+      in
+      let leave () : stmts =
+        let ss, e =
+          match words with
+          | [ status ] -> expr env status
+          | _ -> expr_opt env tok None
+        in
+        ss @ [ return_or_leave_subshell env tok e ]
+      in
+      let jump =
+        match (name, words) with
+        | "break", _ -> goto_level env.break_labels
+        | "continue", _ -> goto_level env.cont_labels
+        | ("return" | "exit"), ([] | [ _ ]) -> Some (leave ())
+        | _ -> None
+      in
+      Option.map (fun (ss : stmts) -> ss_values @ ss) jump
+  | _ -> None
+
+(* A call of a hidden function of the shell front ends is lowered as its
+ * construct, the other expressions by [expr_aux_generic] *)
 and expr_aux env ?(void = false) g_expr : stmts * exp =
+  match g_expr.G.e with
+  | G.Call (callee, args) -> (
+      match H.shell_construct_of_callee callee with
+      | Some construct ->
+          shell_construct env ~void (SameAs g_expr) construct callee args
+      | None -> expr_aux_generic env ~void g_expr)
+  | _ -> expr_aux_generic env ~void g_expr
+
+(* The value of a construct of the shell front ends: a command, which may
+ * be a builtin that jumps; a coprocess, which runs in a subshell; the
+ * expansion of a variable without operators, which is its value, also in
+ * double quotes ([H.variable_of_quoted_expansion]); a concatenation, of the
+ * values of its parts; a substitution, an arithmetic
+ * expansion or command, a test, a 'time' and a translated string, the
+ * value of their operand; an expansion with operators, a tuple of the
+ * variable and the words of the operators; a brace expansion, the list of
+ * the values of its elements, which the words it expands to are made of,
+ * without listing them: neither is a string that constant propagation
+ * could take for the value. The others are calls of unknown functions. *)
+and shell_construct env ~void (eorig : orig) (construct : H.shell_construct)
+    (callee : G.expr) (args : G.argument list G.bracket) : stmts * exp =
+  let call () = call_generic env ~void (G.fake "call") eorig callee args in
+  let positional, options = H.shell_command_parts (Tok.unbracket args) in
+  (* the value of the operand, which has the range of the construct *)
+  let operand_value () : stmts * exp =
+    match positional with
+    | [ operand ] ->
+        let ss, e = expr env operand in
+        (ss, { e with eorig })
+    | [] -> ([], mk_unit (G.fake "shell") eorig)
+    | _ :: _ :: _ -> call ()
+  in
+  match construct with
+  | H.Command -> (
+      match shell_control env (Tok.unbracket args) with
+      | Some ss -> (ss, mk_unit (G.fake "builtin") eorig)
+      | None -> command env ~void eorig callee args)
+  | H.Coproc ->
+      (* the standard input of a coprocess is a pipe from the shell *)
+      let ss, args =
+        subshell_arguments
+          { env with stdin = None; stdout = None }
+          (Tok.unbracket args)
+      in
+      let ss_callee, callee = expr env callee in
+      let tmp = fresh_lval env (G.fake "coproc") in
+      ( ss_callee @ ss
+        @ [ mk_s (Instr (mk_i (Call (Some tmp, callee, args)) eorig)) ],
+        mk_e (Fetch tmp) eorig )
+  | H.Expand -> (
+      match options with
+      | [] -> operand_value ()
+      | _ :: _ ->
+          (* '${x:-y}', '${x#p}', '${x/p/r}', '${x@Q}': a value computed
+             from the variable and the words of the operators, a tuple
+             that constant propagation does not take for a string *)
+          let l, _, r = args in
+          let ss, values =
+            List.split (List_.map (expr env) (positional @ options))
+          in
+          (List.concat ss, mk_e (Composite (CTuple, (l, values, r))) eorig))
+  | H.Concat
+  | H.Quoted_concat -> (
+      match H.variable_of_quoted_expansion callee (Tok.unbracket args) with
+      | Some variable ->
+          (* The value keeps the quoted word as its original expression:
+           * the symbolic value of a variable assigned the word is the word,
+           * or the value of the expanded variable when that has one. *)
+          let ss, variable_exp = expr env variable in
+          (ss, { variable_exp with eorig })
+      | None ->
+          let ss, args = arguments env (Tok.unbracket args) in
+          (ss, mk_e (Operator ((G.Concat, G.fake "concat"), args)) eorig))
+  (* the value of '$(...)', '<(...)' and zsh's '=(...)' is the output of
+   * their commands *)
+  | H.Cmd_subst
+  | H.Proc_subst
+  | H.Proc_subst_temp -> (
+      match positional with
+      | [ operand ] ->
+          let output = fresh_lval env (G.fake "output") in
+          let ss, _ = expr { env with stdout = Some output } operand in
+          ( empty_output output @ ss,
+            mk_e (Fetch output) eorig )
+      | [] -> ([], mk_unit (G.fake "shell") eorig)
+      | _ :: _ :: _ -> call ())
+  | H.Proc_subst_out
+  | H.Arithm_exp
+  | H.Arithm_cmd
+  | H.Test
+  | H.Time
+  | H.Translate ->
+      operand_value ()
+  | H.Brace_exp
+  | H.Brace_seq ->
+      let (l, _, r) = args in
+      let ss, elements = List.split (List_.map (expr env) positional) in
+      (List.concat ss, mk_e (Composite (CList, (l, elements, r))) eorig)
+  | H.Var_names
+  | H.Array_keys
+  | H.Redirect ->
+      call ()
+
+and expr_aux_generic env ?(void = false) g_expr : stmts * exp =
   let eorig = SameAs g_expr in
   match g_expr.G.e with
+  (* Bash runs each command of a pipeline, a command in the background and
+   * the command of a coprocess in a subshell. With the 'lastpipe' option,
+   * off by default, the last command of a pipeline would run in the shell
+   * itself; the lowering follows the default. The standard input of a
+   * command in the background is unknown: a non-interactive shell
+   * redirects it from /dev/null. *)
+  | G.Call ({ e = G.IdSpecial (G.Op G.Pipe, tok); _ }, args)
+    when commands_run_in_subshells env.lang ->
+      pipeline env tok eorig (pipeline_operands (Tok.unbracket args))
+  | G.Call ({ e = G.IdSpecial (G.Op (G.Background as op), tok); _ }, args)
+    when commands_run_in_subshells env.lang ->
+      let ss, args =
+        subshell_arguments { env with stdin = None } (Tok.unbracket args)
+      in
+      (ss, mk_e (Operator ((op, tok), args)) eorig)
   | G.Call
       ( { e = G.IdSpecial (G.Op ((G.And | G.Or) as op), tok); _ },
         (_, arg0 :: args, _) )
-    when not void || env.lang =*= Lang.Ruby || env.lang =*= Lang.Crystal ->
+    when (not void) || and_or_statements_are_lazy env.lang ->
       expr_lazy_op env op tok arg0 args eorig
   | G.Call (callee, (_, [ G.Arg e ], _))
     when AST_modifications.is_php_error_suppression env.lang callee ->
@@ -2611,22 +2918,9 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
       | _ ->
           let tok = G.fake "call" in
           call_generic env ~void tok eorig callee args)
-  | G.Call (e, ((l, args_list, r) as args)) -> (
+  | G.Call (e, args) ->
       let tok = G.fake "call" in
-      match AST_generic_helpers.variable_of_quoted_expansion e args_list with
-      | Some variable ->
-          (* The value keeps the quoted word as its original expression:
-           * the symbolic value of a variable assigned the word is the word,
-           * or the value of the expanded variable when that has one. *)
-          let ss, variable_exp = expr_aux env variable in
-          (ss, { variable_exp with eorig })
-      | None -> (
-          match AST_generic_helpers.call_of_shell_command e args_list with
-          | Some (callee, command_args) ->
-              call_with_callee env ~void tok eorig
-                (shell_command_callee env callee)
-                (l, command_args, r)
-          | None -> call_generic env ~void tok eorig e args))
+      call_generic env ~void tok eorig e args
   | G.L lit -> ([], mk_e (Literal lit) eorig)
   | G.DotAccess ({ e = N (Id (("var", _), _)); _ }, _, FN (Id ((s, t), id_info)))
     when is_hcl env.lang ->
@@ -2764,12 +3058,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
       let final_fdef =
         (* NOTE: Reset control-flow labels so that break/continue/recur from
          * the enclosing scope don't bleed into the lambda body. *)
-        function_definition
-          { env with cont_label = None;
-                     break_labels = [];
-                     rec_point_label = None;
-                     rec_point_lvals = None }
-          fdef
+        function_definition (function_body_env env) fdef
       in
       let instr = mk_s (Instr (mk_i (AssignAnon (lval, Lambda final_fdef)) eorig)) in
       ([instr], mk_e (Fetch lval) eorig)
@@ -3283,12 +3572,7 @@ and record env ((_tok, origfields, _) as record_def) : stmts * exp =
                   let lval = fresh_lval env ~str:"_tmp_lambda" (snd fdef.fkind) in
                   (* See NOTE about resetting control-flow labels for lambdas. *)
                   let fdef =
-                    function_definition
-                      { env with cont_label = None;
-                                 rec_point_label = None;
-                                 break_labels = [];
-                                 rec_point_lvals = None }
-                      fdef
+                    function_definition (function_body_env env) fdef
                   in
                   let forig = Related (G.Fld forig) in
                   let instr = mk_s (Instr (mk_i (AssignAnon (lval, Lambda fdef)) forig)) in
@@ -4069,7 +4353,7 @@ and stmt_expr env ?g_expr st : stmts * exp =
       | [] -> ([], mk_unit l (Related (G.S st))))
   | G.Return (t, eorig, _) ->
       let ss_e, expression = expr_opt env t eorig in
-      let ret_stmt = mk_s (Return (t, expression)) in
+      let ret_stmt = return_or_leave_subshell env t expression in
       let ss_unit, unit_e = expr_opt env t None in
       (ss_e @ [ret_stmt] @ ss_unit, unit_e)
   | G.DefStmt (ent, G.VarDef { G.vinit = Some e; vtype = opt_ty; vtok = _ })
@@ -4118,6 +4402,20 @@ and stmt_expr env ?g_expr st : stmts * exp =
         | Some e_gen -> SameAs e_gen
       in
       (ss @ jumps @ bodies @ break_label_s, mk_e (Fetch fresh) eorig)
+  (* Bash: the redirections of a command, then the command, whose value is
+   * the value of the statement *)
+  | G.OtherStmtWithStmt (G.OSWS_Redirection, [ G.E objorig ], stmt1) ->
+      let ss_redirections, command_env = redirections env objorig in
+      let ss, e = stmt_expr command_env stmt1 in
+      (ss_redirections @ ss, e)
+  (* Bash: the value of a subshell, as '$(...)', is that of its statement *)
+  | G.OtherStmtWithStmt ((G.OSWS_Subshell | G.OSWS_Shell_program), _, stmt1) ->
+      let eorig =
+        match g_expr with
+        | None -> related_exp (G.e (G.StmtExpr st))
+        | Some e_gen -> SameAs e_gen
+      in
+      in_subshell env eorig (fun (body_env : env) -> stmt_expr body_env stmt1)
   | __else__ ->
       (* In any case, let's make sure the statement is in the IL translation
        * so that e.g. taint can do its job. *)
@@ -4175,6 +4473,10 @@ and cond env cond_e : stmts * exp =
       let ss_lv, lv = lval_of_ent env ent in
       let instr = mk_s (Instr (mk_i (Assign (lv, e')) (Related def))) in
       (ss_ty @ ss_e @ ss_lv @ [instr], mk_e (Fetch lv) (Related (G.TodoK todok)))
+  (* Bash: 'until' runs its body while its condition fails *)
+  | G.OtherCond ((kind, tok), [ G.E e ]) when String.equal kind H.shell_until_kind
+    ->
+      expr env (G.opcall (G.Not, tok) [ e ])
   | G.OtherCond (categ, xs) ->
       let e = G.OtherExpr (categ, xs) |> G.e in
       log_fixme ToDo (G.E e);
@@ -4320,49 +4622,96 @@ and type_opt env opt_ty : stmts * unit =
 (* Statement *)
 (*****************************************************************************)
 
-and no_switch_fallthrough : Lang.t -> bool = function
-  | Go
-  | Ruby
-  | Crystal
-  | Rust
-  | Move_on_sui
-  | Move_on_aptos
-  | Clojure
-  | Elixir
-  | Kotlin
-  | Python
-  | Python2
-  | Python3
-  | Scala
-  | Vb ->
-      true
-  | _ -> false
+(* A copy of [ss], which a loop runs a second time, with fresh labels for
+ * those that [ss] defines and the jumps to them: a label is defined once in
+ * a function *)
+and relabel env (ss : stmts) : stmts =
+  let rec defined (acc : label list) (ss : stmts) : label list =
+    List.fold_left
+      (fun (acc : label list) (st : IL.stmt) ->
+        match st.s with
+        | Label lbl -> lbl :: acc
+        | If (_, _, ss1, ss2) -> defined (defined acc ss1) ss2
+        | Loop (_, _, ss1) -> defined acc ss1
+        | Try (ss1, catches, ss2, ss3) ->
+            List.fold_left
+              (fun (acc : label list) ((_, ss) : name * stmts) -> defined acc ss)
+              (defined (defined (defined acc ss1) ss2) ss3)
+              catches
+        | Instr _
+        | Return _
+        | Goto _
+        | Throw _
+        | MiscStmt _
+        | FixmeStmt _ ->
+            acc)
+      acc ss
+  in
+  match defined [] ss with
+  | [] -> ss
+  | labels ->
+      let renaming =
+        List_.map
+          (fun (((name, tok), _) as lbl : label) ->
+            (lbl, fresh_label env ~label:name tok))
+          labels
+      in
+      (* the copies of the bounds of a subshell are bounds *)
+      let bounds = !(env.subshell_bounds) in
+      let copied (sids : SIdSet.t) : SIdSet.t =
+        List.fold_left
+          (fun (acc : SIdSet.t) (((_, old), (_, fresh)) : label * label) ->
+            if SIdSet.mem old sids then SIdSet.add fresh acc else acc)
+          sids renaming
+      in
+      env.subshell_bounds :=
+        { enters = copied bounds.enters; leaves = copied bounds.leaves };
+      let rename (lbl : label) : label =
+        match
+          List.find_opt
+            (fun ((old, _) : label * label) -> G.SId.equal (snd old) (snd lbl))
+            renaming
+        with
+        | Some (_, fresh) -> fresh
+        | None -> lbl
+      in
+      let rec copy (ss : stmts) : stmts =
+        List_.map
+          (fun (st : IL.stmt) ->
+            match st.s with
+            | Label lbl -> mk_s (Label (rename lbl))
+            | Goto (tok, lbl) -> mk_s (Goto (tok, rename lbl))
+            | If (tok, e, ss1, ss2) -> mk_s (If (tok, e, copy ss1, copy ss2))
+            | Loop (tok, e, ss1) -> mk_s (Loop (tok, e, copy ss1))
+            | Try (ss1, catches, ss2, ss3) ->
+                mk_s
+                  (Try
+                     ( copy ss1,
+                       List_.map
+                         (fun ((n, ss) : name * stmts) -> (n, copy ss))
+                         catches,
+                       copy ss2,
+                       copy ss3 ))
+            | Instr _
+            | Return _
+            | Throw _
+            | MiscStmt _
+            | FixmeStmt _ ->
+                st)
+          ss
+      in
+      copy ss
 
-(* Languages in which a bare `break` inside a switch exits the enclosing
- * loop: the switch (Kotlin `when`; Rust, Move and Python `match`; Ruby and
- * Crystal `case`) is not a target of `break`. *)
-and break_skips_switch : Lang.t -> bool = function
-  | Kotlin
-  | Rust
-  | Move_on_sui
-  | Move_on_aptos
-  | Ruby
-  | Crystal
-  | Python
-  | Python2
-  | Python3 ->
-      true
-  | _ -> false
-
-(* Languages in which `next` and `break` outside a loop act on the block
- * that holds them, a lambda in the IL: `next v` ends the block with [v], and
- * `break v` also ends the call that yielded to the block, with [v]. Both are
- * given as a return from the lambda: Ruby and Crystal. *)
-and jumps_leave_block : Lang.t -> bool = function
-  | Ruby
-  | Crystal ->
-      true
-  | _ -> false
+(* The target of a jump to the n-th enclosing level of [labels], the
+ * innermost first. *)
+and nth_enclosing_label env (labels : label list) (n : int) : label option =
+  if n < 1 then None
+  else
+    match List.nth_opt labels (n - 1) with
+    | Some lbl -> Some lbl
+    | None when jump_level_beyond_loops_is_outermost env.lang ->
+        List_.last_opt labels
+    | None -> None
 
 (* `next v` or `break v` outside a loop: the block's lambda returns [v]. *)
 and leave_block env tok (lbl_ident : G.label_ident) : stmts =
@@ -4373,6 +4722,467 @@ and leave_block env tok (lbl_ident : G.label_ident) : stmts =
   in
   ss @ [ mk_s (Return (tok, e)) ]
 
+(* A `return` leaves the subshell that runs it, if any, and else the
+ * function, which returns its output when its result is that output, not
+ * the exit status [e]. *)
+and return_or_leave_subshell env tok (e : exp) : IL.stmt =
+  match (env.subshell_exit, env.command_output) with
+  | Some exit_label, _ -> mk_s (Goto (tok, exit_label))
+  | None, Some output -> mk_s (Return (tok, mk_e (Fetch output) NoOrig))
+  | None, None -> mk_s (Return (tok, e))
+
+(* The arguments of a call, each of whose positional arguments runs in a
+ * Bash subshell *)
+and subshell_arguments env (args : G.argument list) : stmts * exp argument list =
+  let rev_ss, args =
+    args
+    |> List.fold_left_map
+         (fun (rev_ss : stmts list) (arg : G.argument) ->
+           match arg with
+           | G.Arg e ->
+               let ss_e, e =
+                 in_subshell env (SameAs e) (fun (body_env : env) -> expr body_env e)
+               in
+               (ss_e :: rev_ss, Unnamed e)
+           | _ ->
+               let ss_a, args = arguments env [ arg ] in
+               (ss_a :: rev_ss, List.hd args))
+         []
+  in
+  (List.concat (List.rev rev_ss), args)
+
+(* A Bash simple command, a call of its words, its prefix assignments and
+ * its standard input. A command whose first word is a literal calls that
+ * word with the list of the other words, which a function of that name
+ * receives as its positional parameters (H.call_of_shell_command); another
+ * command calls the hidden function of the command with its words. Bash
+ * runs a function only when the first word refers to it: 'command f',
+ * 'sudo f' and the other wrappers call the wrapper, which runs a builtin or
+ * a program f. The standard input is the named argument [stdin_argument],
+ * located at the operator that connects it: taint on the standard input
+ * reaches the command, as a sink or a sanitizer of the command, and its
+ * output, the value of the call, as an argument does. A builtin that ignores
+ * its standard input does not take it. The builtins that read variables
+ * assign them the standard input, and a fresh value when it is unknown. These
+ * facts are those of the command that the wrappers run
+ * (H.shell_wrapper_length). *)
+and command env ~void (eorig : orig) (callee : G.expr)
+    (args : G.argument list G.bracket) : stmts * exp =
+  let ss_callee, callee', call_args =
+    match H.call_of_shell_command callee (Tok.unbracket args) with
+    | Some (name, positional_parameters) ->
+        let prefix_assignments =
+          List.filter
+            (fun (arg : G.argument) ->
+              match arg with
+              | G.Arg _ -> false
+              | G.ArgKwd _
+              | G.ArgKwdOptional _
+              | G.ArgType _
+              | G.OtherArg _ ->
+                  true)
+            (Tok.unbracket args)
+        in
+        let ss_callee, callee' = shell_command_callee env name in
+        (ss_callee, callee', positional_parameters @ prefix_assignments)
+    | None ->
+        let ss_callee, callee' = expr env callee in
+        (ss_callee, callee', Tok.unbracket args)
+  in
+  let ss_args, il_args = arguments env call_args in
+  let literal (e : G.expr) : string option =
+    match e.e with
+    | G.L (G.String (_, (text, _), _)) -> Some text
+    | _ -> None
+  in
+  let words, _ = H.shell_command_parts (Tok.unbracket args) in
+  let wrapped = H.shell_wrapper_length (List_.map literal words) in
+  (* the name of the command that runs, its token and its arguments *)
+  let name =
+    match List.filteri (fun (i : int) _ -> i >= wrapped) words with
+    | { e = G.L (G.String (_, (name, name_tok), _)); _ } :: words ->
+        Some (name, name_tok, words, List_.map literal words)
+    | _ -> None
+  in
+  let ignores_stdin, writes_stdout =
+    match name with
+    | Some (name, _, _, texts) ->
+        ( H.shell_builtin_ignores_stdin name,
+          H.shell_command_writes_stdout name texts )
+    | None -> (false, true)
+  in
+  let stdin_args =
+    match env.stdin with
+    | Some (tok, value) when not ignores_stdin ->
+        [ Named ((stdin_argument, Tok.fake_tok tok stdin_argument), value) ]
+    | Some _
+    | None ->
+        []
+  in
+  let vars =
+    match name with
+    | Some (name, name_tok, words, _) -> input_variables name name_tok words
+    | None -> []
+  in
+  (* a builtin that reads variables writes nothing to the standard output *)
+  let output =
+    match (env.stdout, vars) with
+    | Some output, [] when writes_stdout -> Some output
+    | Some _, _
+    | None, _ ->
+        None
+  in
+  let call_ss, call_e =
+    call_instr env (G.fake "call") eorig
+      ~void:(void && Option.is_none output)
+      (fun res -> Call (res, callee', il_args @ stdin_args))
+  in
+  let write =
+    match output with
+    | Some output -> write_output output call_e
+    | None -> []
+  in
+  let assigns =
+    vars
+    |> List.concat_map (fun (var : G.ident) ->
+           let ss_lval, lval =
+             lval env (G.N (G.Id (var, G.empty_id_info ())) |> G.e)
+           in
+           let value =
+             match env.stdin with
+             | Some (_, value) -> value
+             | None -> mk_e (Fetch (fresh_lval env (snd var))) NoOrig
+           in
+           ss_lval @ [ mk_s (Instr (mk_i (Assign (lval, value)) eorig)) ])
+  in
+  (ss_callee @ ss_args @ call_ss @ assigns @ write, call_e)
+
+(* The statements that start [output], the output of a stage or of a
+ * substitution, empty *)
+and empty_output (output : lval) : stmts =
+  [
+    mk_s
+      (Instr
+         (mk_i
+            (Assign
+               ( output,
+                 mk_e
+                   (Literal
+                      (G.String (Tok.unsafe_fake_bracket ("", G.fake ""))))
+                   NoOrig ))
+            NoOrig));
+  ]
+
+(* The statement that adds [value], the output of a command, to [output] *)
+and write_output (output : lval) (value : exp) : stmts =
+  [
+    mk_s
+      (Instr
+         (mk_i
+            (Assign
+               ( output,
+                 mk_e
+                   (Operator
+                      ( (G.Concat, G.fake "output"),
+                        [ Unnamed (mk_e (Fetch output) NoOrig); Unnamed value ]
+                      ))
+                   NoOrig ))
+            NoOrig));
+  ]
+
+(* The variables that the builtin [name] with the words [words] assigns from
+ * its standard input: 'read' its operands, REPLY without one, or the array
+ * of '-a'; 'mapfile' and 'readarray' their operand or MAPFILE; none when
+ * '-u' reads another descriptor, or for another command. The options are
+ * those of bash's builtins, whose letters in [with_argument] take an
+ * argument, the rest of the word or the next word. *)
+and input_variables (name : string) (name_tok : Tok.t) (words : G.expr list) :
+    G.ident list =
+  let literal (w : G.expr) : G.ident option =
+    match w.e with
+    | G.L (G.String (_, id, _)) -> Some id
+    | _ -> None
+  in
+  (* the options, as (letter, argument), and the operands *)
+  let rec split (with_argument : string) (options : (char * string) list)
+      (words : G.expr list) : (char * string) list * G.expr list =
+    match words with
+    | [] -> (options, [])
+    | w :: rest -> (
+        match literal w with
+        | Some ("--", _) -> (options, rest)
+        | Some (opt, _)
+          when String.length opt >= 2 && Char.equal opt.[0] '-' -> (
+            let letters = String.sub opt 1 (String.length opt - 1) in
+            match
+              String.to_seq letters
+              |> Seq.find_index (fun (c : char) ->
+                     String.contains with_argument c)
+            with
+            | None ->
+                split with_argument
+                  (String.fold_right
+                     (fun (c : char) (acc : (char * string) list) ->
+                       (c, "") :: acc)
+                     letters options)
+                  rest
+            | Some i -> (
+                let letter = letters.[i] in
+                let inline =
+                  String.sub letters (i + 1) (String.length letters - i - 1)
+                in
+                match (inline, rest) with
+                | "", arg :: rest ->
+                    let arg = Option.fold ~none:"" ~some:fst (literal arg) in
+                    split with_argument ((letter, arg) :: options) rest
+                | "", [] -> ((letter, "") :: options, [])
+                | inline, rest ->
+                    split with_argument ((letter, inline) :: options) rest))
+        | Some _
+        | None ->
+            (options, words))
+  in
+  let operands (words : G.expr list) : G.ident list =
+    List.filter_map literal words
+  in
+  let other_descriptor (options : (char * string) list) : bool =
+    List.exists
+      (fun ((letter, arg) : char * string) ->
+        Char.equal letter 'u' && not (String.equal arg "0"))
+      options
+  in
+  let default (var : string) : G.ident = (var, Tok.fake_tok name_tok var) in
+  match name with
+  | "read" -> (
+      let options, words = split "adinNptu" [] words in
+      if other_descriptor options then []
+      else
+        match
+          List.find_opt
+            (fun ((letter, _) : char * string) -> Char.equal letter 'a')
+            options
+        with
+        | Some (_, array) -> [ (array, Tok.fake_tok name_tok array) ]
+        | None -> (
+            match operands words with
+            | [] -> [ default "REPLY" ]
+            | vars -> vars))
+  | "mapfile"
+  | "readarray" -> (
+      let options, words = split "dnOsuCc" [] words in
+      if other_descriptor options then []
+      else
+        match operands words with
+        | [] -> [ default "MAPFILE" ]
+        | var :: _ -> [ var ])
+  | _ -> []
+
+(* A Bash pipeline, its commands [operands] followed by the flags of its
+ * pipes: each command runs in its own subshell, with the output of the
+ * previous one as its standard input; the output of the commands of a
+ * stage is collected in a variable of the stage, and that of the last one
+ * is the output of the pipeline, as in '$(a | b)' *)
+and pipeline env (tok : Tok.t) (eorig : orig) (operands : G.argument list) :
+    stmts * exp =
+  let commands =
+    List.filter_map
+      (fun (arg : G.argument) ->
+        match arg with
+        | G.Arg e -> Some e
+        | G.ArgKwd _
+        | G.ArgKwdOptional _
+        | G.ArgType _
+        | G.OtherArg _ ->
+            None)
+      operands
+  in
+  let flags =
+    List.filter
+      (fun (arg : G.argument) ->
+        match arg with
+        | G.Arg _ -> false
+        | G.ArgKwd _
+        | G.ArgKwdOptional _
+        | G.ArgType _
+        | G.OtherArg _ ->
+            true)
+      operands
+  in
+  let ss_flags, _ = arguments env flags in
+  let stage (stdin : (Tok.t * exp) option) (stdout : lval option) (e : G.expr)
+      : stmts * exp =
+    in_subshell { env with stdin; stdout } (SameAs e) (fun (body_env : env) ->
+        expr body_env e)
+  in
+  (* the stages before the last one, each with the output of the previous
+     one, and the standard input of the last one *)
+  let rec stages (rev_ss : stmts list) (stdin : (Tok.t * exp) option)
+      (commands : G.expr list) : stmts * exp =
+    match commands with
+    | [] -> (List.concat (List.rev rev_ss), mk_unit tok eorig)
+    | [ e ] ->
+        let ss, value = stage stdin env.stdout e in
+        (List.concat (List.rev (ss :: rev_ss)), { value with eorig })
+    | e :: rest ->
+        let output = fresh_lval env tok in
+        let ss, _ = stage stdin (Some output) e in
+        stages
+          ((empty_output output @ ss) :: rev_ss)
+          (Some (tok, mk_e (Fetch output) (SameAs e)))
+          rest
+  in
+  let ss, value = stages [] env.stdin commands in
+  (ss @ ss_flags, value)
+
+(* The statements of the redirections [redirections] of a Bash command, a
+ * call of !sh_redirect!, and the environment of the command, after its last
+ * redirections of the standard input and output: the standard input is the
+ * value of a here-string or a here-document or the output of '<(...)' after
+ * '<', is kept after '< /dev/stdin' and '<&0', and is unknown after another
+ * file or descriptor; the standard output is kept after '> /dev/stdout' and
+ * '>&1', and is not collected after another file or descriptor *)
+and redirections env (redirections : G.expr) : stmts * env =
+  match redirections.e with
+  | G.Call (callee, (_, args, _)) ->
+      let ss_callee, callee' = expr env callee in
+      let ss_args, il_args = arguments env args in
+      let call_ss, _ =
+        call_instr env (G.fake "redirect") (SameAs redirections) ~void:true
+          (fun res -> Call (res, callee', il_args))
+      in
+      let literal (e : G.expr) : string option =
+        match e.e with
+        | G.L (G.String (_, (text, _), _)) -> Some text
+        | _ -> None
+      in
+      let process_substitution (e : G.expr) : bool =
+        match e.e with
+        | G.Call (callee, _) -> (
+            match H.shell_construct_of_callee callee with
+            | Some H.Proc_subst -> true
+            | Some _
+            | None ->
+                false)
+        | _ -> false
+      in
+      let stdin, stdout =
+        List.fold_left2
+          (fun ((stdin, stdout) : (Tok.t * exp) option * lval option)
+               (arg : G.argument) (il_arg : exp argument) ->
+            match (arg, il_arg) with
+            | G.ArgKwdOptional ((key, tok), target), Named (_, value) ->
+                let stdin =
+                  match (H.shell_input_of_redirection key, literal target) with
+                  | Some H.Shell_input_value, _ -> Some (tok, value)
+                  | Some H.Shell_input_file, Some "/dev/stdin"
+                  | Some H.Shell_input_descriptor, Some "0" ->
+                      stdin
+                  | Some H.Shell_input_file, _ when process_substitution target
+                    ->
+                      Some (tok, value)
+                  | Some (H.Shell_input_file | H.Shell_input_descriptor), _ ->
+                      None
+                  | None, _ -> stdin
+                in
+                let stdout =
+                  match (H.shell_output_of_redirection key, literal target) with
+                  | Some H.Shell_output_file, Some "/dev/stdout"
+                  | Some H.Shell_output_descriptor, Some "1"
+                  | None, _ ->
+                      stdout
+                  | Some (H.Shell_output_file | H.Shell_output_descriptor), _ ->
+                      None
+                in
+                (stdin, stdout)
+            | _ -> (stdin, stdout))
+          (env.stdin, env.stdout) args il_args
+      in
+      (ss_callee @ ss_args @ call_ss, { env with stdin; stdout })
+  | _ ->
+      let ss, _ = expr env redirections in
+      (ss, env)
+
+(* The operands of a pipeline, a | b | c, which nests to the left: the
+ * commands of a pipe in the first operand are those of the pipeline, each
+ * run in its own subshell, followed by the flags of the pipes, as '|&' *)
+and pipeline_operands (args : G.argument list) : G.argument list =
+  match args with
+  | G.Arg
+      {
+        e = G.Call ({ e = G.IdSpecial (G.Op G.Pipe, _); _ }, (_, inner, _));
+        _;
+      }
+    :: rest ->
+      let commands, flags =
+        List.partition
+          (fun (arg : G.argument) ->
+            match arg with
+            | G.Arg _ -> true
+            | G.ArgKwd _
+            | G.ArgKwdOptional _
+            | G.ArgType _
+            | G.OtherArg _ ->
+                false)
+          (pipeline_operands inner)
+      in
+      commands @ rest @ flags
+  | _ -> args
+
+(* The statements of a Bash subshell, [lower] in the environment of the
+ * subshell, which returns the statements before and after its exit label:
+ * its jumps stay in it, and its assignments are restored after it. The
+ * statements start and end at the labels that [subshell_copies] of an
+ * enclosing subshell skips. *)
+and subshell_stmts env (lower : env -> stmts * stmts) : stmts =
+  let exit_label, body_env = subshell_env env in
+  let body, after_exit = lower body_env in
+  let ss = body @ [ mk_s (Label exit_label) ] @ after_exit in
+  let saves, restores = subshell_copies env ss in
+  subshell_bounded env (saves @ ss @ restores)
+
+(* The statements [ss] of a subshell between the labels that
+ * [subshell_copies] of an enclosing subshell skips *)
+and subshell_bounded env (ss : stmts) : stmts =
+  let enter = fresh_label env ~label:subshell_enter_label (G.fake "subshell") in
+  let leave = fresh_label env ~label:subshell_leave_label (G.fake "subshell") in
+  let bounds = !(env.subshell_bounds) in
+  env.subshell_bounds :=
+    {
+      enters = SIdSet.add (snd enter) bounds.enters;
+      leaves = SIdSet.add (snd leave) bounds.leaves;
+    };
+  [ mk_s (Label enter) ] @ ss @ [ mk_s (Label leave) ]
+
+(* The value of [lower] in a Bash subshell. The value is computed after the
+ * exit label; it is copied to a fresh variable before the assignments of
+ * the subshell are restored, and is the value itself when the subshell
+ * restores none. *)
+and in_subshell env (eorig : orig) (lower : env -> stmts * exp) : stmts * exp =
+  let exit_label, body_env = subshell_env env in
+  let body, e = lower body_env in
+  let ss = body @ [ mk_s (Label exit_label) ] in
+  match subshell_copies env ss with
+  | [], [] -> (subshell_bounded env ss, { e with eorig })
+  | saves, restores ->
+      let value = fresh_lval env (G.fake "subshell") in
+      let copy = mk_s (Instr (mk_i (Assign (value, e)) NoOrig)) in
+      ( subshell_bounded env (saves @ ss @ [ copy ] @ restores),
+        mk_e (Fetch value) eorig )
+
+(* The environment of the statement of a Bash subshell: a `break` or a
+ * `continue` there does not reach the loops of the shell that runs it, and
+ * a `return` or an `exit` ends the subshell, at [exit_label]. The loops of
+ * the statement have their own labels. *)
+and subshell_env env : label * env =
+  let exit_label = fresh_label env ~label:subshell_exit_label (G.fake "subshell") in
+  ( exit_label,
+    {
+      env with
+      break_labels = [];
+      cont_labels = [];
+      subshell_exit = Some exit_label;
+    } )
+
 and break_continue_labels env tok : stmts * stmts * env =
   let cont_label = fresh_label env ~label:"__loop_continue" tok in
   let break_label = fresh_label env ~label:"__loop_break" tok in
@@ -4380,7 +5190,7 @@ and break_continue_labels env tok : stmts * stmts * env =
     {
       env with
       break_labels = break_label :: env.break_labels;
-      cont_label = Some cont_label;
+      cont_labels = cont_label :: env.cont_labels;
     }
   in
   let cont_label_s = [ mk_s (Label cont_label) ] in
@@ -4392,6 +5202,11 @@ and switch_break_label env tok : label * stmts * env =
   let switch_env =
     if break_skips_switch env.lang then env
     else { env with break_labels = break_label :: env.break_labels }
+  in
+  let switch_env =
+    if switch_is_continue_level env.lang then
+      { switch_env with cont_labels = break_label :: switch_env.cont_labels }
+    else switch_env
   in
   (break_label, [ mk_s (Label break_label) ], switch_env)
 
@@ -4409,28 +5224,6 @@ and implicit_return env eorig tok : stmts =
   let ss, e = expr env ~void:false eorig in
   let ret = mk_s (Return (tok, e)) in
   ss @ [ ret ]
-
-(* [output = output . e], with the value of [e], the output of a command. *)
-and command_output_stmt (env : env) (output : name) (eorig : G.expr)
-    (tok : G.tok) : stmts =
-  let ss, e = expr env ~void:false eorig in
-  ss @ append_command_output output e tok
-
-and append_command_output (output : name) (e : exp) (tok : G.tok) : stmts =
-  let output_lval = lval_of_base (Var output) in
-  let concat =
-    Operator
-      ( (G.Concat, tok),
-        [ Unnamed (mk_e (Fetch output_lval) NoOrig); Unnamed e ] )
-  in
-  [ mk_s (Instr (mk_i (Assign (output_lval, mk_e concat NoOrig)) NoOrig)) ]
-
-(* The statements that append the value of a condition to the output of the
-   function, when its result is that output: a condition is a command. *)
-and condition_output (env : env) (cond_e : exp) (tok : G.tok) : stmts =
-  match env.command_output with
-  | Some output -> append_command_output output cond_e tok
-  | None -> []
 
 and expr_stmt env (eorig : G.expr) tok : IL.stmt list =
   (* optimize? pass context to expr when no need for return value? *)
@@ -4539,13 +5332,7 @@ and stmt_aux env st : stmts =
          sake. *)
       | { e = Yield (_, Some e, _); _ } when env.lang =*= Lang.Python ->
           implicit_return env e tok
-      | _ -> (
-          match (env.command_output, eorig.e) with
-          (* An assignment writes no output. *)
-          | Some _, (G.Assign _ | G.AssignOp _)
-          | None, _ ->
-              expr_stmt env eorig tok
-          | Some output, _ -> command_output_stmt env output eorig tok))
+      | _ -> expr_stmt env eorig tok)
   | G.DefStmt
       ( { name = EN obj; _ },
         G.VarDef
@@ -4635,12 +5422,7 @@ and stmt_aux env st : stmts =
       let ss_lv, lv = lval_of_ent env ent in
       let il_fdef =
         (* See NOTE about resetting control-flow labels for lambdas. *)
-        function_definition
-          { env with cont_label = None;
-                     break_labels = [];
-                     rec_point_label = None;
-                     rec_point_lvals = None }
-          fdef
+        function_definition (function_body_env env) fdef
       in
       ss_lv @ [ mk_s (Instr (mk_i (AssignAnon (lv, Lambda il_fdef)) (Related (G.S st)))) ]
   | G.DefStmt def -> [ mk_s (MiscStmt (DefStmt def)) ]
@@ -4674,7 +5456,7 @@ and stmt_aux env st : stmts =
       let ss, e' = cond env cond_e in
       let st1 = stmt env st1 in
       let st2 = List.concat_map (stmt env) (Option.to_list st2) in
-      ss @ condition_output env e' tok @ [ mk_s (If (tok, e', st1, st2)) ]
+      ss @ [ mk_s (If (tok, e', st1, st2)) ]
   | G.Switch (tok, switch_expr_opt, cases_and_bodies) ->
       let ss, translate_cases, switch_expr_opt' =
         match switch_expr_opt with
@@ -4701,9 +5483,10 @@ and stmt_aux env st : stmts =
         break_continue_labels env tok
       in
       let ss, e' = cond env e in
-      let ss = ss @ condition_output env e' tok in
       let st = stmt st_env st in
-      ss @ [ mk_s (Loop (tok, e', st @ cont_label_s @ ss)) ] @ break_label_s
+      ss
+      @ [ mk_s (Loop (tok, e', st @ cont_label_s @ relabel env ss)) ]
+      @ break_label_s
   | G.DoWhile (tok, st, e) ->
       let cont_label_s, break_label_s, st_env =
         break_continue_labels env tok
@@ -4711,8 +5494,11 @@ and stmt_aux env st : stmts =
       let st = stmt st_env st in
       let ss, e' = expr env e in
       st @ ss
-        @ [ mk_s (Loop (tok, e', st @ cont_label_s @ ss)) ]
-        @ break_label_s
+      @ [
+          mk_s
+            (Loop (tok, e', relabel env st @ cont_label_s @ relabel env ss));
+        ]
+      @ break_label_s
   | G.For (tok, G.ForEach (pat, tok2, e), st) ->
       for_each env tok (pat, tok2, e) st
   | G.For (_, G.MultiForEach [], st) -> stmt env st
@@ -4745,22 +5531,29 @@ and stmt_aux env st : stmts =
             ss
       in
       ss1 @ ss2
-        @ [ mk_s (Loop (tok, cond_e, st @ cont_label_s @ next @ ss2)) ]
-        @ break_label_s
+      @ [
+          mk_s (Loop (tok, cond_e, st @ cont_label_s @ next @ relabel env ss2));
+        ]
+      @ break_label_s
   | G.For (_, G.ForEllipsis _, _) -> sgrep_construct (G.S st)
   (* TODO: repeat env work of controlflow_build.ml *)
   | G.Continue (tok, lbl_ident, _) -> (
       match lbl_ident with
       | G.LNone -> (
-          match env.cont_label with
-          | None when jumps_leave_block env.lang -> leave_block env tok lbl_ident
+          match env.cont_labels with
+          | [] when jumps_leave_block env.lang -> leave_block env tok lbl_ident
+          | [] -> impossible (G.Tk tok)
+          | lbl :: _ -> [ mk_s (Goto (tok, lbl)) ])
+      | G.LId lbl -> [ mk_s (Goto (tok, label_of_label lbl)) ]
+      (* `continue n` resumes the n-th enclosing loop, `continue 1` the
+       * innermost; see [nth_enclosing_label] for an n beyond the loops *)
+      | G.LInt (i, _) -> (
+          match nth_enclosing_label env env.cont_labels i with
           | None -> impossible (G.Tk tok)
           | Some lbl -> [ mk_s (Goto (tok, lbl)) ])
-      | G.LId lbl -> [ mk_s (Goto (tok, label_of_label lbl)) ]
       | G.LDynamic _
-        when Option.is_none env.cont_label && jumps_leave_block env.lang ->
+        when List.is_empty env.cont_labels && jumps_leave_block env.lang ->
           leave_block env tok lbl_ident
-      | G.LInt _
       | G.LDynamic _ ->
           todo (G.S st))
   | G.Break (tok, lbl_ident, _) -> (
@@ -4771,8 +5564,10 @@ and stmt_aux env st : stmts =
           | [] -> impossible (G.Tk tok)
           | lbl :: _ -> [ mk_s (Goto (tok, lbl)) ])
       | G.LId lbl -> [ mk_s (Goto (tok, label_of_label lbl)) ]
+      (* `break n` leaves the n-th enclosing loop, `break 1` the innermost;
+       * see [nth_enclosing_label] for an n beyond the loops *)
       | G.LInt (i, _) -> (
-          match List.nth_opt env.break_labels i with
+          match nth_enclosing_label env env.break_labels i with
           | None -> impossible (G.Tk tok)
           | Some lbl -> [ mk_s (Goto (tok, lbl)) ])
       | G.LDynamic _
@@ -4788,7 +5583,7 @@ and stmt_aux env st : stmts =
       [ mk_s (Goto (tok, lbl)) ]
   | G.Return (tok, eopt, _) ->
       let ss, e = expr_opt env tok eopt in
-      ss @ [ mk_s (Return (tok, e)) ]
+      ss @ [ return_or_leave_subshell env tok e ]
   | G.Assert (tok, args, _) ->
       let ss, args = arguments env (Tok.unbracket args) in
       let special = (Assert, tok) in
@@ -4836,6 +5631,12 @@ and stmt_aux env st : stmts =
         | _ -> (None, manager_as_pat)
       in
       python_with_stmt env manager opt_pat body
+  | G.OtherStmtWithStmt ((G.OSWS_Subshell | G.OSWS_Shell_program), _, stmt1) ->
+      subshell_stmts env (fun (body_env : env) -> (stmt body_env stmt1, []))
+  (* Bash: the redirections of a command, then the command *)
+  | G.OtherStmtWithStmt (G.OSWS_Redirection, [ G.E objorig ], stmt1) ->
+      let ss, command_env = redirections env objorig in
+      ss @ stmt command_env stmt1
   (* Java: synchronized (E) S *)
   | G.OtherStmtWithStmt (G.OSWS_Block _, [ G.E objorig ], stmt1) ->
       (* TODO: Restrict this to a syncrhonized block ? *)
@@ -4986,6 +5787,75 @@ and cases_to_exp tok env cases : stmts * exp =
         { e = Operator ((Or, tok), mk_unnamed_args es); eorig = related_tok tok }
   )
 
+(* The assignments of a subshell do not reach the shell that runs it: each
+ * variable that [ss] assigns is copied before [ss] and restored after, as
+ * is a function that [ss] defines, an AssignAnon of its name. The
+ * temporaries of the lowering are left out. *)
+and subshell_copies env (ss : stmts) : stmts * stmts =
+  (* the assignments of [ss] outside the subshells that it runs, which
+   * restore their own: [depth] is the number of subshells that the
+   * statement is in *)
+  let bounds = !(env.subshell_bounds) in
+  let rec assigned (acc : NameSet.t) (ss : stmts) : NameSet.t =
+    snd
+      (List.fold_left
+         (fun ((depth : int), (acc : NameSet.t)) (st : IL.stmt) ->
+           match st.s with
+           | Label (_, sid) when SIdSet.mem sid bounds.enters ->
+               (depth + 1, acc)
+           | Label (_, sid) when SIdSet.mem sid bounds.leaves ->
+               (depth - 1, acc)
+           | _ when depth > 0 -> (depth, acc)
+           | _ -> (depth, assigned_by acc st))
+         (0, acc) ss)
+  and assigned_by (acc : NameSet.t) (st : IL.stmt) : NameSet.t =
+    match st.s with
+    | Instr i -> (
+        match IL_helpers.lvar_of_instr_opt i with
+        | Some name when not (G.SId.is_temp name.sid) -> NameSet.add name acc
+        | Some _
+        | None ->
+            acc)
+    | If (_, _, ss1, ss2) -> assigned (assigned acc ss1) ss2
+    | Loop (_, _, ss1) -> assigned acc ss1
+    | Try (ss1, catches, ss2, ss3) ->
+        List.fold_left
+          (fun (acc : NameSet.t) ((_, ss) : name * stmts) -> assigned acc ss)
+          (assigned (assigned (assigned acc ss1) ss2) ss3)
+          catches
+    | Return _
+    | Goto _
+    | Label _
+    | Throw _
+    | MiscStmt _
+    | FixmeStmt _ ->
+        acc
+  in
+  let copy (dst : name) (src : name) : IL.stmt =
+    mk_s
+      (Instr
+         (mk_i
+            (Assign
+               (lval_of_base (Var dst), mk_e (Fetch (lval_of_base (Var src))) NoOrig))
+            NoOrig))
+  in
+  assigned NameSet.empty ss |> NameSet.elements
+  |> List_.map (fun (var : name) ->
+         let saved = fresh_var env (snd var.ident) in
+         (copy saved var, copy var saved))
+  |> List.split
+
+(* The statement that ends the body of a branch of a switch, if it is one
+ * that sends the control to the next branch. *)
+and branch_end (body : G.stmt) : G.other_stmt_operator option =
+  match body.s with
+  | G.OtherStmt ((G.OS_Fallthrough | G.OS_CaseResume) as op, _) -> Some op
+  | G.Block (_, stmts, _) -> (
+      match List_.last_opt stmts with
+      | Some last -> branch_end last
+      | None -> None)
+  | _ -> None
+
 (* The branches of a switch: their tests, then their bodies, in order. The
  * cases of every branch are tested in order, `default` excepted; when they
  * all fail, control goes to the branch with the `default`, wherever it is,
@@ -5010,14 +5880,37 @@ and cases_and_bodies_to_stmts env switch_expr_opt tok break_label translate_case
                cases
          | G.CaseEllipsis _ -> None)
   in
-  let rec branches = function
-    | [] -> (
-        match default_tok with
-        | Some dtok -> ([ mk_s (Goto (dtok, default_label)) ], [])
-        | None -> ([ mk_s (Goto (tok, break_label)) ], []))
+  (* The tests of the branches, from the first of [branches], and their
+   * bodies. When [resumed], the previous body ends with Bash's `;;&`, which
+   * jumps to the label that starts the tests, returned with them. *)
+  let tests_start (resumed : bool) (tests : stmts) : stmts * label option =
+    if resumed then
+      let tests_label = fresh_label env ~label:"__switch_tests" tok in
+      (mk_s (Label tests_label) :: tests, Some tests_label)
+    else (tests, None)
+  in
+  let rec branches (resumed : bool) = function
+    | [] ->
+        let jump =
+          match default_tok with
+          | Some dtok -> mk_s (Goto (dtok, default_label))
+          | None -> mk_s (Goto (tok, break_label))
+        in
+        let jumps, tests_label = tests_start resumed [ jump ] in
+        (jumps, [], tests_label)
     | G.CaseEllipsis tok :: _ -> sgrep_construct (G.Tk tok)
     | G.CasesAndBody (cases, body) :: xs ->
-        let jumps, bodies = branches xs (* TODO this is not tail recursive *) in
+        let end_ = branch_end body in
+        let resumes =
+          match end_ with
+          | Some G.OS_CaseResume -> true
+          | Some _
+          | None ->
+              false
+        in
+        let jumps, bodies, next_tests_label =
+          branches resumes xs (* TODO this is not tail recursive *)
+        in
         let label = fresh_label env ~label:"__switch_case" tok in
         let tested =
           List.filter (fun c -> not (is_default c || H.is_switch_rule_arrow c)) cases
@@ -5037,14 +5930,26 @@ and cases_and_bodies_to_stmts env switch_expr_opt tok break_label translate_case
          * reached only through a case that matched, with its guard if it has
          * one; a failed case or guard has already gone on to the next case
          * or branch. *)
+        (* A body that ends with an explicit fallthrough (Go's
+         * `fallthrough`, Bash's `;&`) runs into the next body; one that ends
+         * with Bash's `;;&` goes on with the tests of the next branches. *)
         let break_if_no_fallthrough =
-          if no_switch_fallthrough env.lang || List.exists H.is_switch_rule_arrow cases
-          then [ mk_s (Goto (tok, break_label)) ]
-          else []
+          match (end_, next_tests_label) with
+          | Some G.OS_CaseResume, Some next_tests_label ->
+              [ mk_s (Goto (tok, next_tests_label)) ]
+          | Some _, _ -> []
+          | None, _ ->
+              if
+                no_switch_fallthrough env.lang
+                || List.exists H.is_switch_rule_arrow cases
+              then [ mk_s (Goto (tok, break_label)) ]
+              else []
         in
-        (jump, body @ break_if_no_fallthrough @ bodies)
+        let jump, tests_label = tests_start resumed jump in
+        (jump, body @ break_if_no_fallthrough @ bodies, tests_label)
   in
-  branches cases_and_bodies
+  let jumps, bodies, _tests_label = branches false cases_and_bodies in
+  (jumps, bodies)
 
 (* The tests of a branch of a switch: its cases in order. A case is tested
  * after the expressions of the earlier cases and branches have been
@@ -5238,12 +6143,25 @@ and function_definition env fdef : function_definition =
       rec_point_label_stmts
     | _ -> env, []
   in
-  let command_output =
+  (* The commands of the body of a shell function write to the output of
+   * the function and read the standard input of its caller, which a call
+   * passes as its named argument [stdin_argument] (see [command]). *)
+  let fparams, env =
+    let tok = snd fdef.G.fkind in
     if H.returns_command_output fdef then
-      Some (fresh_var env ~str:"output" (snd fdef.G.fkind))
-    else None
+      let output = lval_of_base (Var (fresh_var env ~str:"output" tok)) in
+      let stdin = fresh_var env ~str:stdin_argument tok in
+      ( fparams @ [ ParamKwd { pname = stdin; pdefault = None } ],
+        {
+          env with
+          inside_function = true;
+          command_output = Some output;
+          stdout = Some output;
+          stdin = Some (tok, mk_e (Fetch (lval_of_base (Var stdin))) NoOrig);
+        } )
+    else (fparams, { env with inside_function = true; command_output = None })
   in
-  let env = { env with inside_function = true; command_output } in
+  let command_output = env.command_output in
   (* ParamPattern destructuring is expressed declaratively: the
    * parameter_classic's implicit binder is the signature's Arg slot,
    * and each leaf of the pattern is pre-seeded at taint-env setup
@@ -5277,17 +6195,15 @@ and function_definition env fdef : function_definition =
                  | ParamFixme ->
                      None)
         in
-        let tok = snd output.ident in
+        let tok = snd fdef.G.fkind in
         let value = mk_e (Operator ((G.Concat, tok), arguments)) NoOrig in
-        [ mk_s (Instr (mk_i (Assign (lval_of_base (Var output), value))
-                         NoOrig)) ]
+        [ mk_s (Instr (mk_i (Assign (output, value)) NoOrig)) ]
     | None -> []
   in
   let return_output =
     match command_output with
     | Some output ->
-        let tok = snd output.ident in
-        [ mk_s (Return (tok, mk_e (Fetch (lval_of_base (Var output))) NoOrig)) ]
+        [ mk_s (Return (snd fdef.G.fkind, mk_e (Fetch output) NoOrig)) ]
     | None -> []
   in
   let fbody =

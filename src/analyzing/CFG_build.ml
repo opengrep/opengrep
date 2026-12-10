@@ -96,10 +96,15 @@ let key_of_label ((str, _tok), sid) : label_key = (str, sid)
 let add_pending_goto state gotoi label =
   state.gotos := (gotoi, key_of_label label) :: !(state.gotos)
 
+(* A label is defined once in a function: a second definition, which would
+   send its jumps to one of the two, is reported and ignored *)
 let label_node state labels nodei =
   labels
   |> List.iter (fun label ->
-         Hashtbl.add state.labels (key_of_label label) nodei)
+         let key = key_of_label label in
+         if Hashtbl.mem state.labels key then
+           Log.err (fun m -> m ~tags "Label defined twice: %s" (fst key))
+         else Hashtbl.add state.labels key nodei)
 
 let resolve_gotos (state : state) =
   !(state.gotos)

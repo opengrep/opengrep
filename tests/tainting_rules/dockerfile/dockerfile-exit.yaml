@@ -1,0 +1,11 @@
+rules:
+  - id: dockerfile-exit
+    message: curl gets a value of the environment
+    languages: [dockerfile]
+    severity: ERROR
+    mode: taint
+    pattern-sources:
+      - pattern: src
+      - pattern: $(src2)
+    pattern-sinks:
+      - pattern: curl ...

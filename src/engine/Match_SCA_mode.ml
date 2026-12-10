@@ -133,6 +133,8 @@ let check_rule (rule : Rule.t) (xtarget : Lockfile_xtarget.t)
                  };
                path = Target.path_of_origin (Origin.File xtarget.target.path);
                range_loc = dep.loc;
+               redirected_command_range_loc = None;
+               partial_target = false;
                (* TODO? *)
                ast_node = None;
                enclosure = None;

@@ -58,6 +58,8 @@ let make_core_result ~(taint_trace : Taint_trace.t Lazy.t option) :
         tokens = lazy [];
         taint_trace;
         sca_match = None;
+        redirected_command_range_loc = None;
+        partial_target = false;
         validation_state = `Confirmed_valid;
         severity_override = None;
         metadata_override = None;

@@ -325,7 +325,7 @@ let targets_of_config (config : Core_scan_config.t) :
 (*****************************************************************************)
 
 let parse_and_resolve_name (lang : Lang.t) (fpath : Fpath.t) :
-    AST_generic.program * Tok.location list =
+    AST_generic.program * Parsing_error.skipped list =
   let { Parsing_result2.ast; skipped_tokens; _ } =
     Logs_.with_debug_trace ~__FUNCTION__ (fun () ->
         Logs.debug (fun m ->
@@ -927,7 +927,7 @@ let iter_unified_and_get_matches_and_exn_to_errors
     (config : Core_scan_config.t)
     (target_handler : target_handler)
     ~(interfile_rule_states : Interfile_dispatch.rule_state list)
-    ~(skipped_tokens_of_target : Fpath.t -> Tok.location list)
+    ~(skipped_tokens_of_target : Fpath.t -> Parsing_error.skipped list)
     ~(target_rules : Target.t -> target_rules)
     (targets : Target.t list)
     : Core_profiling.file_profiling Core_result.match_result list

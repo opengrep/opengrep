@@ -4,6 +4,9 @@
 type tin = {
   mv : Metavariable.bindings;
   stmts_matched : AST_generic.stmt list;
+  (* whether the match covers part of a node of the target that it reports
+     as a whole, as the words of a shell brace expansion *)
+  partial_target : bool;
   (* TODO: this does not have to be in tout; maybe split tin in 2? *)
   lang : Lang.t;
   config : Rule_options.t;

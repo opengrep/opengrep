@@ -32,6 +32,14 @@ let name_tests : (string * Lang.t * Fpath.t * success) list =
     ("typescript .d.cts", Ts, "foo.d.cts", OK);
     ("crystal", Crystal, "foo.cr", OK);
     ("spaces", Ruby, " a b  c.rb", OK);
+    ("dockerfile", Dockerfile, "a/Dockerfile", OK);
+    ("dockerfile extension", Dockerfile, "app.dockerfile", OK);
+    ("containerfile", Dockerfile, "a/Containerfile", OK);
+    ("containerfile lowercase", Dockerfile, "containerfile", OK);
+    ("containerfile extension", Dockerfile, "app.containerfile", OK);
+    ("containerfile capitalized extension", Dockerfile, "app.Containerfile", OK);
+    ("not a containerfile, other suffix", Dockerfile, "Containerfile.j2", XFAIL);
+    ("not a containerfile, longer name", Dockerfile, "Containerfiles", XFAIL);
   ]
   |> List_.map (fun (name, (lang : Lang.t), path, expect) ->
          (name, lang, Fpath.v path, expect))

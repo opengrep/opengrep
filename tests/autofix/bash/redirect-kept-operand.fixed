@@ -1,0 +1,4 @@
+printf '%s\n' s1 > /tmp/out | cat
+printf '%s\n' s2 2>/dev/null && true
+x=$(printf '%s\n' s3 > /dev/null)
+printf '%s\n' plain | cat

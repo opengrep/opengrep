@@ -103,6 +103,12 @@ type tin = {
    * the stmt with 'bar();' will be at the head of the list).
    *)
   stmts_matched : AST_generic.stmt list;
+  (* Whether the match covers part of a node of the target that it reports
+   * as a whole: the words of a shell brace expansion, the command that a
+   * shell command runs through wrappers, the statements of a Dockerfile
+   * program. An autofix, which rewrites the whole node, cannot
+   * rewrite that part alone. *)
+  partial_target : bool;
   (* TODO: this does not have to be in 'tout', because those fields are not
    * modified, so maybe we should split tin in two and have tout use only one
    * part of this new tin?
@@ -440,6 +446,7 @@ let default_environment lang config =
   {
     mv = [];
     stmts_matched = [];
+    partial_target = false;
     lang;
     config;
     deref_sym_vals = 0;

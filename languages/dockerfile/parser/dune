@@ -1,0 +1,17 @@
+(library
+ (public_name parser_dockerfile.parser)
+ (name parser_dockerfile_parser)
+ (wrapped false)
+ (libraries
+   commons
+   lib_parsing
+   ast_generic
+   uucp
+   parser_bash.parser
+   parser_bash.parser_generic
+   parser_dockerfile.ast
+   parser_dockerfile.ast_generic
+ )
+ (inline_tests)
+ (preprocess (pps ppx_deriving.show ppx_deriving.eq ppx_inline_test))
+)

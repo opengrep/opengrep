@@ -1,0 +1,4 @@
+sudo tee <<EOF > /etc/x
+line1
+EOF
+sudo tee

@@ -363,6 +363,8 @@ let langs_with_error_tolerance =
      * See cpp/parsing_partial/
      *)
     (Lang.Cpp, Partial_parsing);
+    (* the shell program of an instruction does not parse *)
+    (Lang.Dockerfile, Partial_parsing);
     (* a few parsing tests where we rely on "missing tokens" being
        inserted by tree-sitter.
        See cpp/parsing_missing/

@@ -65,11 +65,19 @@ let lstrip_while (drop : char -> bool) (s : string) : string =
   let start = first_kept 0 in
   String.sub s start (len - start)
 
+let lstrip_tabs_of_lines ~(first_line : bool) (s : string) : string =
+  let strip = lstrip_while (Char.equal '\t') in
+  match String.split_on_char '\n' s with
+  | line :: rest ->
+      String.concat "\n"
+        ((if first_line then strip line else line) :: List.map strip rest)
+  | [] -> s
+
+let is_space (c : char) : bool =
+  Char.equal c ' ' || Char.equal c '\t' || Char.equal c '\r'
+  || Char.equal c '\n'
+
 let rstrip (s : string) : string =
-  let is_space (c : char) : bool =
-    Char.equal c ' ' || Char.equal c '\t' || Char.equal c '\r'
-    || Char.equal c '\n'
-  in
   let rec last_kept (i : int) : int =
     if i > 0 && is_space s.[i - 1] then last_kept (i - 1) else i
   in

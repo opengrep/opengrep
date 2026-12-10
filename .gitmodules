@@ -46,14 +46,6 @@ url = https://github.com/opengrep/semgrep-hack.git
 path = languages/html/tree-sitter/semgrep-html
 url = https://github.com/opengrep/semgrep-html.git
 
-[submodule "OSS/languages/dockerfile/tree-sitter/semgrep-dockerfile"]
-path = languages/dockerfile/tree-sitter/semgrep-dockerfile
-url = https://github.com/opengrep/semgrep-dockerfile
-
-[submodule "OSS/languages/bash/tree-sitter/semgrep-bash"]
-path = languages/bash/tree-sitter/semgrep-bash
-url = https://github.com/opengrep/semgrep-bash
-
 [submodule "OSS/libs/ocaml-tree-sitter-core"]
 path = libs/ocaml-tree-sitter-core
 url = https://github.com/opengrep/ocaml-tree-sitter-core.git
