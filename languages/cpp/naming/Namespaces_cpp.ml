@@ -51,6 +51,10 @@ let class_rebinds_import = Lang_namespaces.Every_scope
 (* the class's name is in scope in its own definition, as its
    injected-class-name ([class.pre]) *)
 let class_in_scope_in_its_definition = true
+(* a type qualifies a call as [A::f], never as the receiver of [r.m(x)] *)
+let type_namespaces : t list = []
+let imports_bind_modules = false
+let locals_in_scope_before_binding = false
 
 (* a template parameter is in scope in the whole template declaration
    ([basic.scope.temp]) *)

@@ -62,6 +62,23 @@ module type NAMESPACES = sig
      definition; otherwise it binds once its definition is visited. *)
   val class_in_scope_in_its_definition : bool
 
+  (* The namespaces that hold types only, with no value, and that the
+     receiver of a method call [r.m(x)] may be found in: such a receiver
+     refers to a type. *)
+  val type_namespaces : t list
+
+  (* Whether an import of a dotted module name binds a module, a namespace of
+     the module's definitions: [import a.b] binds its first name [a] to the
+     top-level module, and [import a.b as m] binds [m] to [a.b]. *)
+  val imports_bind_modules : bool
+
+  (* Whether a local binding in a function body is in scope in the whole
+     body, before the binding: a Python name bound anywhere in a function is
+     local to it and to the functions nested in it (Python Language Reference
+     4.2.2), while a Java or C# local is in scope from its declaration only
+     (JLS 6.3, C# 7.7.1). *)
+  val locals_in_scope_before_binding : bool
+
   (* Whether an attribute of a definition of the given kind (an annotation, a
      decorator, or a clause that the generic AST carries as an attribute) is
      in the scope of the type parameters of the definition. *)
@@ -79,6 +96,9 @@ module Single : NAMESPACES = struct
   let searched_by (_ : use_position) : t list list = [ [ Value ] ]
   let class_rebinds_import = Every_scope
   let class_in_scope_in_its_definition = true
+  let type_namespaces : t list = []
+  let imports_bind_modules = false
+  let locals_in_scope_before_binding = false
   let attribute_in_type_parameter_scope (_ : definition_kind)
       (_ : AST_generic.attribute) : bool =
     true
