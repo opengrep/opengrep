@@ -470,6 +470,30 @@ let rec pattern_binds (pat : G.pattern) : bool =
           | _ -> true)
         anys
 
+(* Whether a record is a list of fields that each set a value: none is an
+ * assertion or a Jsonnet [f+: v], which adds to the field of the record it
+ * extends. *)
+let record_sets_fields_only (e : G.expr) : bool =
+  match e.G.e with
+  | G.Record (_, fields, _) ->
+      List.for_all
+        (fun (field : G.field) ->
+          match field with
+          | G.F { G.s = G.DefStmt (({ G.attrs; _ } : G.entity), _); _ } ->
+              not
+                (List.exists
+                   (fun (attr : G.attribute) ->
+                     match attr with
+                     | G.OtherAttribute ((tag, _), _) ->
+                         String.equal tag G.plus_field_tag
+                     | G.KeywordAttr _
+                     | G.NamedAttr _ ->
+                         false)
+                   attrs)
+          | G.F _ -> false)
+        fields
+  | _ -> false
+
 (* A field offset, as an IL name with empty id_info and the default sid:
  * the shape of a caller-side field access on an unresolved id_info and of a
  * record-literal field key. *)
@@ -2836,14 +2860,14 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
   (* A record updating another value, C# [x with { A = v }], Jsonnet
      [e1 { a: v }], Rust [S { a: v, ..x }]: the fields of the record, and the
      others those of [x]. [x] is an entry before the fields, which take
-     precedence over it. *)
-  | G.OtherExpr (("RecordWith", _), [ G.E e1; G.E e2 ]) -> (
-      let ss1, x1 = expr env e1 in
-      let ss2, x2 = expr env e2 in
-      match (e1.e, x1.e, e2.e, x2.e) with
-      | G.Record _, RecordOrDict fields, _, _ ->
-          (ss1 @ ss2, mk_e (RecordOrDict (Spread x2 :: fields)) eorig)
-      | _, _, G.Record _, RecordOrDict fields ->
+     precedence over it. A record that does more than set fields is lowered
+     as any other [OtherExpr], below. *)
+  | G.OtherExpr (("RecordWith", _), [ G.E base; G.E update ])
+    when record_sets_fields_only update -> (
+      let ss1, x1 = expr env base in
+      let ss2, x2 = expr env update in
+      match x2.e with
+      | RecordOrDict fields ->
           (ss1 @ ss2, mk_e (RecordOrDict (Spread x1 :: fields)) eorig)
       | _ -> todo (G.E g_expr))
   | G.Container (G.Dict, (l, entries, r))
