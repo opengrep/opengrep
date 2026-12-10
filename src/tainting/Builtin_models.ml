@@ -90,7 +90,7 @@ let add_hof_returning_function_signatures db method_names ?(taint_arg_index = 0)
   (* Add signatures for all methods using simple string keys *)
   List.fold_left
     (fun acc_db method_name ->
-      add_builtin_signature acc_db method_name { sig_ = method_sig; arity = Arity_exact 0 })
+      add_builtin_signature acc_db Builtin_other method_name { sig_ = method_sig; arity = Arity_exact 0 })
     db method_names
 
 (** Helper function to add HOF signatures for standalone functions (not
@@ -162,7 +162,7 @@ let add_function_hof_signatures db function_names arity ?(callback_index = 0)
   (* Add signatures for all functions using simple string keys *)
   List.fold_left
     (fun acc_db function_name ->
-      add_builtin_signature acc_db function_name { sig_ = hof_sig; arity = Arity_exact arity })
+      add_builtin_signature acc_db Builtin_other function_name { sig_ = hof_sig; arity = Arity_exact arity })
     db function_names
 
 (** Helper function to add HOF signatures for a list of methods. This creates a
@@ -237,7 +237,7 @@ let add_hof_signatures db method_names arity ?(callback_index = 0)
   List.fold_left
     (fun acc_db method_name ->
       let transformed_name = method_name_transform method_name in
-      add_builtin_signature acc_db transformed_name { sig_ = hof_sig; arity = Arity_exact arity })
+      add_builtin_signature acc_db Builtin_other transformed_name { sig_ = hof_sig; arity = Arity_exact arity })
     db method_names
 
 (** Create params list from arity and callback_index *)
@@ -388,7 +388,7 @@ let add_function_hof_signatures_clojure db (grouped : (string * Lang_config.hof_
           effects = Effects.of_list effects;
         }
       in
-      add_builtin_signature acc_db function_name
+      add_builtin_signature acc_db Builtin_other function_name
         { sig_ = hof_sig; arity = Arity_exact 1 })
     db grouped
 
@@ -454,20 +454,25 @@ let to_lval_this taint_set =
       guards = Effect_guard.top;
     }
 
-let add_method_signatures db method_names arity effects =
+let add_method_signatures (db : builtin_signature_database)
+    (kind : builtin_kind) (method_names : string list) (arity : int)
+    (effects : Effects.t) : builtin_signature_database =
   let params = List.init arity (fun _ -> Signature.Other) in
   let sig_ =
     { Signature.params; params_il = synthetic_params_il params; effects }
   in
   List.fold_left
-    (fun acc_db name -> add_builtin_signature acc_db name { sig_; arity = Arity_exact arity })
+    (fun acc_db name ->
+      add_builtin_signature acc_db kind name
+        { sig_; arity = Arity_exact arity })
     db method_names
 
 (* Collection model signature builders *)
 
 (** Add signatures where an argument taints 'this' (e.g., put, add, append) *)
-let add_arg_taints_this_signatures db method_names arity ~taint_arg_index
-    ?(returns_this = false) () =
+let add_arg_taints_this_signatures (db : builtin_signature_database)
+    (method_names : string list) (arity : int) ~(taint_arg_index : int)
+    ?(returns_this : bool = false) () : builtin_signature_database =
   let to_lval = to_lval_this (arg_taint_set taint_arg_index) in
   let effects =
     if returns_this then
@@ -481,12 +486,13 @@ let add_arg_taints_this_signatures db method_names arity ~taint_arg_index
       Effects.of_list [ to_lval; return_effect ret_taints ]
     else Effects.singleton to_lval
   in
-  add_method_signatures db method_names arity effects
+  add_method_signatures db Builtin_other method_names arity effects
 
 (** Add signatures where 'this' taints the return value (e.g., get, toString) *)
-let add_this_taints_return_signatures db method_names arity =
+let add_this_taints_return_signatures (db : builtin_signature_database)
+    (method_names : string list) (arity : int) : builtin_signature_database =
   let effects = Effects.singleton (return_effect (this_taint_set ())) in
-  add_method_signatures db method_names arity effects
+  add_method_signatures db Builtin_receiver_read method_names arity effects
 
 (** Add collection models to a builtin signature database *)
 let add_collection_models db (lang : Lang.t) : builtin_signature_database =
