@@ -62,6 +62,12 @@ let imports_bind_modules = false
    Scopes) *)
 let locals_in_scope_before_binding = false
 
+(* an associated item is referred to through a path, as `Self::X`, and is not
+   in scope by its identifier in the methods of its implementation (Rust
+   Reference, Associated Items) *)
+let class_bindings_limited_to_class_block = true
+let dynamic_binding_builtin (_ : AST_generic.expr) : string option = None
+
 (* the path of an attribute is resolved outside the item it applies to *)
 let attribute_in_type_parameter_scope (_ : Lang_namespaces.definition_kind)
     (_ : AST_generic.attribute) : bool =

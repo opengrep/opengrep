@@ -22,3 +22,14 @@ class C {
     sink(p);
   }
 }
+
+class D {
+  void importedType() {
+    Path p = Paths.get(source());
+    // ruleid: collection_model_binding_of_another_function
+    sink(p);
+  }
+
+  void Paths() {
+  }
+}
