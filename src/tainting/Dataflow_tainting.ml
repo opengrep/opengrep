@@ -369,6 +369,18 @@ let add_this_field_to_lval_env env lval_env offset taints =
 let is_own_param (env : env) (var : IL.name) : bool =
   List.exists (G.SId.equal var.IL.sid) env.func.param_sids
 
+(* A variable that a callee writes is free in the function being analysed
+   when it is bound outside it: a lambda takes its variables from the
+   function that encloses it, and a global belongs to no function. A local
+   variable or a temporary of a named function is bound in its body. *)
+let is_free_var (env : env) (var : IL.name) : bool =
+  (not (is_own_param env var))
+  && (Option.is_some env.in_lambda
+     ||
+     match !(var.IL.id_info.G.id_resolved) with
+     | Some (kind, _sid) -> AST_generic_helpers.name_is_global kind
+     | None -> false)
+
 let mk_param_sids (params : IL.param list) : G.SId.t list =
   List.filter_map
     (fun p ->
@@ -2184,7 +2196,7 @@ let resolve_preserved_to_sink_in_call env ~callee ~arg ~arg_offset
                 Shape.unify_shape ~lang:env.taint_inst.lang shape shape_acc,
                 Lval_env.add_control_taints lval_env control_taints )
           | ToLval { taints; var; offset; guards } ->
-              if not (is_own_param env var) then
+              if is_free_var env var then
                 record_effects env
                   [ Effect.ToLval
                       { taints;
@@ -2444,7 +2456,7 @@ let check_function_call env fun_exp args
                      shape,
                      Lval_env.add_control_taints lval_env control_taints )
                | ToLval { taints; var; offset; guards } ->
-                   if not (is_own_param env var) then
+                   if is_free_var env var then
                      record_effects env
                        [ Effect.ToLval
                            { taints;
