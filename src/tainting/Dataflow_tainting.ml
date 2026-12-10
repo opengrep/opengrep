@@ -370,16 +370,23 @@ let is_own_param (env : env) (var : IL.name) : bool =
   List.exists (G.SId.equal var.IL.sid) env.func.param_sids
 
 (* A variable that a callee writes is free in the function being analysed
-   when it is bound outside it: a lambda takes its variables from the
-   function that encloses it, and a global belongs to no function. A local
-   variable or a temporary of a named function is bound in its body. *)
+   unless it is bound in it: a temporary, a local variable or a parameter of
+   a named function is bound in its body. A lambda takes its variables from
+   the function that encloses it. A global, an imported name and a name with
+   no resolution are bound outside every function. *)
 let is_free_var (env : env) (var : IL.name) : bool =
   (not (is_own_param env var))
   && (Option.is_some env.in_lambda
-     ||
-     match !(var.IL.id_info.G.id_resolved) with
-     | Some (kind, _sid) -> AST_generic_helpers.name_is_global kind
-     | None -> false)
+     || (not (G.SId.is_temp var.IL.sid))
+        &&
+        match !(var.IL.id_info.G.id_resolved) with
+        | Some ((G.LocalVar | G.Parameter), _) -> false
+        | Some
+            ( ( G.Global | G.GlobalName _ | G.EnclosedVar | G.ImportedEntity _
+              | G.ImportedModule _ | G.TypeName | G.Macro | G.EnumConstant ),
+              _ )
+        | None ->
+            true)
 
 let mk_param_sids (params : IL.param list) : G.SId.t list =
   List.filter_map

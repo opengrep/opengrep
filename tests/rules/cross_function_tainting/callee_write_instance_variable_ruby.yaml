@@ -1,0 +1,10 @@
+rules:
+  - id: taint
+    languages: [ruby]
+    severity: ERROR
+    message: tainted data reaches the sink through a write made by a callee
+    mode: taint
+    pattern-sources:
+      - pattern: source
+    pattern-sinks:
+      - pattern: sink(...)
