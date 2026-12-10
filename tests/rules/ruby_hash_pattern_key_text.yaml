@@ -1,0 +1,15 @@
+rules:
+  - id: ruby-hash-pattern-key-text
+    message: a hash pattern with the key a
+    languages:
+      - ruby
+    severity: WARNING
+    patterns:
+      - pattern: |
+          case $X
+          in {$K: $V}
+            ...
+          end
+      - metavariable-regex:
+          metavariable: $K
+          regex: ^a$

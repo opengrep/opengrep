@@ -831,17 +831,19 @@ and keyword_pattern (env : env) (x : CST.keyword_pattern) =
   | `Semg_ellips tok -> if_in_pattern env (PArgEllipsis (token2 env tok))
   | `Choice_id_imm_tok_colon_opt_pat_expr (v1, v2, v3) ->
       let v2 = (* ":" *) token2 env v2 in
-      (* the key is a symbol: `a:` and `"a":` are both :a *)
+      (* the key is a symbol: `a:` and `"a":` are both :a. The colon is
+         written after the key and is not in the range of the symbol. *)
+      let colon = Tok.fake_tok v2 ":" in
       let v1 =
         match v1 with
         | `Id tok ->
             (* identifier *)
-            PatAtom (v2, AtomSimple (str env tok))
+            PatAtom (colon, AtomSimple (str env tok))
         | `Cst (`Semg_meta _ as x) -> PatId (constant env x)
-        | `Cst x -> PatAtom (v2, AtomSimple (fst (constant env x)))
-        | `Id_suffix x -> PatAtom (v2, AtomSimple (identifier_suffix env x))
-        | `Cst_suffix x -> PatAtom (v2, AtomSimple (constant_suffix env x))
-        | `Str x -> PatAtom (v2, AtomFromString (string_ env x))
+        | `Cst x -> PatAtom (colon, AtomSimple (fst (constant env x)))
+        | `Id_suffix x -> PatAtom (colon, AtomSimple (identifier_suffix env x))
+        | `Cst_suffix x -> PatAtom (colon, AtomSimple (constant_suffix env x))
+        | `Str x -> PatAtom (colon, AtomFromString (string_ env x))
       in
       let v3 =
         match v3 with
