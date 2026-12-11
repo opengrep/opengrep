@@ -4578,7 +4578,8 @@ and receive_into env ~(g_expr : G.expr) (lhs : G.expr) tok rtok (ch : lval) :
    evaluated once, in source order; then one case is chosen, which the
    analysis does not decide, and only that case sends or receives, a receive
    assigning its left side there, before its body. [default] runs when no
-   case is chosen. *)
+   case is chosen; without it [select] waits for a case, so one of them
+   runs. *)
 and select env tok (cases_and_bodies : G.case_and_body list) : stmts =
   let _break_label, break_label_s, select_env = switch_break_label env tok in
   (* the statements run on entry, and those run once the case is chosen *)
@@ -4614,15 +4615,24 @@ and select env tok (cases_and_bodies : G.case_and_body list) : stmts =
                todo (G.S (G.Switch (tok, None, [ case_and_body ]) |> G.s)))
          ([], [], None)
   in
-  let default = Option.to_list default |> List.concat_map (stmt select_env) in
+  let chosen_case ((_ : Tok.t), (on_choice : stmts), (body : G.stmt)) : stmts =
+    on_choice @ stmt select_env body
+  in
+  (* the cases that may not be chosen, and what runs when none of them is *)
+  let cases, otherwise =
+    match (default, List.rev cases) with
+    | Some body, _ -> (cases, stmt select_env body)
+    | None, last :: rev_cases -> (List.rev rev_cases, chosen_case last)
+    | None, [] -> ([], [])
+  in
   let chosen =
     List.fold_right
-      (fun ((ctok : Tok.t), (on_choice : stmts), (body : G.stmt)) (otherwise : stmts) ->
+      (fun (((ctok : Tok.t), _, _) as case) (otherwise : stmts) ->
         let choice =
           mk_e (Fetch (lval_of_base (Var (fresh_var ~str:"select_case" env ctok)))) NoOrig
         in
-        [ mk_s (If (ctok, choice, on_choice @ stmt select_env body, otherwise)) ])
-      cases default
+        [ mk_s (If (ctok, choice, chosen_case case, otherwise)) ])
+      cases otherwise
   in
   entry @ chosen @ break_label_s
 

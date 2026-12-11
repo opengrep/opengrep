@@ -40,3 +40,39 @@ func cleanSelect(ch chan string) {
 	// ok: taint-go-select
 	sink(<-ch)
 }
+
+// Without default, select waits for a case: one of them runs.
+
+func oneCaseAlwaysRuns(ch chan string) {
+	x := source()
+	select {
+	case <-ch:
+		x = "constant"
+	}
+	// ok: taint-go-select
+	sink(x)
+}
+
+func oneOfTwoCasesRuns(ch1 chan string, ch2 chan string) {
+	x := source()
+	select {
+	case <-ch1:
+		x = "constant"
+	case <-ch2:
+		a()
+	}
+	// ruleid: taint-go-select
+	sink(x)
+}
+
+func defaultRunsWhenNoCaseIsChosen(ch chan string) {
+	x := source()
+	select {
+	case <-ch:
+		x = "constant"
+	default:
+		a()
+	}
+	// ruleid: taint-go-select
+	sink(x)
+}
