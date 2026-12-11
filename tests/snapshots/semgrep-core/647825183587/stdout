@@ -1,0 +1,9 @@
+--- begin input files ---
+a.py
+--- end input files ---
+digraph call_graph {
+  n0 [kind="function", name="<top_level>", file="a.py", line=1, col=0, byte=0, label="<top_level>"];
+  n1 [kind="function", name="f", file="a.py", line=4, col=4, byte=27, label="f"];
+  n2 [kind="function", name="g", file="a.py", line=1, col=4, byte=4, label="g"];
+  n1 -> n2 [kind="call", file="a.py", line=5, col=11, byte=43];
+}

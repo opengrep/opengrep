@@ -12,7 +12,8 @@ let load_graph (project_root : string) (lang : Lang.t) : Call_graph.G.t =
   let caps = (Cap.fork_and_limits_caps_UNSAFE () :> < Cap.fork >) in
   match
     Interfile_graph.load_interfile_graph caps
-      ~ncores:(Domainslib_.default_num_domains ()) ~targeting_conf lang root
+      ~ncores:(Domainslib_.default_num_domains ()) ~targeting_conf
+      ~includes:[] ~excludes:[] lang root
   with
   | Some graph -> graph
   | None ->
@@ -42,14 +43,13 @@ let dump_edges_tsv (out : out_channel) (graph : Call_graph.G.t) : unit =
     let label = G.E.label edge in
     let s_f, s_l, s_c = Function_id.to_file_line_col src in
     let d_f, d_l, d_c = Function_id.to_file_line_col dst in
-    let call_site = label.Call_graph.call_site in
     let kind = match label.Call_graph.kind with
       | Call_graph.Call -> "call"
       | Call_graph.Dispatch -> "dispatch"
     in
-    Printf.fprintf out "%s:%d:%d\t%s:%d:%d\t%s:%d:%d\t%s\n"
+    Printf.fprintf out "%s:%d:%d\t%s:%d:%d\t%s\t%s\n"
       s_f s_l s_c d_f d_l d_c
-      (Fpath.to_string call_site.Pos.file) call_site.Pos.line call_site.Pos.column
+      (Call_graph.string_of_call_site label.Call_graph.call_site)
       kind
   ) graph
 
@@ -121,6 +121,11 @@ let cmd_index (project_root_str : string) (lang_str : string)
   in
   let includes = includes @ toml_inc in
   let excludes = excludes @ toml_exc in
+  match PI.Discover.check_selections ~project_root (includes @ excludes) with
+  | Error (msg : string) ->
+    prerr_endline msg;
+    2
+  | Ok () ->
   if includes <> [] || excludes <> [] then
     Log.info (fun m -> m "Filter: %d include(s), %d exclude(s)"
       (List.length includes) (List.length excludes));
@@ -199,7 +204,7 @@ let cmd_dump_interfile_ast (project_root_opt : string option) (lang_str : string
          None)
     | None ->
       let res = Parse_target.parse_and_resolve_name lang file in
-      ignore (Graph_from_AST.build_call_graph ~lang res.ast);
+      ignore (Graph_from_AST.build_call_graph ~lang ~file res.ast);
       if Parsing_result2.has_error res then begin
         Printf.eprintf "dump-interfile-ast: failed to fully parse %s\n" file_str;
         None

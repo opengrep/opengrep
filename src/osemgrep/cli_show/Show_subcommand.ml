@@ -70,6 +70,124 @@ let dump_any_to_format ~json ~html (any : AST_generic.any) =
 (* Main logic *)
 (*****************************************************************************)
 
+(* Writes [graph] and [structure] in [format] to [output], or to the standard
+   output; the csv format writes nodes.csv and edges.csv to the directory
+   [output]. *)
+let write_graph_export (caps : < Cap.stdout ; .. >) (format : Graph_export.format)
+    (output : Fpath.t option) ~(path : Fpath.t -> Fpath.t)
+    ~(structure : Graph_export.structure) (graph : Call_graph.G.t) : unit =
+  let fail : 'a. string -> 'a =
+   fun (msg : string) -> Error.abort (spf "cannot write the graph: %s" msg)
+  in
+  (* scan refuses to write through such an entry *)
+  let refuse_link (file : Fpath.t) : 'a =
+    fail
+      (spf "%s is a symbolic link or has other hard links" (Fpath.to_string file))
+  in
+  let discard (temp : string) : unit =
+    try Sys.remove temp with
+    | Sys_error (_ : string) -> ()
+  in
+  (* A table goes to a new file in [dir], which [publish] renames over its
+     file, so that both tables are in place before either replaces the
+     previous one. The new file takes the permissions of [file] when [file]
+     is a regular file. *)
+  let stage (dir : Fpath.t) (file : Fpath.t) (text : string) : string =
+    try
+      let file_perm : int option =
+        match UUnix.lstat (Fpath.to_string file) with
+        | { UUnix.st_kind = UUnix.S_REG; st_perm = (perm : int); _ } ->
+            Some perm
+        | (_ : UUnix.stats) -> None
+        | exception UUnix.Unix_error (UUnix.ENOENT, (_ : string), (_ : string))
+          ->
+            None
+      in
+      let temp, channel =
+        Filename.open_temp_file ~perms:0o666 ~temp_dir:(Fpath.to_string dir)
+          ".opengrep-graph-" ".tmp"
+      in
+      Fun.protect
+        ~finally:(fun () -> close_out channel)
+        (fun () -> output_string channel text);
+      (match file_perm with
+       | Some (perm : int) -> (
+           try UUnix.chmod temp perm with
+           | UUnix.Unix_error _ as exn ->
+               discard temp;
+               raise exn)
+       | None -> ());
+      temp
+    with
+    | Sys_error (msg : string) -> fail msg
+    | UUnix.Unix_error ((err : UUnix.error), (_ : string), (_ : string)) ->
+        fail (spf "%s: %s" (Fpath.to_string file) (UUnix.error_message err))
+  in
+  (* [temp] replaces [file], or is removed *)
+  let publish (temp : string) (file : Fpath.t) : unit =
+    try Sys.rename temp (Fpath.to_string file) with
+    | Sys_error (msg : string) ->
+        discard temp;
+        fail msg
+  in
+  match (Graph_export.export format ~path ~structure graph, output) with
+  | Document text, None -> CapConsole.print_no_nl caps#stdout text
+  | Document text, Some file -> (
+      (* as scan writes --output *)
+      match UFile.write_output_file ~file text with
+      | true -> ()
+      | false -> refuse_link file
+      | exception Unix.Unix_error ((err : Unix.error), (_ : string), (_ : string))
+        ->
+          fail (spf "%s: %s" (Fpath.to_string file) (Unix.error_message err))
+      | exception Sys_error (msg : string) -> fail msg)
+  | Tables { nodes; edges }, Some dir when UFile.is_dir ~follow_symlinks:true dir
+    ->
+      (* a failed step removes the staged files that it leaves unpublished *)
+      let nodes_file = Fpath.(dir / "nodes.csv") in
+      let edges_file = Fpath.(dir / "edges.csv") in
+      let discarding : type a. string -> (unit -> a) -> a =
+       fun (temp : string) (step : unit -> a) ->
+        try step () with
+        | Error.Semgrep_error _ as exn ->
+            discard temp;
+            raise exn
+      in
+      (* A table whose entry is a directory, onto which a rename fails, or a
+         symbolic link or a file with other hard links, which scan refuses to
+         write, is refused before either table replaces its file. *)
+      List.iter
+        (fun (file : Fpath.t) ->
+          match UFile.entry file with
+          | UFile.Dir -> fail (spf "%s is a directory" (Fpath.to_string file))
+          | (entry : UFile.entry) when UFile.refused_output_entry entry ->
+              refuse_link file
+          | UFile.Link
+          | UFile.Reg _
+          | UFile.Absent
+          | UFile.Unreadable
+          | UFile.Special -> ())
+        [ nodes_file; edges_file ];
+      let nodes_temp = stage dir nodes_file nodes in
+      let edges_temp =
+        discarding nodes_temp (fun () -> stage dir edges_file edges)
+      in
+      discarding edges_temp (fun () -> publish nodes_temp nodes_file);
+      publish edges_temp edges_file
+  | Tables _, (Some _ | None) ->
+      Error.abort
+        "the csv format writes nodes.csv and edges.csv: give an existing \
+         directory with --output"
+
+let output_without_format () : 'a =
+  Error.abort
+    (spf "--output writes an exported graph: add --format with one of %s"
+       (String.concat ", " (List.map fst Graph_export.formats)))
+
+(* The path of [file] relative to [root], or [file] outside [root]. *)
+let relative_to (root : Fpath.t) (file : Fpath.t) : Fpath.t =
+  Option.value (Fpath.rem_prefix root file) ~default:file
+
 let run_conf (caps : < caps ; .. >) (conf : Show_CLI.conf) : Exit_code.t =
   CLI_common.setup_logging ~force_color:false ~pp_message:None
     conf.common;
@@ -238,21 +356,62 @@ let run_conf (caps : < caps ; .. >) (conf : Show_CLI.conf) : Exit_code.t =
   | DumpPatternsOfRule file ->
       Core_CLI.dump_patterns_of_rule file;
       Exit_code.ok ~__LOC__
-  | DumpIntrafileGraph (file, lang) ->
+  | DumpIntrafileGraph (file, lang, dump) ->
       let ast = Parse_target.parse_and_resolve_name_warn_if_partial lang file in
-      let graph = Graph_from_AST.build_call_graph ~lang ast in
-      Call_graph.Dot.output_graph stdout graph;
+      let graph = Graph_from_AST.build_call_graph ~lang ~file ast in
+      (match dump with
+       | { includes = _ :: _; _ } | { excludes = _ :: _; _ } ->
+         Error.abort
+           "--include and --exclude select the files of a project: give them \
+            to dump-interfile-graph"
+       | { format = None; output = None; _ } ->
+         write_graph_export caps Graph_export.Dot None ~path:Fun.id
+           ~structure:Graph_export.no_structure graph
+       | { format = None; output = Some _; _ } -> output_without_format ()
+       | { format = Some format; output; _ } ->
+         write_graph_export caps format output ~path:Fun.id
+           ~structure:Graph_export.no_structure graph);
       Exit_code.ok ~__LOC__
-  | DumpInterfileGraph (project_root, lang) ->
+  | DumpInterfileGraph (project_root, lang, dump) ->
       (* Standalone [opengrep show] doesn't carry the user's scan
          [Find_targets.conf]; use projidx's standalone default. *)
       let targeting_conf =
         Opengrep_project_index.Discover.projidx_default_targeting_conf
       in
+      let ncores = Domainslib_.default_num_domains () in
+      if not (UFile.is_dir ~follow_symlinks:true project_root) then
+        Error.abort
+          (spf "the project root %s is not a directory"
+             (Fpath.to_string project_root));
+      let { Show_CLI.includes; excludes; _ } = dump in
       (match
+         Opengrep_project_index.Discover.check_selections ~project_root
+           (includes @ excludes)
+       with
+      | Ok () -> ()
+      | Error (msg : string) -> Error.abort msg);
+      (match dump with
+       | { format = Some format; output; _ } ->
+         let graph, structure, failures =
+           Interfile_graph.load_interfile_structure (caps :> < Cap.fork >)
+             ~ncores ~targeting_conf ~includes ~excludes lang project_root
+         in
+         List.iter
+           (fun (failure : Core_error.t) ->
+             Logs.warn (fun m ->
+                 m "the graph is missing a file: %s"
+                   (Core_error.string_of_error failure)))
+           failures;
+         let root =
+           Opengrep_project_index.Project_index.project_root_abs_of project_root
+         in
+         write_graph_export caps format output ~path:(relative_to root)
+           ~structure graph
+       | { format = None; output = Some _; _ } -> output_without_format ()
+       | { format = None; output = None; _ } ->
+      match
          Interfile_graph.load_interfile_graph (caps :> < Cap.fork >)
-           ~ncores:(Domainslib_.default_num_domains ())
-           ~targeting_conf lang project_root
+           ~ncores ~targeting_conf ~includes ~excludes lang project_root
        with
        | None ->
          Error.abort
@@ -270,15 +429,14 @@ let run_conf (caps : < caps ; .. >) (conf : Show_CLI.conf) : Exit_code.t =
            let src = Call_graph.G.E.src edge in
            let dst = Call_graph.G.E.dst edge in
            let label = Call_graph.G.E.label edge in
-           let cs = label.Call_graph.call_site in
            let kind = match label.Call_graph.kind with
              | Call_graph.Call -> "Call"
              | Call_graph.Dispatch -> "Dispatch"
            in
-           print (spf "  %s <- %s @ %s:%d:%d  [%s]"
+           print (spf "  %s <- %s @ %s  [%s]"
              (Function_id.show_debug src)
              (Function_id.show_debug dst)
-             (Fpath.to_string cs.Pos.file) cs.Pos.line cs.Pos.column kind)
+             (Call_graph.string_of_call_site label.Call_graph.call_site) kind)
          ) g);
       Exit_code.ok ~__LOC__
   | DumpTaintSignatures (rule_file, target_file) ->

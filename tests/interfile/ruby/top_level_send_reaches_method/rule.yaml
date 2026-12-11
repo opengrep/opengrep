@@ -1,0 +1,12 @@
+rules:
+  - id: top-level-send-reaches-method
+    languages: [ruby]
+    severity: ERROR
+    message: A send outside every function reaches the method it refers to.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

@@ -1469,6 +1469,51 @@ let orders_after_class ~(lang : Lang.t) ~(func_lookup : Func_lookup.t)
       (Func_lookup.orders_of_most_derived func_lookup class_qn)
   else [ after_class (Func_lookup.resolution_order func_lookup class_qn) ]
 
+(* the binding of the names in [entries]: a class, or functions *)
+let target_of_entries (entries : Func_lookup.scope_entry list) :
+    binding_target =
+  match Func_lookup.class_of_entries entries with
+  | Some (class_qn : Names.Class_qn.t) -> Bound_class class_qn
+  | None -> Bound_functions (Func_lookup.functions_of_entries entries)
+
+(* The binding of a callee written as a name or as a dotted chain of names,
+   in the scope of [caller_parent_path]. A local variable or a parameter is
+   looked up in the caller's own scope only. *)
+let binding_of_name_callee ~(func_lookup : Func_lookup.t)
+    ~(caller_parent_path : IL.name option list) (callee : G.expr) :
+    binding_target option =
+  match callee.G.e with
+  | G.N (G.Id ((id, _), id_info)) -> (
+    let entries = entries_in_scope ~func_lookup ~caller_parent_path id in
+    match !(id_info.G.id_resolved) with
+    | Some ((G.LocalVar | G.Parameter), _) ->
+      Some
+        (target_of_entries
+           (List.filter
+              (fun (entry : Func_lookup.scope_entry) ->
+                equal_with_pos entry.Func_lookup.parent_path caller_parent_path)
+              entries))
+    | _ -> Some (target_of_entries entries))
+  | G.N (G.IdQualified
+           { name_last = ((id, _), _typeargs); name_middle = None;
+             name_top = None; _ }) ->
+    Some (target_of_entries (entries_in_scope ~func_lookup ~caller_parent_path id))
+  | G.N (G.IdQualified _)
+  | G.DotAccess (_, _, G.FN (G.Id _)) ->
+    Option.bind (dotted_chain_of_expr callee)
+      (follow_chain ~func_lookup ~caller_parent_path ~position:Term_position)
+  | _ -> None
+
+let callee_binds_project_class ~(lang : Lang.t) ~(func_lookup : Func_lookup.t)
+    ~(caller_parent_path : IL.name option list) (callee : G.expr) : bool =
+  match class_constructed_by ~lang ~func_lookup ~caller_parent_path callee with
+  | Some (_ : Names.Class_qn.t) -> true
+  | None -> (
+    match binding_of_name_callee ~func_lookup ~caller_parent_path callee with
+    | Some (Bound_class _) -> true
+    | Some (Bound_module _ | Bound_functions _ | Bound_object _)
+    | None -> false)
+
 let identify_callee_interfile ~(lang : Lang.t)
     ~(type_state : Type_state.t)
     ?(func_lookup : Func_lookup.t = Func_lookup.empty)
@@ -1502,15 +1547,6 @@ let identify_callee_interfile ~(lang : Lang.t)
     | Some (Bound_module _)
     | None -> None
   in
-  let of_entries (entries : Func_lookup.scope_entry list) : fn_id option =
-    match Func_lookup.class_of_entries entries with
-    | Some (class_qn : Names.Class_qn.t) ->
-      of_target (Some (Bound_class class_qn))
-    | None -> pick (Func_lookup.functions_of_entries entries)
-  in
-  let of_bare_name (id : string) : fn_id option =
-    of_entries (entries_in_scope ~func_lookup ~caller_parent_path id)
-  in
   match callee.G.e with
   | G.IdSpecial (G.Super, _) -> (
     match
@@ -1527,18 +1563,9 @@ let identify_callee_interfile ~(lang : Lang.t)
              ~receiver:Func_lookup.On_any after_self
              (fun _ -> [ fst method_il.IL.ident ])))
     | _ -> None)
-  | G.N (G.Id ((id, _), id_info)) -> (
-    match !(id_info.G.id_resolved) with
-    | Some ((G.LocalVar | G.Parameter), _) ->
-      of_entries
-        (List.filter
-           (fun (entry : Func_lookup.scope_entry) ->
-             equal_with_pos entry.Func_lookup.parent_path caller_parent_path)
-           (entries_in_scope ~func_lookup ~caller_parent_path id))
-    | _ -> of_bare_name id)
-  | G.N (G.IdQualified
-           { name_last = ((id, _), _typeargs); name_middle = None;
-             name_top = None; _ }) -> of_bare_name id
+  | G.N (G.Id _)
+  | G.N (G.IdQualified { name_middle = None; name_top = None; _ }) ->
+    of_target (binding_of_name_callee ~func_lookup ~caller_parent_path callee)
   | G.DotAccess (receiver, _, G.FN (G.Id ((method_name, _), _)))
     when is_super_call receiver -> (
     match enclosing_class_qn ~func_lookup caller_parent_path with
@@ -1578,10 +1605,7 @@ let identify_callee_interfile ~(lang : Lang.t)
       pick (constructor_of_class ~lang ~func_lookup class_qn)
     | None -> (
     match
-      of_target
-        (Option.bind (dotted_chain_of_expr callee)
-        (follow_chain ~func_lookup ~caller_parent_path
-           ~position:Term_position))
+      of_target (binding_of_name_callee ~func_lookup ~caller_parent_path callee)
     with
     | Some _ as resolved -> resolved
     | None -> (
@@ -1598,8 +1622,5 @@ let identify_callee_interfile ~(lang : Lang.t)
             (extension_functions ~func_lookup ~caller_parent_path
                ~receiver_qn:class_qn method_name)))))
   | G.N (G.IdQualified _) ->
-    of_target
-      (Option.bind (dotted_chain_of_expr callee)
-         (follow_chain ~func_lookup ~caller_parent_path
-            ~position:Term_position))
+    of_target (binding_of_name_callee ~func_lookup ~caller_parent_path callee)
   | _ -> None

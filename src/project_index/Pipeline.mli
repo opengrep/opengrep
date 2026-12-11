@@ -58,6 +58,23 @@ type ctx = {
   (* (module qn string, exported name) -> module-level bare-name alias
      value; see [build_value_alias_index]. *)
   value_alias_index : (string * string, AST_generic.expr) Hashtbl.t;
+  (* whether [edges_for_file] returns the unresolved calls and the function
+     bodies, which only the export of the graph reads *)
+  record_structure : bool;
+}
+
+(* The unresolved calls of a file, and each function of the file that is a
+   vertex with the definitions along its parent path, innermost first *)
+type file_structure = {
+  unresolved : unresolved_call list;
+  vertex_ancestors : (Function_id.t * Function_id.t list) list;
+}
+
+(* The call edges of a file, [(callee, caller, call token)], and its
+   structure, present when [record_structure]. *)
+type file_edges = {
+  edges : (Function_id.t * Function_id.t * Tok.t) list;
+  structure : file_structure option;
 }
 
 (* Module-level bare-name value aliases ([f = sink] at module top level),
@@ -93,9 +110,7 @@ val build_scope_table :
   file_info ->
   file_scope option
 
-val edges_for_file :
-  ctx -> file_info ->
-  (Function_id.t * Function_id.t * Tok.t) list
+val edges_for_file : ctx -> file_info -> file_edges
 
 
 (* Wall-clock seconds per stage of [edges_for_file], summed over every

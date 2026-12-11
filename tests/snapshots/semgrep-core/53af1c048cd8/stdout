@@ -1,0 +1,29 @@
+--- begin input files ---
+main.py
+pkg/first.py
+pkg/second.py
+--- end input files ---
+id,kind,name,file,line,col,byte
+0,function,<top_level>,main.py,1,0,0
+1,function,<top_level>,pkg/first.py,1,0,0
+2,function,<top_level>,pkg/second.py,1,0,0
+3,method,run,pkg/first.py,2,8,20
+4,method,run,pkg/second.py,2,8,20
+5,class,pkg.first.Base,pkg/first.py,1,6,6
+6,class,pkg.second.Base,pkg/second.py,1,6,6
+7,class,main.C,main.py,3,6,34
+8,module,main,main.py,,,
+9,module,pkg.first,pkg/first.py,,,
+10,module,pkg.second,pkg/second.py,,,
+source,target,kind,file,line,col,byte
+5,3,contains,,,,
+6,4,contains,,,,
+7,5,inherits,,,,
+8,0,contains,,,,
+8,5,imports,main.py,1,0,0
+8,6,imports,main.py,6,0,53
+8,7,contains,,,,
+9,1,contains,,,,
+9,5,contains,,,,
+10,2,contains,,,,
+10,6,contains,,,,

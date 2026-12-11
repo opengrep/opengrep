@@ -1,0 +1,10 @@
+--- begin input files ---
+a.go
+--- end input files ---
+id,kind,name,file,line,col,byte
+0,function,<top_level>,a.go,1,0,0
+1,function,M,a.go,4,1,33
+2,module,,a.go,,,
+source,target,kind,file,line,col,byte
+2,0,contains,,,,
+2,1,contains,,,,

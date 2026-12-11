@@ -25,11 +25,52 @@ type matcher =
 let has_glob_meta (pat : string) : bool =
   String.contains pat '*' || String.contains pat '?' || String.contains pat '['
 
+(* A path that is not a glob is matched in its normal form, so [./pkg] and
+   [pkg/] select [pkg]. *)
 let compile_pattern (pat : string) : matcher =
   if has_glob_meta pat then
     Glob (Re.compile (Re.Glob.glob ~anchored:true ~double_asterisk:true pat))
   else
-    Prefix pat
+    match Fpath.of_string pat with
+    | Ok (path : Fpath.t) ->
+        Prefix (Fpath.to_string (Fpath.rem_empty_seg (Fpath.normalize path)))
+    | Error _ -> Prefix pat
+
+let project_root_abs_of (project_root : Fpath.t) : Fpath.t =
+  fst (Fpath_.absolutify ~cwd:(Fpath.v (Sys.getcwd ())) project_root)
+
+(* An --include or --exclude selects files of the project: it is a path under
+   the project root. The root and the selection are compared with their
+   symbolic links resolved, so that a link under the root to a directory
+   outside it is refused. *)
+let selection_under_root ~(project_root_abs : Fpath.t) (selection : string) :
+    bool =
+  let root_real = Fpath.v (Unix.realpath (Fpath.to_string project_root_abs)) in
+  match Fpath.of_string selection with
+  | Ok (path : Fpath.t) ->
+      let selected = Fpath.normalize (Fpath.append project_root_abs path) in
+      Fpath.is_prefix project_root_abs selected
+      && ((not (Sys.file_exists (Fpath.to_string selected)))
+         || Fpath.is_prefix root_real
+              (Fpath.v (Unix.realpath (Fpath.to_string selected))))
+  | Error _ -> false
+
+let check_selections ~(project_root : Fpath.t) (selections : string list) :
+    (unit, string) result =
+  let project_root_abs = Fpath.normalize (project_root_abs_of project_root) in
+  match
+    List.find_opt
+      (fun (selection : string) ->
+        not (selection_under_root ~project_root_abs selection))
+      selections
+  with
+  | Some (selection : string) ->
+      Error
+        (Printf.sprintf
+           "--include and --exclude take a path under the project root %s: \
+            %s is not"
+           (Fpath.to_string project_root) selection)
+  | None -> Ok ()
 
 (* Patterns are '/'-separated on every platform (glob convention); [Ppath]
    guarantees the same for the matched path. *)

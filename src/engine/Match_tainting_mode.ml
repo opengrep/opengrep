@@ -635,10 +635,10 @@ let check_class_inits
  * In scripting languages it is not unusual to write code outside
  * function declarations and we want to check this too. We simply
  * treat the program itself as an anonymous function. *)
-let build_top_level_cfg (lang : Lang.t) ~(taint_liveness : bool)
-    (ast : G.program) : IL.name * IL.fun_cfg =
+let build_top_level_cfg (lang : Lang.t) ~(file : Fpath.t)
+    ~(taint_liveness : bool) (ast : G.program) : IL.name * IL.fun_cfg =
   let xs = AST_to_IL.stmt lang (G.stmt1 ast) in
-  ( Graph_from_AST.top_level_name_of_ast ast,
+  ( Graph_from_AST.top_level_name_of_ast ~file ast,
     CFG_build.fun_cfg_of_stmts xs
     |> Dataflow_tainting.with_liveness ~taint_liveness )
 
@@ -659,13 +659,14 @@ let check_top_level_prebuilt
 
 let check_top_level
     (taint_inst : Taint_rule_inst.t)
+    ~(file : Fpath.t)
     (ast : G.program)
     ?(signature_db : Shape_and_sig.signature_database option)
     ?(builtin_signature_db : Shape_and_sig.builtin_signature_database option)
     ?(call_graph : Call_graph.G.t option)
     () : Shape_and_sig.Effects.t =
   check_top_level_prebuilt taint_inst
-    (build_top_level_cfg taint_inst.lang
+    (build_top_level_cfg taint_inst.lang ~file
        ~taint_liveness:taint_inst.taint_liveness ast)
     ?signature_db ?builtin_signature_db ?call_graph ()
 
@@ -740,7 +741,7 @@ let check_rule per_file_formula_cache (rule : R.taint_rule) match_hook
                 Object_initialization.(
                   stamp_id_types (detect_object_initialization ast lang) ast);
                 let call_graph =
-                  Graph_from_AST.build_call_graph ~lang ast
+                  Graph_from_AST.build_call_graph ~lang ~file ast
                 in
                 (match xtarget.project_root with
                  | Some root -> Call_graph.make_paths_absolute root call_graph
@@ -781,12 +782,12 @@ let check_rule per_file_formula_cache (rule : R.taint_rule) match_hook
             Interfile_graph.absolutify_fid xtarget.project_root
           in
           let source_functions =
-            Graph_from_AST.find_functions_containing_ranges ~lang ast
+            Graph_from_AST.find_functions_containing_ranges ~lang ~file ast
               source_ranges
             |> List.map absolutify_fid
           in
           let sink_functions =
-            Graph_from_AST.find_functions_containing_ranges ~lang ast
+            Graph_from_AST.find_functions_containing_ranges ~lang ~file ast
               sink_ranges
             |> List.map absolutify_fid
           in
@@ -939,7 +940,7 @@ let check_rule per_file_formula_cache (rule : R.taint_rule) match_hook
 
       let top_matches =
         let top_effects =
-          check_top_level taint_inst ast
+          check_top_level taint_inst ~file ast
             ?signature_db:final_signature_db ?builtin_signature_db
             ?call_graph:relevant_graph ()
         in
@@ -1020,7 +1021,8 @@ let check_rules ~match_hook
         Object_initialization.(
           stamp_id_types (detect_object_initialization ast lang) ast);
         let call_graph =
-          Graph_from_AST.build_call_graph ~lang ast
+          Graph_from_AST.build_call_graph ~lang
+            ~file:xtarget.path.internal_path_to_content ast
         in
         (* Absolutify to match abs_call_tok tokens in Dataflow_tainting. *)
         let call_graph =
