@@ -5097,7 +5097,7 @@ and type_of_expression : G.expr parser = fun __n -> (
   let* (is_or_not, is_t) = is_or_is_not in
   let* typ = type_ in
   let is_expr =
-    G.Call (G.IdSpecial (G.Instanceof, typeOf.tok) |> G.e,
+    G.Call (G.IdSpecial (G.Op G.Is, typeOf.tok) |> G.e,
             fb [ G.Arg expr; G.ArgType typ ]) |> G.e
   in
   if is_or_not
