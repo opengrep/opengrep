@@ -496,6 +496,29 @@ module Taint_set = struct
      trace details do not participate. *)
   let equal set1 set2 = Taints.equal (fun _ _ -> true) set1 set2
   let compare set1 set2 = Taints.compare (fun _ _ -> 0) set1 set2
+
+  (* [compare] on the taints that are not sources. A source is less than any
+   * other taint ([compare_taint]), so these are the last taints of a set. *)
+  let compare_non_sources (set1 : t) (set2 : t) : int =
+    let non_sources (set : t) : (taint * guarded_taint) Seq.t =
+      match
+        Taints.find_first_opt
+          (fun (taint : taint) ->
+            match taint.orig with
+            | Src _ -> false
+            | Var _
+            | Shape_var _
+            | Control ->
+                true)
+          set
+      with
+      | None -> Seq.empty
+      | Some (first, _) -> Taints.to_seq_from first set
+    in
+    Seq.compare
+      (fun (taint1, _) (taint2, _) -> compare_taint taint1 taint2)
+      (non_sources set1) (non_sources set2)
+
   let to_seq set = Taints.to_seq set |> Seq.map snd
   let elements set = set |> to_seq |> List.of_seq
 
