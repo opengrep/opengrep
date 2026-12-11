@@ -547,7 +547,7 @@ let key_expr_of_pattern (key_pat : G.pattern) : G.expr option =
   | G.OtherPat (("ExprToPattern", _), [ G.E e ]) -> Some e
   | _ -> None
 
-(* A named type as the operand of a type test ([Is], [Instanceof]): the last
+(* A named type as the operand of a type test ([Is], [NotIs]): the last
    segment of its name, as a string literal. *)
 let type_name_lit (tok : Tok.t) (name : G.name) : exp =
   let s =
@@ -2041,11 +2041,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
       (ss_args @ ss_ty @ [instr], mk_e (Fetch lval) NoOrig)
   | G.Call ({ e = G.IdSpecial spec; _ }, args) -> (
       let tok = snd spec in
-      let ss_args, args =
-        match fst spec with
-        | G.Instanceof -> type_test_arguments env (Tok.unbracket args)
-        | _ -> arguments env (Tok.unbracket args)
-      in
+      let ss_args, args = arguments env (Tok.unbracket args) in
       try
         let special = call_special env spec in
         let call_ss, call_exp = call_instr env tok eorig ~void (fun res ->
