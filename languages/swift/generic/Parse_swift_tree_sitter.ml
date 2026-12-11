@@ -1056,7 +1056,7 @@ and map_binary_expression (env : env) (x : CST.binary_expression) =
       let tis = (* "is" *) token env v2 in
       let ty = map_type_ env v3 in
       G.Call
-        ( G.IdSpecial (G.Instanceof, tis) |> G.e,
+        ( G.IdSpecial (G.Op G.Is, tis) |> G.e,
           Tok.unsafe_fake_bracket [ G.Arg e; G.ArgType ty ] )
       |> G.e
   | `Equa_exp (v1, v2, v3) ->
