@@ -119,13 +119,13 @@ let cmd_index (project_root_str : string) (lang_str : string)
     | None -> ([], [])
     | Some path -> PI.Discover.read_pyrefly_includes_excludes path
   in
+  let includes = includes @ toml_inc in
+  let excludes = excludes @ toml_exc in
   match PI.Discover.check_selections ~project_root (includes @ excludes) with
   | Error (msg : string) ->
     prerr_endline msg;
     2
   | Ok () ->
-  let includes = includes @ toml_inc in
-  let excludes = excludes @ toml_exc in
   if includes <> [] || excludes <> [] then
     Log.info (fun m -> m "Filter: %d include(s), %d exclude(s)"
       (List.length includes) (List.length excludes));

@@ -1,0 +1,10 @@
+--- begin input files ---
+a.rb
+--- end input files ---
+source,target,kind,file,line,col,byte
+0,4,unresolved_call,a.rb,5,2,24
+0,4,unresolved_call,a.rb,6,2,36
+1,2,inherits,,,,
+3,0,contains,,,,
+3,1,contains,,,,
+3,2,contains,,,,

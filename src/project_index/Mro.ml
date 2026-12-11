@@ -693,9 +693,15 @@ let direct_parents
   let parents_at =
     parent_resolver ~cfg ~reexport_map ~dunder_all ~file_infos ~class_infos
   in
+  (* a parent declared twice at one position, as a module included twice, is
+     one edge, at its first declaration *)
   List.concat_map (fun (ci : class_info) ->
     List.concat_map (fun (position : Index_lang_rules.parent_position) ->
-      List.map (fun (parent : class_info) -> (ci.ci_id, parent.ci_id, position))
-        (parents_at position ci))
+      parents_at position ci
+      |> List.fold_left (fun (seen : Function_id.t list) (parent : class_info) ->
+             if List.exists (Function_id.equal parent.ci_id) seen then seen
+             else parent.ci_id :: seen) []
+      |> List.rev_map (fun (parent_id : Function_id.t) ->
+             (ci.ci_id, parent_id, position)))
       Index_lang_rules.[ Prepended; Appended; Constraint ])
     class_infos

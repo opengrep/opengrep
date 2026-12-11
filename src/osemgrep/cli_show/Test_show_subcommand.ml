@@ -432,6 +432,13 @@ let test_ruby_new_of_missing_class (caps : caps) : Testo.t =
         "class K\nend\n\ndef f\n  Missing.new\nend\n"
         [ "nodes.csv"; "edges.csv" ])
 
+(* A module included twice is one parent. *)
+let test_ruby_parent_included_twice (caps : caps) : Testo.t =
+  t ~checked_output:(Testo.stdout ()) __FUNCTION__ (fun () ->
+      interfile_tables caps "ruby" "a.rb"
+        "module M\nend\n\nclass K\n  include M\n  include M\nend\n"
+        [ "edges.csv" ])
+
 (* A spread and a template string are operations, not calls. *)
 let test_unresolved_operation (caps : caps) : Testo.t =
   t ~checked_output:(Testo.stdout ()) __FUNCTION__ (fun () ->
@@ -1014,6 +1021,7 @@ let tests (caps : caps) =
       test_resolved_ruby_toplevel_new caps;
       test_ruby_new_without_initialize caps;
       test_ruby_new_of_missing_class caps;
+      test_ruby_parent_included_twice caps;
       test_unresolved_operation caps;
       test_unresolved_callee_text caps;
       test_unresolved_call_in_lambda caps;
