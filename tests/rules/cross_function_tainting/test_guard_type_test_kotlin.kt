@@ -18,7 +18,19 @@ fun clean(x: Any, y: String) {
     }
 }
 
+// Two tests of the same type are one condition: the second branch is not
+// taken.
+fun sameType(x: Any, y: String) {
+    if (x is String) {
+        a()
+    } else if (x is String) {
+        // ok: test-guard-type-test-kotlin
+        sink(y)
+    }
+}
+
 fun calls() {
     tainted(1, source())
     clean(1, "constant")
+    sameType(1, source())
 }

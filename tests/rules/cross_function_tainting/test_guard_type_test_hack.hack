@@ -19,7 +19,19 @@ function clean(mixed $x, string $y): void {
   }
 }
 
+// Two tests of the same type are one condition: the second branch is not
+// taken.
+function same_type(mixed $x, string $y): void {
+  if ($x is string) {
+    a();
+  } else if ($x is string) {
+    // ok: test-guard-type-test-hack
+    sink($y);
+  }
+}
+
 function calls(): void {
   tainted(1, source());
   clean(1, "constant");
+  same_type(1, source());
 }
