@@ -52,7 +52,7 @@ let type_namespaces : t list = [ Type ]
 let imports_bind_modules = false
 let locals_in_scope_before_binding = false
 let class_bindings_limited_to_class_block = false
-let dynamic_binding_builtin (_ : AST_generic.expr) : string option = None
+let dynamic_binding_builtin (_ : AST_generic.any) : string option = None
 
 (* an annotation is a modifier, which the scope of the type parameters of its
    declaration excludes, while the scope of a method's type parameters covers

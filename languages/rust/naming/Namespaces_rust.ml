@@ -66,7 +66,7 @@ let locals_in_scope_before_binding = false
    in scope by its identifier in the methods of its implementation (Rust
    Reference, Associated Items) *)
 let class_bindings_limited_to_class_block = true
-let dynamic_binding_builtin (_ : AST_generic.expr) : string option = None
+let dynamic_binding_builtin (_ : AST_generic.any) : string option = None
 
 (* the path of an attribute is resolved outside the item it applies to *)
 let attribute_in_type_parameter_scope (_ : Lang_namespaces.definition_kind)

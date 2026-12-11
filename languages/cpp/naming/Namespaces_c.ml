@@ -47,7 +47,7 @@ let type_namespaces : t list = []
 let imports_bind_modules = false
 let locals_in_scope_before_binding = false
 let class_bindings_limited_to_class_block = false
-let dynamic_binding_builtin (_ : AST_generic.expr) : string option = None
+let dynamic_binding_builtin (_ : AST_generic.any) : string option = None
 let attribute_in_type_parameter_scope (_ : Lang_namespaces.definition_kind)
     (_ : AST_generic.attribute) : bool =
   true

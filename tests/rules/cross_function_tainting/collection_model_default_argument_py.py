@@ -1,3 +1,6 @@
+from collections import OrderedDict
+
+
 def tainted_default(d):
     # ruleid: collection_model_default_argument
     sink(d.get("k", source()))
@@ -39,6 +42,11 @@ def tainted_default_of_a_dict(d: dict):
 
 
 def tainted_default_of_an_ordered_dict(d: collections.OrderedDict):
+    # ruleid: collection_model_default_argument
+    sink(d.get("k", source()))
+
+
+def tainted_default_of_an_imported_ordered_dict(d: OrderedDict):
     # ruleid: collection_model_default_argument
     sink(d.get("k", source()))
 
