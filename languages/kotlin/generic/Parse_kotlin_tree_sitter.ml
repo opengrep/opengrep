@@ -585,7 +585,7 @@ and binary_expression (env : env) (x : CST.binary_expression) =
       G.opcall (v2, tok) [ v1; v3 ]
   | `Range_exp (v1, v2, v3) ->
       let v1 = expression env v1 in
-      let v2, tok = (Range, token env v2) (* ".." *) in
+      let v2, tok = (RangeInclusive, token env v2) (* ".." *) in
       let v3 = expression env v3 in
       G.opcall (v2, tok) [ v1; v3 ]
   | `Infix_exp (v1, v2, v3) ->

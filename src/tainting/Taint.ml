@@ -92,12 +92,14 @@ let compare_metavar_env env1 env2 =
   Metavariable.compare_bindings env1 env2
 
 let compare_matches pm1 pm2 =
-  match Rule_ID.compare pm1.PM.rule_id.id pm2.PM.rule_id.id with
-  | 0 ->
-      let compare_range_loc = Core_match.compare_range_loc pm1.range_loc pm2.range_loc in
-      if compare_range_loc <> 0 then compare_range_loc
-      else compare_metavar_env pm1.env pm2.env
-  | other -> other
+  if Common.phys_equal pm1 pm2 then 0
+  else
+    match Rule_ID.compare pm1.PM.rule_id.id pm2.PM.rule_id.id with
+    | 0 ->
+        let compare_range_loc = Core_match.compare_range_loc pm1.range_loc pm2.range_loc in
+        if compare_range_loc <> 0 then compare_range_loc
+        else compare_metavar_env pm1.env pm2.env
+    | other -> other
 
 let rec pm_of_trace = function
   | PM (pm, x) -> (pm, x)
@@ -494,6 +496,29 @@ module Taint_set = struct
      trace details do not participate. *)
   let equal set1 set2 = Taints.equal (fun _ _ -> true) set1 set2
   let compare set1 set2 = Taints.compare (fun _ _ -> 0) set1 set2
+
+  (* [compare] on the taints that are not sources. A source is less than any
+   * other taint ([compare_taint]), so these are the last taints of a set. *)
+  let compare_non_sources (set1 : t) (set2 : t) : int =
+    let non_sources (set : t) : (taint * guarded_taint) Seq.t =
+      match
+        Taints.find_first_opt
+          (fun (taint : taint) ->
+            match taint.orig with
+            | Src _ -> false
+            | Var _
+            | Shape_var _
+            | Control ->
+                true)
+          set
+      with
+      | None -> Seq.empty
+      | Some (first, _) -> Taints.to_seq_from first set
+    in
+    Seq.compare
+      (fun (taint1, _) (taint2, _) -> compare_taint taint1 taint2)
+      (non_sources set1) (non_sources set2)
+
   let to_seq set = Taints.to_seq set |> Seq.map snd
   let elements set = set |> to_seq |> List.of_seq
 

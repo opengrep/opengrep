@@ -1,0 +1,15 @@
+rules:
+  - id: test-implicit-object-crystal
+    message: An implicit-object call is a call on the case value or on the block argument
+    languages:
+      - crystal
+    severity: WARNING
+    mode: taint
+    options:
+      taint_intrafile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - patterns:
+          - pattern: $X.dangerous?
+          - focus-metavariable: $X

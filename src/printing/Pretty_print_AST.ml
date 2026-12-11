@@ -673,6 +673,9 @@ and call env (e, (_, es, _)) =
       F.sprintf "%s in %s" (argument env e1) (argument env e2)
   | IdSpecial (Op NotIn, _), [ e1; e2 ] ->
       F.sprintf "%s not in %s" (argument env e1) (argument env e2)
+  | IdSpecial (Op (RangeTo | RangeToInclusive), _), [ x ] -> s1 ^ argument env x
+  | IdSpecial (Op (Range | RangeInclusive), _), [ x ] -> argument env x ^ s1
+  | IdSpecial (Op (Range | RangeInclusive), _), [] -> s1
   | IdSpecial (Op _, _), [ x; y ] ->
       F.sprintf "%s %s %s" (argument env x) s1 (argument env y)
   | IdSpecial (IncrDecr (i_d, pre_post), _), [ x ] -> (

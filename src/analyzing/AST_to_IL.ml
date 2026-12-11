@@ -81,8 +81,8 @@ type env = {
    *
    * Only [assign] on a container LHS and the [VarDef]-with-[EPattern]
    * case of [stmt_aux] set it. The other entry points that reach
-   * [pattern] — [LetPattern], `for`-loop headers, `match`/`case` and
-   * `with … as` patterns — leave it unset, so a member/index target in
+   * [pattern] ([LetPattern], `for`-loop headers, `match`/`case` and
+   * `with … as` patterns) leave it unset, so a member/index target in
    * those binding contexts (e.g. Python's `for o.a, o.b in xs` or
    * `with f() as o.d`) evaluates into a throwaway tmp instead of
    * binding. That is a known gap, not a guarantee. Cleared on every
@@ -100,6 +100,11 @@ type env = {
    * lowered is appended to, and that the function returns, when its result
    * is that output (see [AST_generic_helpers.command_output_attribute]). *)
   command_output : name option;
+  (* The value that the Crystal implicit-object receiver ([.foo] in
+   * [when .foo] or [&.foo]) refers to: the case value, or the element of a
+   * tuple case value, while a [when] label is lowered, or the parameter of
+   * the block that [&.foo] stands for. *)
+  implicit_object : exp option;
 }
 
 let empty_env (lang : Lang.t) (file : string) : env =
@@ -111,6 +116,7 @@ let empty_env (lang : Lang.t) (file : string) : env =
     pattern_binds_lvals = false;
     yield_block = None;
     command_output = None;
+    implicit_object = None;
     file;
     idx_counter = Atomic.make 1;
     lang }
@@ -390,7 +396,7 @@ let rec is_destructuring_pattern (p : G.pattern) : bool =
       true
   | G.PatTyped (p1, _) -> is_destructuring_pattern p1
   (* `let x @ p = f()`: [pattern] binds both the alias and the inner
-   * pattern's variables, whatever shape [p] has — even a plain
+   * pattern's variables, whatever shape [p] has: even a plain
    * `let a @ b` binds two variables, which [lval_of_ent] cannot do. *)
   | G.PatAs _ -> true
   | _ -> false
@@ -419,7 +425,7 @@ let case_value_test (lang : Lang.t) (tok : Tok.t) ~(eorig : orig)
   in
   mk_e (Operator ((op, tok), mk_unnamed_args args)) eorig
 
-(* The comparison of a test pattern whose subject is implicit: a C#
+(* The comparison of a test pattern whose scrutinee is implicit: a C#
  * relational pattern (`< 5`) or a Kotlin range test (`in r`). The front end
  * records the operator as the tag of an [OtherPat] holding the rhs. *)
 let relational_pattern_operator (tag : string) : G.operator option =
@@ -464,6 +470,30 @@ let rec pattern_binds (pat : G.pattern) : bool =
           | _ -> true)
         anys
 
+(* Whether a record is a list of fields that each set a value: none is an
+ * assertion or a Jsonnet [f+: v], which adds to the field of the record it
+ * extends. *)
+let record_sets_fields_only (e : G.expr) : bool =
+  match e.G.e with
+  | G.Record (_, fields, _) ->
+      List.for_all
+        (fun (field : G.field) ->
+          match field with
+          | G.F { G.s = G.DefStmt (({ G.attrs; _ } : G.entity), _); _ } ->
+              not
+                (List.exists
+                   (fun (attr : G.attribute) ->
+                     match attr with
+                     | G.OtherAttribute ((tag, _), _) ->
+                         String.equal tag G.plus_field_tag
+                     | G.KeywordAttr _
+                     | G.NamedAttr _ ->
+                         false)
+                   attrs)
+          | G.F _ -> false)
+        fields
+  | _ -> false
+
 (* A field offset, as an IL name with empty id_info and the default sid:
  * the shape of a caller-side field access on an unresolved id_info and of a
  * record-literal field key. *)
@@ -481,18 +511,18 @@ let record_field_offset (tok : Tok.t) (dot_ident : G.dotted_ident) : offset =
   | [] -> dot_offset ("", tok)
 
 (* Build a field [Dot] offset from a map-pair key pattern. Returns [None]
- * for opaque keys — callers fall back to binding the value without a key
+ * for opaque keys: callers fall back to binding the value without a key
  * projection, losing field-sensitivity for that leaf.
  *
  * The [OtherPat((":"|"::"), …)] branches below recognise the Clojure
  * parser's encoding of atom keys; no other parser emits that tag.
  * Clojure distinguishes [:body] (plain keyword) from [::body]
- * (auto-resolved namespaced keyword) — they denote different runtime
+ * (auto-resolved namespaced keyword): they denote different runtime
  * atoms and must produce different offsets. [G.Atom] cannot currently
  * carry that distinction, so we reconstruct the surface form
  * [":body"] / [":body"] from the tag prefix. If [G.Atom] is later
  * extended with a "kind" field, this handling can collapse into the
- * [PatLiteral (G.Atom …)] branch — option (3) in the design
+ * [PatLiteral (G.Atom …)] branch, option (3) in the design
  * discussion. *)
 let key_offset_of_pattern (key_pat : G.pattern) : offset option =
   let stripped (s, tok) = (String_.strip_wrapping_char ':' s, tok) in
@@ -509,6 +539,23 @@ let key_offset_of_pattern (key_pat : G.pattern) : offset option =
       let s, tok = id in
       Some (dot_offset (prefix ^ String_.strip_wrapping_char ':' s, tok))
   | _ -> None
+
+(* The key of a map-pattern entry as an expression, when it is a value. *)
+let key_expr_of_pattern (key_pat : G.pattern) : G.expr option =
+  match key_pat with
+  | G.PatLiteral lit -> Some (G.L lit |> G.e)
+  | G.OtherPat (("ExprToPattern", _), [ G.E e ]) -> Some e
+  | _ -> None
+
+(* The operand of a type test ([Is], [NotIs]) whose type is a name: the last
+   segment of the name, as a string literal. *)
+let type_name_lit (tok : Tok.t) (name : G.name) : exp =
+  let s =
+    match name with
+    | G.Id ((s, _), _) -> s
+    | G.IdQualified { name_last = (s, _), _; _ } -> s
+  in
+  mk_e (Literal (G.String (tok, (s, tok), tok))) NoOrig
 
 (*****************************************************************************)
 (* lvalue *)
@@ -659,8 +706,8 @@ and pattern env pat : stmts * lval * stmts =
           (* Positional list/tuple destructure with optional trailing
            * rest. Each non-rest slot lowers as [pat_i = tmp[i]]. A
            * trailing [PatConstructor("&", [rest_pat])] (Clojure
-           * variadic rest binding) lowers as [rest_pat = tmp[Slice k]]
-           * — a view of [tmp] from index [k] onwards. The slice offset
+           * variadic rest binding) lowers as [rest_pat = tmp[Slice k]],
+           * a view of [tmp] from index [k] onwards. The slice offset
            * carries through to the engine's shape inference: a sink on
            * [rest_pat] reads positions [k..] only, leaving [tmp[0..k-1]]
            * (the head bindings) outside its scope. *)
@@ -729,7 +776,7 @@ and pattern env pat : stmts * lval * stmts =
             (* Rust rest marker: [a, .., z] / (a, .., z) / P(m, ..). It
              * skips any number of elements and binds nothing itself.
              * Slots before it are exact. Slots after it are end-relative,
-             * which this front-indexed lowering cannot express — each is
+             * which this front-indexed lowering cannot express: each is
              * returned with the tail's start index and bound as a view of
              * [tmp[i..]] below: a may-over-approximation (the union of
              * every slot the element could be), not a wrong slot and not
@@ -766,8 +813,8 @@ and pattern env pat : stmts * lval * stmts =
              * scrutinee, whose taint read is the union of those slots.
              * Exact binding ("k-th from the end") would need an
              * end-relative offset kind in [IL.offset]/[Taint.offset],
-             * plus arity tracking in [Obj] shapes to resolve it soundly
-             * — sparse shapes built by writes do not know their length.
+             * plus arity tracking in [Obj] shapes to resolve it soundly:
+             * a sparse shape built by writes does not record its length.
              * For Rust, when the scrutinee is a syntactic literal the
              * marker never reaches here: [expand_rest_marker_by_arity] has
              * already rewritten it into exact wildcard slots. *)
@@ -780,13 +827,16 @@ and pattern env pat : stmts * lval * stmts =
       let pre_ss, _ = type_ env ty in
       let inner_pre_ss, lval, post_ss = pattern env pat1 in
       (pre_ss @ inner_pre_ss, lval, post_ss)
-  | G.PatConstructor (G.Id ((_s, tok), _id_info), pats)
-    when H.is_map_pair_list pats ->
+  | G.PatConstructor (name, pats) when H.is_map_pair_list pats ->
       (* Elixir struct pattern [%S{a: x}]: the constructor wraps the
-       * key-value pairs over the incoming map. Lower as a map destructure
-       * rather than a positional tuple. *)
+       * key-value pairs over the incoming map, so it is lowered as a map
+       * pattern, not as a tuple. *)
+      let (_s, tok), _id_info = H.id_of_name name in
       pattern env (G.PatList (G.fake "[", pats, tok))
-  | G.PatConstructor (G.Id ((_s, tok), _id_info), pats) ->
+  (* The constructor may be qualified or have generic arguments, as
+   * [Message::Text(t)] and [Wrapper::<String>(w)] in Rust. *)
+  | G.PatConstructor (name, pats) ->
+      let (_s, tok), _id_info = H.id_of_name name in
       pattern env (G.PatTuple (G.fake "(", pats, tok))
   | G.PatKeyVal (key_pat, val_pat) ->
       (* Standalone [PatKeyVal] outside a [PatList]/[PatConstructor]
@@ -849,7 +899,7 @@ and pattern env pat : stmts * lval * stmts =
    * identifier binds nothing. *)
   | G.OtherPat (("Subpattern", _), [ G.I _; G.P inner ]) -> pattern env inner
   (* A pattern built by [H.map_pattern] binds what its key-value entries
-   * bind. *)
+   * bind, and its rest entry binds the whole map. *)
   | G.OtherPat ((("MapPattern" | "ClosedMapPattern"), _), _) -> (
       match H.map_pattern_entries pat with
       | Some (l, entries, r) ->
@@ -858,8 +908,22 @@ and pattern env pat : stmts * lval * stmts =
               CLJ_ME1.map_binding_entries entries
             else entries
           in
-          pattern env
-            (G.PatList (l, List.filter H.is_map_pair_pattern entries, r))
+          let pre_ss, lval, ss =
+            pattern env
+              (G.PatList (l, List.filter H.is_map_pair_pattern entries, r))
+          in
+          let rest_ss =
+            entries
+            |> List.concat_map (fun (entry : G.pattern) ->
+                   match H.map_pattern_rest_of entry with
+                   | Some rest ->
+                       pattern_assign_statements env
+                         ~eorig:(Related (G.P rest))
+                         (mk_e (Fetch lval) (Related (G.P rest)))
+                         rest
+                   | None -> [])
+          in
+          (pre_ss, lval, ss @ rest_ss)
       | None -> todo (G.P pat))
   | G.PatWhen (pat_inner, when_expr) ->
       let pre_ss, lval, pat_stmts = pattern env pat_inner in
@@ -888,9 +952,9 @@ and pattern env pat : stmts * lval * stmts =
      *
      * In a destructuring-assignment context ([env.pattern_binds_lvals])
      * and when the expression is a valid assignment target, bind to that
-     * lval so the destructured value actually reaches it. Otherwise — in
+     * lval so the destructured value actually reaches it. Otherwise (in
      * particular for a `case` label such as `case Colors.RED:`, which is a
-     * value to compare against and not a binding target — evaluate the
+     * value to compare against and not a binding target) evaluate the
      * expression so side-effects and taint flow are still captured, and
      * bind a fresh tmp.
      *
@@ -940,7 +1004,19 @@ and map_pair_assign_stmts env tmp (pat : G.pattern) : stmt list =
           let lval_i = { base = Var tmp; rev_offset = [ offset_i ] } in
           let exp = mk_e (Fetch lval_i) eorig in
           pattern_assign_statements env exp ~eorig val_pat
-      | None -> fixme_stmt ToDo (G.P pat))
+      | None -> (
+          (* a key that is a value with no static offset (Python `1`,
+             `Color.RED`): the value is [tmp[key]] *)
+          match key_expr_of_pattern key_pat with
+          | Some key_e ->
+              let eorig = Related (G.P pat) in
+              let key_ss, key = expr env key_e in
+              let offset_i = { o = Index key; oorig = NoOrig } in
+              let lval_i = { base = Var tmp; rev_offset = [ offset_i ] } in
+              key_ss
+              @ pattern_assign_statements env (mk_e (Fetch lval_i) eorig) ~eorig
+                  val_pat
+          | None -> fixme_stmt ToDo (G.P pat)))
   | _ -> fixme_stmt ToDo (G.P pat)
 
 and _catch_exn env exn : stmts * lval * stmts =
@@ -1121,38 +1197,75 @@ and pm_lower_sequence env scrutinee ~allow_rest pats _tok =
   in
   (List.concat slot_setups, pm_conjoin op_tok (lc :: slot_conds))
 
-(* Cond for entries looked up by key or by field: the key is present
- * ([key in scrutinee], left undecided), and the pattern matches the entry
- * at its offset, read on [scrutinee] directly as in [pm_slot_of]. A key
- * with no expression gives an unsupported condition; an entry whose key
- * has no offset ([key_offset_of_pattern]), or a scrutinee that is not a
- * Fetch, leaves the entry's value untested. *)
+and pm_entry_of scrutinee (key : exp option) (off : offset option) =
+  let text_of_key (e : exp) =
+    match e.e with
+    | Literal (G.String (_, (s, _), _))
+    | Literal (G.Atom (_, (s, _))) ->
+        Some s
+    | _ -> None
+  in
+  let same_kind (e1 : exp) (e2 : exp) =
+    match (e1.e, e2.e) with
+    | Literal (G.String _), Literal (G.String _)
+    | Literal (G.Atom _), Literal (G.Atom _) ->
+        true
+    | _ -> false
+  in
+  match (scrutinee.e, off, key) with
+  | Fetch lval, Some off, _ ->
+      Some (mk_e (Fetch { lval with rev_offset = off :: lval.rev_offset }) NoOrig)
+  | RecordOrDict fields, _, Some key -> (
+      match text_of_key key with
+      | None -> None
+      | Some text ->
+          fields
+          |> List.fold_left
+               (fun value field ->
+                 match field with
+                 | Entry (k, v) -> (
+                     match text_of_key k with
+                     | Some s when String.equal s text && same_kind k key -> Some v
+                     | Some _ -> value
+                     | None -> (
+                         match k.e with
+                         | Literal _ -> value
+                         | _ -> None))
+                 | Field (name, v) ->
+                     if String.equal (fst name.ident) text then
+                       match key.e with
+                       | Literal (G.String _) -> Some v
+                       | _ -> None
+                     else value
+                 | Spread _ -> None)
+               None)
+  | _ -> None
+
 and pm_lower_entries env scrutinee
     (entries : (G.expr option * offset option * G.pattern) list) =
   let op_tok = Tok.unsafe_fake_tok "patmatch" in
   let setups, conds =
     entries
     |> List.map (fun (key_opt, off_opt, p) ->
-           let key_ss, present =
+           let key_ss, key_il_opt =
              match key_opt with
              | Some key ->
                  let ss, key_il = expr env key in
-                 ( ss,
-                   mk_e
-                     (Operator ((G.In, op_tok), mk_unnamed_args [ key_il; scrutinee ]))
-                     NoOrig )
-             | None -> ([], fixme_exp ToDo (G.P p) (related_tok op_tok))
+                 (ss, Some key_il)
+             | None -> ([], None)
+           in
+           let present =
+             match key_il_opt with
+             | Some key_il ->
+                 mk_e
+                   (Operator ((G.In, op_tok), mk_unnamed_args [ key_il; scrutinee ]))
+                   NoOrig
+             | None -> fixme_exp ToDo (G.P p) (related_tok op_tok)
            in
            let value_ss, value_cond =
-             match (off_opt, scrutinee.e) with
-             | Some off, Fetch lval ->
-                 let entry =
-                   mk_e
-                     (Fetch { lval with rev_offset = off :: lval.rev_offset })
-                     NoOrig
-                 in
-                 pattern_match_cond env entry p
-             | _ ->
+             match pm_entry_of scrutinee key_il_opt off_opt with
+             | Some entry -> pattern_match_cond env entry p
+             | None ->
                  ([], mk_e (Literal (G.Bool (true, op_tok))) (related_tok op_tok))
            in
            (key_ss @ value_ss, pm_conjoin op_tok [ present; value_cond ]))
@@ -1163,18 +1276,10 @@ and pm_lower_entries env scrutinee
 (* Cond for [PatType] with a named type ([TyN]). *)
 and pm_lower_type scrutinee name =
   let op_tok = Tok.unsafe_fake_tok "patmatch" in
-  let s =
-    match name with
-    | G.Id ((s, _), _) -> s
-    | G.IdQualified { name_last = (s, _), _; _ } -> s
-  in
-  let ty_lit =
-    mk_e
-      (Literal (G.String (op_tok, (s, op_tok), op_tok)))
-      NoOrig
-  in
   mk_e
-    (Operator ((G.Is, op_tok), [ Unnamed scrutinee; Unnamed ty_lit ]))
+    (Operator
+       ( (G.Is, op_tok),
+         [ Unnamed scrutinee; Unnamed (type_name_lit op_tok name) ] ))
     NoOrig
 
 and pattern_match_cond env (scrutinee : IL.exp) (pat : G.pattern) :
@@ -1266,13 +1371,7 @@ and pattern_match_cond env (scrutinee : IL.exp) (pat : G.pattern) :
       |> List_.map (fun p ->
              match H.unwrap_map_pair_pattern p with
              | G.PatKeyVal (key, value) ->
-                 let key_expr =
-                   match key with
-                   | G.PatLiteral lit -> Some (G.L lit |> G.e)
-                   | G.OtherPat (("ExprToPattern", _), [ G.E e ]) -> Some e
-                   | _ -> None
-                 in
-                 (key_expr, key_offset_of_pattern key, value)
+                 (key_expr_of_pattern key, key_offset_of_pattern key, value)
              | other -> (None, None, other))
       |> pm_lower_entries env scrutinee
   | G.PatList (_, pats, t2) ->
@@ -1301,9 +1400,13 @@ and pattern_match_cond env (scrutinee : IL.exp) (pat : G.pattern) :
       (("given", _), [ G.T { t = G.TyApply ({ t = G.TyN name; _ }, _); _ } ])
     ->
       ([], pm_lower_type scrutinee name)
+  (* A Crystal implicit-object call ([when .even?]) is called on the value,
+   * and its result is the condition. *)
+  | G.OtherPat (("ImplicitObjectCall", _), [ G.E call ]) ->
+      expr { env with implicit_object = Some scrutinee } call
   (* C# relational patterns (`< 5`, `>= 0`, …) and Kotlin `when` range tests
    * (`in r`, `!in r`). The frontend records only the
-   * operator and the rhs; the subject is implicit. We reconstruct the real
+   * operator and the rhs; the scrutinee is implicit. We reconstruct the real
    * comparison [scrutinee <op> rhs] here, against the single (already
    * materialised) scrutinee, so it is evaluated once and stays anchored on
    * the scrutinee for cond evaluation. *)
@@ -1798,8 +1901,21 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
           | _ -> impossible (G.E g_expr))
       | _ -> (
           (* All other operators *)
-          let ss_args, args = arguments env (Tok.unbracket args) in
-          if not void then (ss_args, mk_e (Operator ((op, tok), args)) eorig)
+          let is_type_test =
+            match op with
+            | G.Is
+            | G.NotIs ->
+                true
+            | _ -> false
+          in
+          let ss_args, args =
+            if is_type_test then type_test_arguments env (Tok.unbracket args)
+            else arguments env (Tok.unbracket args)
+          in
+          (* A type test has no side effect, also where its result is not
+           * used. *)
+          if (not void) || is_type_test then
+            (ss_args, mk_e (Operator ((op, tok), args)) eorig)
           else
             (* The operation's result is not being used, so it may have side-effects.
              * We then assume this is just syntax sugar for a method call. E.g. in
@@ -1946,7 +2062,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
   (* Clojure keyword-as-function [(:body m)]: a single-argument map
    * lookup by the atom [:body]. Lower as a field access
    * [Fetch (m, [Dot :body])] so the shape layer projects the caller's
-   * [Obj] by the matching [Ostr] offset — symmetric with the
+   * [Obj] by the matching [Ostr] offset, symmetric with the
    * map-literal key lowering in [dict]. Macro-expanded chains like
    * [(-> m :body :nested)] arrive as nested [Call] forms, so the
    * recursive [nested_lval] on the argument handles the threaded
@@ -2088,7 +2204,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
    * [h.dig(:a, :b, …)]. Lower as a [Fetch] with a [Dot] offset (and
    * a conditional default-assign for the two-argument [fetch] form)
    * so the shape layer projects the caller's [Obj] by the matching
-   * [Ostr] offset — symmetric with bracket access [h[:k]] and with
+   * [Ostr] offset, symmetric with bracket access [h[:k]] and with
    * the Clojure keyword-as-function lowering above. [ruby_field_
    * access_decode] returns [None] for dynamic keys or unrecognised
    * shapes; in that case we fall through to the generic call
@@ -2197,7 +2313,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
           let tok = G.fake "call" in
           call_generic env ~void tok eorig callee args)
   (* Python library-call field-access: [getattr(obj, "k")] /
-   * [getattr(obj, "k", default)] — the built-in reflective attribute
+   * [getattr(obj, "k", default)], the built-in reflective attribute
    * read. Lower as a [Fetch] with a [Dot] offset so the shape layer
    * projects the caller's [Obj] by the matching [Ostr] offset; the
    * default variant emits [tmp = obj.k; if tmp == nil then tmp =
@@ -2206,8 +2322,8 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
    *
    * [d.get("k")] is deliberately NOT rewritten: [.get] is overloaded
    * across Python's stdlib and third-party libraries (dict, Session,
-   * Queue, Popen, …) and without type info we cannot tell a dict
-   * receiver apart from a method on some other object. A heuristic
+   * Queue, Popen, …), and without type information a dict receiver
+   * cannot be distinguished from another object. A heuristic
    * rewrite would mis-lower e.g. [requests.Session().get(url)] as
    * [Session.url] and break unrelated rules. *)
   | G.Call
@@ -2226,13 +2342,13 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
       emit_field_access env ~callee ~eorig obj_expr id (Some default_expr)
   (* Elixir library-call field-access idioms:
    * - [Map.get(m, :k)] / [Map.get(m, :k, default)]
-   * - [Map.fetch(m, :k)] / [Map.fetch!(m, :k)] — both lower to a
+   * - [Map.fetch(m, :k)] / [Map.fetch!(m, :k)]: both lower to a
    *   plain [Fetch]; the [{:ok, _} | :error] wrapping of [fetch] is
    *   erased (precision loss is acceptable for taint purposes).
-   * - [get_in(m, [:a, :b, …])] — nested lookup; each list element
+   * - [get_in(m, [:a, :b, …])]: nested lookup; each list element
    *   must be a literal atom/string.
    * Dynamic keys fall through to the generic call. *)
-  (* [Map.get(m, :k)] / [Map.fetch!(m, :k)] — both return the value
+  (* [Map.get(m, :k)] / [Map.fetch!(m, :k)]: both return the value
    * directly (one as nil-on-absent, the other as raise-on-absent).
    * Lower as plain [Fetch]. *)
   | G.Call
@@ -2246,7 +2362,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
          && Option.is_some (literal_field_ident key_expr) ->
       let id = Option.get (literal_field_ident key_expr) in
       emit_field_access env ~callee ~eorig map_expr id None
-  (* [Map.get(m, :k, default)] — eager default, conditional assign. *)
+  (* [Map.get(m, :k, default)]: eager default, conditional assign. *)
   | G.Call
       ( { e = G.DotAccess
               ( { e = G.N (G.Id (("Map", _), _)); _ },
@@ -2324,7 +2440,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
       ( ss_map @ [ assign_field; if_stmt ],
         mk_e (Fetch result_lval) eorig )
   (* Java library-call field-access idioms, type-gated on the
-   * receiver being a known [java.util.Map] subtype — [.get] and
+   * receiver being a known [java.util.Map] subtype: [.get] and
    * [.getOrDefault] exist on many unrelated Java types, so we only
    * rewrite when [id_info.id_type] resolves to a Map-family class.
    * Untyped receivers (e.g. parameters without populated [id_type])
@@ -2348,7 +2464,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
          && Option.is_some (literal_field_ident key_expr) ->
       let id = Option.get (literal_field_ident key_expr) in
       emit_field_access env ~callee ~eorig receiver id (Some default_expr)
-  (* [m.put(literal, v)] on a Map-typed receiver — lower as a field
+  (* [m.put(literal, v)] on a Map-typed receiver: lower as a field
    * assign [m.literal = v] so literal-key construction builds a
    * per-field [Obj] shape and field-sensitive [.get] reads flow
    * through. [put] returns the previous value; the emit helper
@@ -2389,7 +2505,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
       let id = Option.get (literal_field_ident key_expr) in
       emit_field_access env ~callee ~eorig receiver id (Some default_expr)
   (* [d.Add(literal, v)] and [d.TryAdd(literal, v)] on a dictionary-
-   * typed receiver — lower as [d.literal = v]. [Add] throws on
+   * typed receiver: lower as [d.literal = v]. [Add] throws on
    * duplicate keys and [TryAdd] returns a bool; both return the
    * prior value, which the emit helper captures precisely. *)
   | G.Call
@@ -2427,7 +2543,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
          && Option.is_some (literal_field_ident key_expr) ->
       let id = Option.get (literal_field_ident key_expr) in
       emit_field_access env ~callee ~eorig receiver id (Some default_expr)
-  (* [m.put(k, v)] / [m.set(k, v)] — field assign, return prior. *)
+  (* [m.put(k, v)] / [m.set(k, v)]: field assign, return prior. *)
   | G.Call
       ( { e = G.DotAccess
               (receiver, _, G.FN (G.Id ((("put" | "set"), _), _))); _ } as
@@ -2438,7 +2554,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
          && Option.is_some (literal_field_ident key_expr) ->
       let id = Option.get (literal_field_ident key_expr) in
       emit_field_write_returning_prior env ~callee ~eorig receiver id value_expr
-  (* [m.putIfAbsent(k, v)] — conditional field assign, return prior. *)
+  (* [m.putIfAbsent(k, v)]: conditional field assign, return prior. *)
   | G.Call
       ( { e = G.DotAccess
               (receiver, _, G.FN (G.Id (("putIfAbsent", _), _))); _ } as
@@ -2449,7 +2565,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
          && Option.is_some (literal_field_ident key_expr) ->
       let id = Option.get (literal_field_ident key_expr) in
       emit_field_write_if_absent env ~callee ~eorig receiver id value_expr
-  (* [m.remove(k)] — clear cell, return prior. *)
+  (* [m.remove(k)]: clear cell, return prior. *)
   | G.Call
       ( { e = G.DotAccess
               (receiver, _, G.FN (G.Id (("remove", _), _))); _ } as
@@ -2460,7 +2576,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
          && Option.is_some (literal_field_ident key_expr) ->
       let id = Option.get (literal_field_ident key_expr) in
       emit_field_remove env ~callee ~eorig receiver id
-  (* [m.getOrElse(k) { body }] — Kotlin trailing-lambda. The parser
+  (* [m.getOrElse(k) { body }]: Kotlin trailing-lambda. The parser
    * encodes this as [Call(Call(m.getOrElse, [k]), [lambda])], so we
    * match the nested-Call shape and invoke the lambda with the key
    * on the fall-through branch. *)
@@ -2508,7 +2624,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
          && Option.is_some (literal_field_ident key_expr) ->
       let id = Option.get (literal_field_ident key_expr) in
       emit_field_access env ~callee ~eorig receiver id (Some default_expr)
-  (* [m.put(k, v)] and [m.update(k, v)] — field assign, return
+  (* [m.put(k, v)] and [m.update(k, v)]: field assign, return
    * prior. [put] returns [Option[V]], [update] returns [Unit];
    * both are captured identically by the helper. *)
   | G.Call
@@ -2521,7 +2637,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
          && Option.is_some (literal_field_ident key_expr) ->
       let id = Option.get (literal_field_ident key_expr) in
       emit_field_write_returning_prior env ~callee ~eorig receiver id value_expr
-  (* [m += (k -> v)] — the tuple is constructed via the [.->] method
+  (* [m += (k -> v)]: the tuple is constructed via the [.->] method
    * call on the key, so we match the nested Call shape. *)
   | G.Call
       ( { e = G.DotAccess
@@ -2543,7 +2659,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
          && Option.is_some (literal_field_ident key_expr) ->
       let id = Option.get (literal_field_ident key_expr) in
       emit_field_write_returning_prior env ~callee ~eorig receiver id value_expr
-  (* Bare apply-read [m(k)] — Scala's apply-syntax, equivalent to
+  (* Bare apply-read [m(k)]: Scala's apply-syntax, equivalent to
    * [m.apply(k)]. The callee is a plain [Name] (not a DotAccess).
    * Gate on the name resolving to a variable-kind (LocalVar /
    * Parameter / Global / EnclosedVar) so constructor calls like
@@ -2565,7 +2681,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
          && Option.is_some (literal_field_ident key_expr) ->
       let id = Option.get (literal_field_ident key_expr) in
       emit_field_access env ~callee:receiver ~eorig receiver id None
-  (* Go [delete(m, literal)] — builtin for clearing a map entry.
+  (* Go [delete(m, literal)]: builtin for clearing a map entry.
    * Unique to maps in Go, so no type gate is needed. [delete]
    * returns nothing; we reuse [emit_field_remove] which also emits
    * a Fetch of the prior value, but that return is never consumed
@@ -2695,6 +2811,17 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
         |> G.e
       in
       expr_aux env ~void update_call
+  (* Go [x, ok = <-ch], see [receive_into]. *)
+  | G.Assign
+      ( ({ e = G.Container (G.Tuple, (_, [ _; _ ], _)); _ } as lhs),
+        tok,
+        { e = G.OtherExpr (("Receive", rtok), [ G.E ch ]); _ } )
+  | G.AssignOp
+      ( ({ e = G.Container (G.Tuple, (_, [ _; _ ], _)); _ } as lhs),
+        (G.Eq, tok),
+        { e = G.OtherExpr (("Receive", rtok), [ G.E ch ]); _ } ) ->
+      let ss, ch = channel env rtok ch in
+      (ss @ receive_into env ~g_expr lhs tok rtok ch, mk_unit tok eorig)
   | G.Assign (e1, tok, e2) ->
       let ss_e2, exp = expr env e2 in
       let ss_assign, result = assign env ~g_expr e1 tok exp in
@@ -2733,6 +2860,19 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
   | G.Record fields ->
       let ss, e = record env fields in
       (ss, e)
+  (* A record updating another value, C# [x with { A = v }], Jsonnet
+     [e1 { a: v }], Rust [S { a: v, ..x }]: the fields of the record, and the
+     others those of [x]. [x] is an entry before the fields, which take
+     precedence over it. A record that does more than set fields is lowered
+     as any other [OtherExpr], below. *)
+  | G.OtherExpr (("RecordWith", _), [ G.E base; G.E update ])
+    when record_sets_fields_only update -> (
+      let ss1, x1 = expr env base in
+      let ss2, x2 = expr env update in
+      match x2.e with
+      | RecordOrDict fields ->
+          (ss1 @ ss2, mk_e (RecordOrDict (Spread x1 :: fields)) eorig)
+      | _ -> todo (G.E g_expr))
   | G.Container (G.Dict, (l, entries, r))
     when AST_modifications.is_lua_array_table env.lang entries ->
       (* Lua array-like table: {1, 2, 3} parsed as Dict with NextArrayIndex keys *)
@@ -2853,64 +2993,22 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
       let tmp = fresh_lval env tok in
       let instr = mk_s (Instr (mk_i (CallSpecial (Some tmp, (Ref, tok), [ Unnamed e1 ])) eorig)) in
       (ss_e1 @ [instr], mk_e (Fetch tmp) NoOrig)
-  (* Rust struct literal [S { f1: v1; f2: v2 }]: each element in
-   * [esorig] arrives as [G.Assign (N (Id f), _, v)] — a field-init.
-   * Lower as a [RecordOrDict] of [Entry (L (String f), v)] so the
-   * shape layer builds per-field [Ostr] cells and caller-side
-   * field-sensitivity survives the struct construction — the default
-   * [Composite (Constructor, …)] is positional and collapses fields.
-   * A tuple field [S { 0: v }] arrives as [G.Assign (L (Int 0), _, v)] and
-   * is keyed by that integer, as its access [s.0] is. *)
-  | G.Constructor (_cname, (_tok1, esorig, _tok2))
-    when env.lang =*= Lang.Rust && esorig <> []
-         && List.for_all
-              (function
-                | { G.e = G.Assign ({ G.e = G.N (G.Id _) | G.L (G.Int _); _ }, _, _); _ }
-                  ->
-                    true
-                | _ -> false)
-              esorig ->
-      (* Each element is guaranteed by the [for_all] guard to be a
-       * field-init [Assign (N (Id …) | L (Int …), _, _)]; any non-matching shape
-       * would indicate a parser change, in which case we skip that
-       * element rather than assert — a missing [Entry] is a precision
-       * loss, not a crash — and emit a warning so the drift is
-       * traceable. *)
-      let entries_ss, entries =
-        esorig
-        |> List.filter_map (fun eiorig ->
-               match eiorig.G.e with
-               | G.Assign
-                   ( { G.e = G.N (G.Id ((field_name, field_tok), _)); _ },
-                     _,
-                     value_expr ) ->
-                   let ss_v, ve = expr env value_expr in
-                   let key =
-                     mk_e
-                       (Literal
-                          (G.String
-                             (Tok.unsafe_fake_bracket (field_name, field_tok))))
-                       (related_tok field_tok)
-                   in
-                   Some (ss_v, Entry (key, ve))
-               | G.Assign
-                   ( { G.e = G.L (G.Int (_, index_tok) as index); _ },
-                     _,
-                     value_expr ) ->
-                   let ss_v, ve = expr env value_expr in
-                   let key = mk_e (Literal index) (related_tok index_tok) in
-                   Some (ss_v, Entry (key, ve))
-               | _ ->
-                   Log.warn (fun m ->
-                       m
-                         "Rust struct-literal field init had unexpected \
-                          shape; skipping (element: %s)"
-                         (G.show_expr_kind eiorig.G.e));
-                   None)
-        |> List.split
-      in
-      let ss = List.concat entries_ss in
-      (ss, mk_e (RecordOrDict entries) eorig)
+  (* Rust struct expression [S { f1: v1, f2: v2, ..base }]: its value is the
+   * record of its fields, updating [base] ([RecordWith]), so the shape layer
+   * builds per-field cells and caller-side field-sensitivity survives the
+   * struct construction; the default [Composite (Constructor, …)] is
+   * positional and collapses fields. A tuple field [S { 0: v }] is the entry
+   * of its integer, as its access [s.0] is. *)
+  | G.Constructor
+      ( _cname,
+        ( _,
+          [ ({ G.e = G.Record _ | G.OtherExpr (("RecordWith", _), _); _ } as body) ],
+          _ ) )
+    when env.lang =*= Lang.Rust ->
+      (* The record keeps the struct expression as its origin: it is the
+         expression that [Implicit_return] marks and that a pattern matches. *)
+      let ss, record = expr env body in
+      (ss, { record with eorig })
   | G.Constructor (cname, (tok1, esorig, tok2)) ->
       let cname = var_of_name cname in
       let results = List.map (fun eiorig ->
@@ -2937,6 +3035,37 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
   | G.DotAccessEllipsis _ ->
       sgrep_construct (G.E g_expr)
   | G.StmtExpr st -> stmt_expr env ~g_expr st
+  (* Go [<-ch] and [ch <- v], see [channel_element] and [sent_element]. *)
+  | G.OtherExpr (("Receive", tok), [ G.E ch ]) ->
+      let ss, ch = channel env tok ch in
+      (ss, mk_e (Fetch (channel_element env tok ch)) eorig)
+  | G.OtherExpr (("Send", tok), [ G.E ch; G.E value ]) ->
+      let ss_ch, ch = channel env tok ch in
+      let ss_value, value = expr env value in
+      ( ss_ch @ ss_value
+        @ [ mk_s (Instr (mk_i (Assign (sent_element ch, value)) eorig)) ],
+        mk_unit tok eorig )
+  | G.OtherExpr (("ImplicitObject", tok), []) -> (
+      match env.implicit_object with
+      | Some e -> ([], e)
+      | None -> ([], fixme_exp ToDo (G.E g_expr) (related_tok tok)))
+  (* [&.foo] is the block [{ |x| x.foo }]. *)
+  | G.OtherExpr (("ImplicitObjectBlock", tok), [ G.E body ]) ->
+      let id : G.ident = ("!implicit_object!", tok) in
+      let pinfo = G.empty_id_info () in
+      let param : exp =
+        mk_e (Fetch (lval_of_base (Var (var_of_id_info id pinfo)))) (related_tok tok)
+      in
+      let fdef : G.function_definition =
+        {
+          fkind = (G.LambdaKind, tok);
+          fparams = Tok.unsafe_fake_bracket [ G.Param { (G.param_of_id id) with pinfo } ];
+          frettype = None;
+          fbody = G.FBExpr body;
+          fattrs = [];
+        }
+      in
+      expr { env with implicit_object = Some param } (G.Lambda fdef |> G.e)
   | G.OtherExpr (("ShortLambda", _), _) when env.lang =*= Lang.Elixir ->
       let lambda_expr = AST_modifications.convert_elixir_short_lambda g_expr in
       expr env lambda_expr
@@ -3158,13 +3287,17 @@ and expr_lazy_op env op tok arg0 args eorig : stmts * exp =
   let ss0, arg0' = argument env arg0 in
   let (acc_ss, _), args' =
     (* Consider A && B && C, side-effects in B must only take effect `if A`,
-     * and side-effects in C must only take effect `if A && B`. *)
+     * and side-effects in C must only take effect `if A && B`. In
+     * A || B || C they take effect in the else branch instead. *)
     args
     |> List.fold_left_map
          (fun (acc_ss, cond) argi ->
            let ssi, argi' = argument env argi in
            let if_ss =
-             if ssi <> [] then [mk_s @@ If (tok, cond, ssi, [])]
+             if ssi <> [] then
+               match op with
+               | G.Or -> [ mk_s @@ If (tok, cond, [], ssi) ]
+               | _ -> [ mk_s @@ If (tok, cond, ssi, []) ]
              else []
            in
            let condi =
@@ -3237,6 +3370,16 @@ and arguments env xs : stmts * exp argument list =
   let args = List.map snd results in
   (ss, args)
 
+(* The operands of a type test, a type that is a name written as
+   [pm_lower_type] writes it, so the two forms of the same test give the same
+   condition. *)
+and type_test_arguments env (xs : G.argument list) : stmts * exp argument list =
+  match xs with
+  | [ value; G.ArgType { t = G.TyN name; _ } ] ->
+      let ss, value = argument env value in
+      (ss, [ value; Unnamed (type_name_lit (G.fake "type") name) ])
+  | _ -> arguments env xs
+
 and argument env arg : stmts * exp argument =
   match arg with
   | G.Arg e ->
@@ -3296,6 +3439,21 @@ and record env ((_tok, origfields, _) as record_def) : stmts * exp =
               | ___else___ -> todo (G.E e_gen)
             in
             (ss, Some (Field (field_name, field_def)))
+        (* A field whose key is an expression (Jsonnet [[e]: v], an HCL key
+           that is not a name, a Rust tuple field [0: v]) is the entry of that
+           key. *)
+        | G.F
+            {
+              s =
+                G.DefStmt
+                  ( { G.name = G.EDynamic key; tparams = None; _ },
+                    ( G.VarDef { G.vinit = Some value; _ }
+                    | G.FieldDefColon { G.vinit = Some value; _ } ) );
+              _;
+            } ->
+            let ss_key, key = expr env key in
+            let ss_value, value = expr env value in
+            (ss_key @ ss_value, Some (Entry (key, value)))
         | G.F
             {
               s =
@@ -3625,7 +3783,7 @@ and emit_field_access env ~callee ~eorig (receiver : G.expr)
   (ss_recv @ ss_rest, result)
 
 (* Precise [m.k = v] lowering that mirrors Java/Kotlin [put] /
- * C# [Add]/[TryAdd] / Kotlin [set] — returns the prior value of
+ * C# [Add]/[TryAdd] / Kotlin [set] and returns the prior value of
  * [m.k] as these APIs do:
  *   tmp = Fetch m.k
  *   m.k = v
@@ -3754,14 +3912,14 @@ and clojure_atom_key_literal (e : G.expr) : exp option =
   (* When [env.lang] is Clojure, a map-literal key like [:body] or
    * [::body] arrives here as [OtherExpr("Atom", [Name IdQualified
    * {name_middle = Some (QDots [(prefix, _)]); name_last = (s, tok)}])],
-   * where [prefix] is [":" / "::"] — the auto-resolved-namespace
-   * marker — and [s] carries the atom's surface text (still prefixed
+   * where [prefix] is [":" / "::"] (the auto-resolved-namespace
+   * marker) and [s] carries the atom's surface text (still prefixed
    * with a [:]). We need [:body] and [::body] to produce distinct
    * [Ostr] offsets downstream so field-sensitive taint can tell them
    * apart; emit a [String] literal whose text is [prefix ^ bare] so
    * that [:body] stays [":body"] and [::body] stays ["::body"].
    * [G.Atom] cannot currently carry the [:]/[::] distinction, hence
-   * the bespoke path here — see the comment on
+   * the bespoke path here; see the comment on
    * [key_offset_of_pattern] for the matching pattern-side. *)
   match e.G.e with
   | G.OtherExpr
@@ -3814,6 +3972,12 @@ and dict env (_, orig_entries, _) orig : stmts * exp =
             | G.Container (G.Tuple, (_, [ korig; vorig ], _)) ->
                 entry_of_kv korig vorig
             | _ -> todo (G.E orig))
+        (* Python `{**other}` and Ruby `{**other}` unpack a mapping. *)
+        | G.Call
+            ( { e = G.IdSpecial ((G.Spread | G.HashSplat), _); _ },
+              (_, [ G.Arg e ], _) ) ->
+            let ss, e' = expr env e in
+            (ss, Spread e')
         | __else__ -> todo (G.E orig))
       orig_entries
   in
@@ -4086,16 +4250,12 @@ and stmt_expr env ?g_expr st : stmts * exp =
       (* Switch used as an expression (e.g. Elixir `case`).
        * Mirror the stmt-context Switch handler but lower each case body with
        * stmt_expr so the branch value is captured into a fresh variable. *)
-      let ss, translate_cases, switch_expr_opt' =
+      let ss, translate_case, switch_expr_opt' =
         match switch_expr_opt with
         | Some switch_expr ->
             let ss, switch_expr' = cond env switch_expr in
-            ( ss,
-              switch_expr_and_cases_to_exp tok
-                (H.cond_to_expr switch_expr)
-                switch_expr',
-              Some switch_expr' )
-        | None -> ([], cases_to_exp tok, None)
+            (ss, switch_expr_and_case_to_exp switch_expr', Some switch_expr')
+        | None -> ([], case_to_exp, None)
       in
       let break_label, break_label_s, switch_env =
         switch_break_label env tok
@@ -4110,7 +4270,7 @@ and stmt_expr env ?g_expr st : stmts * exp =
       in
       let jumps, bodies =
         cases_and_bodies_to_stmts switch_env switch_expr_opt' tok break_label
-          translate_cases lower_body cases_and_bodies
+          translate_case lower_body cases_and_bodies
       in
       let eorig =
         match g_expr with
@@ -4354,18 +4514,18 @@ and break_skips_switch : Lang.t -> bool = function
       true
   | _ -> false
 
-(* Languages in which `next` and `break` outside a loop act on the block
- * that holds them, a lambda in the IL: `next v` ends the block with [v], and
- * `break v` also ends the call that yielded to the block, with [v]. Both are
- * given as a return from the lambda: Ruby and Crystal. *)
-and jumps_leave_block : Lang.t -> bool = function
+(* Languages in which a `break` or `next` with no enclosing loop returns from
+ * the enclosing function, which the front end produces for a block or a
+ * lambda literal: Ruby and Crystal. *)
+and jumps_outside_loops_return : Lang.t -> bool = function
   | Ruby
   | Crystal ->
       true
   | _ -> false
 
-(* `next v` or `break v` outside a loop: the block's lambda returns [v]. *)
-and leave_block env tok (lbl_ident : G.label_ident) : stmts =
+(* A `break v` or `next v` with no enclosing loop: a return of [v], or of
+ * unit without a value, from the function being lowered. *)
+and return_jump_value env tok (lbl_ident : G.label_ident) : stmts =
   let ss, e =
     match lbl_ident with
     | G.LDynamic v -> expr env v
@@ -4386,6 +4546,104 @@ and break_continue_labels env tok : stmts * stmts * env =
   let cont_label_s = [ mk_s (Label cont_label) ] in
   let break_label_s = [ mk_s (Label break_label) ] in
   (cont_label_s, break_label_s, st_env)
+
+(* The channel of a Go send or receive, evaluated once. *)
+and channel env tok (ch : G.expr) : stmts * lval =
+  let ss, ch = expr env ch in
+  match ch.e with
+  | Fetch lval -> (ss, lval)
+  | _ ->
+      let aux_ss, _, lval = aux_var env tok ch in
+      (ss @ aux_ss, lval)
+
+(* A Go channel is a container of its elements. [<-ch] reads one at an index
+   that is not known: it is [ch[e]], with [e] a fresh variable, so an element
+   is at the offset [*] of the channel. *)
+and channel_element env tok (ch : lval) : lval =
+  let index =
+    mk_e (Fetch (lval_of_base (Var (fresh_var ~str:"element" env tok)))) NoOrig
+  in
+  { ch with rev_offset = { o = Index index; oorig = NoOrig } :: ch.rev_offset }
+
+(* [ch <- v] adds an element to the channel and leaves those already sent: it
+   is [ch[] = v]. *)
+and sent_element (ch : lval) : lval =
+  { ch with rev_offset = { o = Append; oorig = NoOrig } :: ch.rev_offset }
+
+(* [lhs = <-ch]. In the Go form [x, ok = <-ch], [x] receives the element and
+   [ok] is a Boolean that says whether a send delivered it. *)
+and receive_into env ~(g_expr : G.expr) (lhs : G.expr) tok rtok (ch : lval) :
+    stmts =
+  let element = mk_e (Fetch (channel_element env rtok ch)) (SameAs g_expr) in
+  match lhs.e with
+  | G.Container (G.Tuple, (_, [ x; ok ], _)) ->
+      let delivered =
+        mk_e (Fetch (lval_of_base (Var (fresh_var ~str:"delivered" env rtok)))) NoOrig
+      in
+      fst (assign env ~g_expr x tok element) @ fst (assign env ~g_expr ok tok delivered)
+  | _ -> fst (assign env ~g_expr lhs tok element)
+
+(* Go [select]: on entry every channel operand and every sent value is
+   evaluated once, in source order; then one case is chosen, which the
+   analysis does not decide, and only that case sends or receives, a receive
+   assigning its left side there, before its body. [default] runs when no
+   case is chosen; without it [select] waits for a case, so one of them
+   runs. *)
+and select env tok (cases_and_bodies : G.case_and_body list) : stmts =
+  let _break_label, break_label_s, select_env = switch_break_label env tok in
+  (* the statements run on entry, and those run once the case is chosen *)
+  let communication (comm : G.expr) : stmts * stmts =
+    match comm.e with
+    | G.OtherExpr (("Receive", rtok), [ G.E ch ]) ->
+        let ss, _ch = channel env rtok ch in
+        (ss, [])
+    | G.Assign (lhs, atok, { e = G.OtherExpr (("Receive", rtok), [ G.E ch ]); _ })
+      ->
+        let ss, ch = channel env rtok ch in
+        (ss, receive_into select_env ~g_expr:comm lhs atok rtok ch)
+    | G.OtherExpr (("Send", stok), [ G.E ch; G.E value ]) ->
+        let ss_ch, ch = channel env stok ch in
+        let ss_value, value = expr env value in
+        ( ss_ch @ ss_value,
+          [ mk_s (Instr (mk_i (Assign (sent_element ch, value)) (SameAs comm))) ] )
+    | _ ->
+        let ss, _ = expr env comm in
+        (ss, [])
+  in
+  let entry, cases, default =
+    cases_and_bodies
+    |> List.fold_left
+         (fun (entry, cases, default) (case_and_body : G.case_and_body) ->
+           match case_and_body with
+           | G.CasesAndBody ([ G.CaseEqualExpr (ctok, comm) ], body) ->
+               let on_entry, on_choice = communication comm in
+               (entry @ on_entry, cases @ [ (ctok, on_choice, body) ], default)
+           | G.CasesAndBody ([ G.Default _ ], body) -> (entry, cases, Some body)
+           | G.CasesAndBody _
+           | G.CaseEllipsis _ ->
+               todo (G.S (G.Switch (tok, None, [ case_and_body ]) |> G.s)))
+         ([], [], None)
+  in
+  let chosen_case ((_ : Tok.t), (on_choice : stmts), (body : G.stmt)) : stmts =
+    on_choice @ stmt select_env body
+  in
+  (* the cases that may not be chosen, and what runs when none of them is *)
+  let cases, otherwise =
+    match (default, List.rev cases) with
+    | Some body, _ -> (cases, stmt select_env body)
+    | None, last :: rev_cases -> (List.rev rev_cases, chosen_case last)
+    | None, [] -> ([], [])
+  in
+  let chosen =
+    List.fold_right
+      (fun (((ctok : Tok.t), _, _) as case) (otherwise : stmts) ->
+        let choice =
+          mk_e (Fetch (lval_of_base (Var (fresh_var ~str:"select_case" env ctok)))) NoOrig
+        in
+        [ mk_s (If (ctok, choice, chosen_case case, otherwise)) ])
+      cases otherwise
+  in
+  entry @ chosen @ break_label_s
 
 and switch_break_label env tok : label * stmts * env =
   let break_label = fresh_label env ~label:"__switch_break" tok in
@@ -4675,24 +4933,22 @@ and stmt_aux env st : stmts =
       let st1 = stmt env st1 in
       let st2 = List.concat_map (stmt env) (Option.to_list st2) in
       ss @ condition_output env e' tok @ [ mk_s (If (tok, e', st1, st2)) ]
+  | G.Switch (tok, Some (G.OtherCond (("Select", _), [])), cases_and_bodies) ->
+      select env tok cases_and_bodies
   | G.Switch (tok, switch_expr_opt, cases_and_bodies) ->
-      let ss, translate_cases, switch_expr_opt' =
+      let ss, translate_case, switch_expr_opt' =
         match switch_expr_opt with
         | Some switch_expr ->
             let ss, switch_expr' = cond env switch_expr in
-            ( ss,
-              switch_expr_and_cases_to_exp tok
-                (H.cond_to_expr switch_expr)
-                switch_expr',
-              Some switch_expr' )
-        | None -> ([], cases_to_exp tok, None)
+            (ss, switch_expr_and_case_to_exp switch_expr', Some switch_expr')
+        | None -> ([], case_to_exp, None)
       in
       let break_label, break_label_s, switch_env =
         switch_break_label env tok
       in
 
       let jumps, bodies =
-        cases_and_bodies_to_stmts switch_env switch_expr_opt' tok break_label translate_cases
+        cases_and_bodies_to_stmts switch_env switch_expr_opt' tok break_label translate_case
           (stmt switch_env) cases_and_bodies
       in
       ss @ jumps @ bodies @ break_label_s
@@ -4753,13 +5009,13 @@ and stmt_aux env st : stmts =
       match lbl_ident with
       | G.LNone -> (
           match env.cont_label with
-          | None when jumps_leave_block env.lang -> leave_block env tok lbl_ident
+          | None when jumps_outside_loops_return env.lang -> return_jump_value env tok lbl_ident
           | None -> impossible (G.Tk tok)
           | Some lbl -> [ mk_s (Goto (tok, lbl)) ])
       | G.LId lbl -> [ mk_s (Goto (tok, label_of_label lbl)) ]
       | G.LDynamic _
-        when Option.is_none env.cont_label && jumps_leave_block env.lang ->
-          leave_block env tok lbl_ident
+        when Option.is_none env.cont_label && jumps_outside_loops_return env.lang ->
+          return_jump_value env tok lbl_ident
       | G.LInt _
       | G.LDynamic _ ->
           todo (G.S st))
@@ -4767,7 +5023,7 @@ and stmt_aux env st : stmts =
       match lbl_ident with
       | G.LNone -> (
           match env.break_labels with
-          | [] when jumps_leave_block env.lang -> leave_block env tok lbl_ident
+          | [] when jumps_outside_loops_return env.lang -> return_jump_value env tok lbl_ident
           | [] -> impossible (G.Tk tok)
           | lbl :: _ -> [ mk_s (Goto (tok, lbl)) ])
       | G.LId lbl -> [ mk_s (Goto (tok, label_of_label lbl)) ]
@@ -4776,8 +5032,8 @@ and stmt_aux env st : stmts =
           | None -> impossible (G.Tk tok)
           | Some lbl -> [ mk_s (Goto (tok, lbl)) ])
       | G.LDynamic _
-        when List.is_empty env.break_labels && jumps_leave_block env.lang ->
-          leave_block env tok lbl_ident
+        when List.is_empty env.break_labels && jumps_outside_loops_return env.lang ->
+          return_jump_value env tok lbl_ident
       | G.LDynamic _ -> impossible (G.Tk tok))
   | G.Label (lbl, st) ->
       let lbl = label_of_label lbl in
@@ -4899,92 +5155,102 @@ and for_each env tok (pat, tok2, e) st : stmts =
   @ break_label_s
 
 (* TODO: Maybe this and the following function could be merged *)
-and switch_expr_and_cases_to_exp tok switch_expr_orig switch_expr env cases : stmts * exp =
+and switch_expr_and_case_to_exp switch_expr env (case : G.case) : stmts * exp =
   (* If there is a scrutinee, the cases are expressions we need to check for equality with the scrutinee  *)
-  let ss, es =
-    List.fold_left
-      (fun (ss, es) -> function
-        | G.Case (tok, G.PatLiteral l) ->
-            ( ss,
-              case_value_test env.lang tok ~eorig:(related_tok tok) switch_expr
-                (mk_e (Literal l) (related_tok tok))
-              :: es )
-        | G.Case (_tok, (G.OtherPat ((tag, _), [ E _ ]) as pat))
-          when Option.is_some (relational_pattern_operator tag) ->
-            (* Relational pattern (`case < 0:`) or Kotlin range test
-             * (`in 1..5 ->`): a structural cond, not an
-             * equality. Route it through [pattern_match_cond], which rebuilds
-             * [switch_expr <op> rhs]. Must come before the generic
-             * [OtherPat (_, [E c])] equality shortcut below, which would
-             * otherwise turn it into [switch_expr == rhs]. *)
-            let pm_ss, pm_cond = pattern_match_cond env switch_expr pat in
-            (ss @ pm_ss, pm_cond :: es)
-        | G.Case (tok, G.OtherPat (_, [ E c ]))
-        | G.CaseEqualExpr (tok, c) ->
-            let c_ss, c' = expr env c in
-            ( ss @ c_ss,
-              case_value_test env.lang tok ~eorig:(related_tok tok) switch_expr
-                c'
-              :: es )
-        | G.Default tok ->
-            (* Default is not tested: cases_and_bodies_to_stmts leaves it out
-               of the cases it tests and sends control to it when they all fail.
-            *)
-            impossible (G.Tk tok)
-        | G.Case (_tok, pat) ->
-            (* Generic structural cond via [pattern_match_cond]: covers
-             * [PatLiteral] (when nested), [PatList]/[PatTuple] (length +
-             * per-slot recursion), [PatType], and via [pattern_to_expr]
-             * any future patterns the helper grows to support. A PatWhen
-             * guard is not part of this condition: [case_tests]
-             * tests it after the bindings of its pattern. *)
-            let pm_ss, pm_cond = pattern_match_cond env switch_expr pat in
-            (ss @ pm_ss, pm_cond :: es)
-        | G.OtherCase ((_todo_categ, tok), _any) ->
-            (ss, fixme_exp ToDo (G.Tk tok) (related_tok tok) :: es))
-      ([], []) cases
-  in
-  (* A [CasesAndBody] with a single case does not need the [Or] wrapper —
-   * unwrapping it here keeps downstream consumers (e.g. the arity-guard
-   * recogniser in the taint transfer) from having to peel it off. *)
-  ( ss,
-    match es with
-    | [ single ] -> single
-    | _ ->
-        {
-          e = Operator ((Or, tok), mk_unnamed_args es);
-          eorig = SameAs switch_expr_orig;
-        } )
+  match case with
+  | G.Case (tok, G.PatLiteral l) ->
+      ( [],
+        case_value_test env.lang tok ~eorig:(related_tok tok) switch_expr
+          (mk_e (Literal l) (related_tok tok)) )
+  | G.Case (_tok, (G.OtherPat ((tag, _), [ E _ ]) as pat))
+    when Option.is_some (relational_pattern_operator tag) ->
+      (* Relational pattern (`case < 0:`) or Kotlin range test
+       * (`in 1..5 ->`): a structural cond, not an
+       * equality. Route it through [pattern_match_cond], which rebuilds
+       * [switch_expr <op> rhs]. Must come before the generic
+       * [OtherPat (_, [E c])] equality shortcut below, which would
+       * otherwise turn it into [switch_expr == rhs]. *)
+      pattern_match_cond env switch_expr pat
+  (* A Crystal implicit-object call ([when .even?]) is a condition, not a
+   * value to compare with the scrutinee. *)
+  | G.Case (_tok, (G.OtherPat (("ImplicitObjectCall", _), [ E _ ]) as pat)) ->
+      pattern_match_cond env switch_expr pat
+  (* A spread among the values of a case ([when *[1, 2]] in Ruby) stands for
+   * each of its elements: the case matches if one of them does. *)
+  | G.Case
+      ( tok,
+        G.OtherPat
+          ( _,
+            [
+              E
+                {
+                  e =
+                    G.Call
+                      ( { e = G.IdSpecial (G.Spread, _); _ },
+                        ( _,
+                          [
+                            G.Arg
+                              {
+                                e =
+                                  G.Container
+                                    ((G.Array | G.List | G.Tuple), (_, elements, _));
+                                _;
+                              };
+                          ],
+                          _ ) );
+                  _;
+                };
+            ] ) ) ->
+      let ss, tests =
+        List.fold_left
+          (fun (ss, tests) (element : G.expr) ->
+            let element_ss, element = expr env element in
+            ( ss @ element_ss,
+              tests
+              @ [ case_value_test env.lang tok ~eorig:(related_tok tok) switch_expr element ] ))
+          ([], []) elements
+      in
+      let test =
+        match tests with
+        | [] -> mk_e (Literal (G.Bool (false, tok))) (related_tok tok)
+        | [ test ] -> test
+        | _ -> mk_e (Operator ((G.Or, tok), mk_unnamed_args tests)) (related_tok tok)
+      in
+      (ss, test)
+  | G.Case (tok, G.OtherPat (_, [ E c ]))
+  | G.CaseEqualExpr (tok, c) ->
+      let c_ss, c' = expr env c in
+      (c_ss, case_value_test env.lang tok ~eorig:(related_tok tok) switch_expr c')
+  | G.Default tok ->
+      (* Default is not tested: cases_and_bodies_to_stmts leaves it out
+         of the cases it tests and sends control to it when they all fail.
+      *)
+      impossible (G.Tk tok)
+  | G.Case (_tok, pat) ->
+      (* Generic structural cond via [pattern_match_cond]: covers
+       * [PatLiteral] (when nested), [PatList]/[PatTuple] (length +
+       * per-slot recursion) and [PatType]. A PatWhen
+       * guard is not part of this condition: [case_tests]
+       * tests it after the bindings of its pattern. *)
+      pattern_match_cond env switch_expr pat
+  | G.OtherCase ((_todo_categ, tok), _any) ->
+      ([], fixme_exp ToDo (G.Tk tok) (related_tok tok))
 
-and cases_to_exp tok env cases : stmts * exp =
-  (* If we have no scrutinee, the cases are boolean expressions, so we Or them together *)
-  let ss, es =
-    List.fold_left
-      (fun (ss, es) -> function
-        | G.Case (tok, G.PatLiteral l) ->
-            (ss, { e = Literal l; eorig = related_tok tok } :: es)
-        | G.Case (_, G.OtherPat (_, [ E c ]))
-        | G.CaseEqualExpr (_, c) ->
-            let c_ss, c' = expr env c in
-            (ss @ c_ss, c' :: es)
-        | G.Default tok ->
-            (* Default is not tested: cases_and_bodies_to_stmts leaves it out
-               of the cases it tests and sends control to it when they all fail.
-            *)
-            impossible (G.Tk tok)
-        (* TODO: Other patterns? Maybe not worth it. *)
-        | G.Case (tok, _) ->
-            (ss, fixme_exp ToDo (G.Tk tok) (related_tok tok) :: es)
-        | G.OtherCase ((_, tok), _) ->
-            (ss, fixme_exp ToDo (G.Tk tok) (related_tok tok) :: es))
-      ([], []) cases
-  in
-  ( ss,
-    match es with
-    | [ single ] -> single
-    | _ ->
-        { e = Operator ((Or, tok), mk_unnamed_args es); eorig = related_tok tok }
-  )
+and case_to_exp env (case : G.case) : stmts * exp =
+  (* If we have no scrutinee, the cases are boolean expressions *)
+  match case with
+  | G.Case (tok, G.PatLiteral l) -> ([], { e = Literal l; eorig = related_tok tok })
+  | G.Case (_, G.OtherPat (_, [ E c ]))
+  | G.CaseEqualExpr (_, c) ->
+      expr env c
+  | G.Default tok ->
+      (* Default is not tested: cases_and_bodies_to_stmts leaves it out
+         of the cases it tests and sends control to it when they all fail.
+      *)
+      impossible (G.Tk tok)
+  (* TODO: Other patterns? Maybe not worth it. *)
+  | G.Case (tok, _) -> ([], fixme_exp ToDo (G.Tk tok) (related_tok tok))
+  | G.OtherCase ((_, tok), _) -> ([], fixme_exp ToDo (G.Tk tok) (related_tok tok))
 
 (* The branches of a switch: their tests, then their bodies, in order. The
  * cases of every branch are tested in order, `default` excepted; when they
@@ -4992,7 +5258,7 @@ and cases_to_exp tok env cases : stmts * exp =
  * and otherwise to [break_label]. Each body keeps its place: in a language
  * with fallthrough, a body that does not break falls into the next one,
  * except the body of a Java switch rule (`case 1 -> s`, tagged "->"). *)
-and cases_and_bodies_to_stmts env switch_expr_opt tok break_label translate_cases
+and cases_and_bodies_to_stmts env switch_expr_opt tok break_label translate_case
     lower_body (cases_and_bodies : G.case_and_body list) : stmts * stmts =
   let is_default = function
     | G.Default _ -> true
@@ -5025,7 +5291,7 @@ and cases_and_bodies_to_stmts env switch_expr_opt tok break_label translate_case
         let jump =
           match tested with
           | [] -> jumps
-          | _ -> case_tests env switch_expr_opt tok translate_cases label tested jumps
+          | _ -> case_tests env switch_expr_opt tok translate_case label tested jumps
         in
         let default_s =
           if List.exists is_default cases then [ mk_s (Label default_label) ]
@@ -5057,13 +5323,13 @@ and cases_and_bodies_to_stmts env switch_expr_opt tok break_label translate_case
  * Each test ends in a jump, to [body_label] or to the next test, and the
  * bindings sit here rather than before the body, which a previous body may
  * fall into. *)
-and case_tests env cond_opt tok translate_cases body_label cases jumps : stmts =
+and case_tests env cond_opt tok translate_case body_label cases jumps : stmts =
   let goto label = mk_s (Goto (tok, label)) in
   let rec tests = function
     | [] -> jumps
     | case :: rest ->
         let next_label = fresh_label env ~label:"__switch_next" tok in
-        let case_ss, case_cond = translate_cases env [ case ] in
+        let case_ss, case_cond = translate_case env case in
         let bind pat =
           match cond_opt with
           | Some cond when pattern_binds pat ->
@@ -5081,12 +5347,12 @@ and case_tests env cond_opt tok translate_cases body_label cases jumps : stmts =
           | G.Case (_, pat) -> bind pat @ [ goto body_label ]
           | _ -> [ goto body_label ]
         in
-        let here =
+        let case_stmts =
           case_ss
           @ [ mk_s (IL.If (tok, case_cond, on_match, [ goto next_label ]));
               mk_s (Label next_label) ]
         in
-        here @ tests rest
+        case_stmts @ tests rest
   in
   tests cases
 
@@ -5249,7 +5515,7 @@ and function_definition env fdef : function_definition =
    * and each leaf of the pattern is pre-seeded at taint-env setup
    * time with shape [Arg (taint_arg, offset_path)]. See
    * [Taint_signature_extractor.mk_param_assumptions]. No IL
-   * instructions are needed here — the shape system handles the
+   * instructions are needed here: the shape system handles the
    * projection from caller's argument to leaf at call-site
    * signature instantiation. This avoids the destructive overwrite
    * that an IL [Assign] would cause on [mk_fun_input_env]'s pre-
@@ -5303,7 +5569,7 @@ and function_definition env fdef : function_definition =
 
 (* The real file of the program being lowered, read off its first real token.
    Every synthetic-temp sid is stamped with this file, so it must be the
-   genuine source path (never empty/fake) whenever the AST carries a token —
+   genuine source path (never empty/fake) whenever the AST carries a token,
    which it does in practice. *)
 let file_of_any (any : G.any) : string =
   match AST_generic_helpers.range_of_any_opt any with

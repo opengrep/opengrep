@@ -495,11 +495,26 @@ let rec m_name_inner a b =
       try_with_equivalences a b
   | G.Id ((str, tok), _info), G.IdQualified _ when Mvar.is_metavar_name str ->
       envf (str, tok) (MV.N b)
+  (* The same for a metavariable with type arguments, which are matched with
+     those of the last segment of the qualified name. *)
+  | ( G.IdQualified
+        {
+          name_last = (str, tok), Some type_arguments_a;
+          name_middle = None;
+          name_top = None;
+          _;
+        },
+      B.IdQualified
+        ({ name_last = idb, Some type_arguments_b; name_middle = Some _; _ } as
+         b1) )
+    when Mvar.is_metavar_name str ->
+      envf (str, tok) (MV.N (B.IdQualified { b1 with name_last = (idb, None) }))
+      >>= fun () -> m_type_arguments type_arguments_a type_arguments_b
   (* equivalence: aliasing (name resolving) part 2 (mostly for OCaml) *)
-  | ( G.IdQualified _a1,
+  | ( G.IdQualified ({ name_last = ida, type_arguments_a; _ } as a1),
       B.IdQualified
         ({
-           name_last = idb, _;
+           name_last = idb, type_arguments_b;
            name_info =
              {
                B.id_resolved =
@@ -514,6 +529,11 @@ let rec m_name_inner a b =
              };
            _;
          } as nameinfo) ) ->
+      (* The type arguments of the last segment contain other names, which a
+         wildcard import may bring into scope: the resolved name is matched
+         without them. *)
+      let a = G.IdQualified { a1 with name_last = (ida, None) } in
+      let nameinfo = { nameinfo with name_last = (idb, None) } in
       let dotted =
         G.canonical_to_dotted_of_source (H.dotted_ident_of_name b) canonical
       in
@@ -525,10 +545,10 @@ let rec m_name_inner a b =
                (B.IdQualified { nameinfo with name_info = static_empty_id_info })
         >||>
         (* try this time by replacing the qualifier by the resolved one *)
-        let new_qualifier =
+        let last, new_qualifier =
           match List.rev dotted with
           | [] -> raise Impossible
-          | _x :: xs -> List.rev xs |> List_.map (fun id -> (id, None))
+          | x :: xs -> (x, List.rev xs |> List_.map (fun id -> (id, None)))
         in
         let new_middle =
           match new_qualifier with
@@ -539,9 +559,13 @@ let rec m_name_inner a b =
           (B.IdQualified
              {
                nameinfo with
+               (* [idb] may be an alias of [last], the identifier the resolved
+                  name ends with. *)
+               name_last = (last, None);
                name_middle = new_middle;
                name_info = static_empty_id_info;
              }))
+      >>= fun () -> m_option m_type_arguments type_arguments_a type_arguments_b
   (* semantic! try to handle open in OCaml by querying LSP! The
    * target code is using an unqualified Id possibly because of some open!
    *)
@@ -606,6 +630,26 @@ let rec m_name_inner a b =
    DotAccess, Id, etc), it's easier to intercept all of these "naming-related"
    matching procedures at a common point. This is where they all meet.
 *)
+(* Whether a name with this resolution is the binding it resolves to and not
+   one that a wildcard import brings. A binding of a function or a block
+   hides the import. A binding of the module is hidden by a wildcard import
+   written after it, as in Python and OCaml; in Rust an item hides a glob
+   import wherever it is written. *)
+and binding_hides_wildcard_import (lang : Lang.t) (kind : G.resolved_name_kind)
+    : bool =
+  match kind with
+  | G.Global -> Lang.equal lang Lang.Rust
+  | G.LocalVar
+  | G.Parameter
+  | G.EnclosedVar
+  | G.ImportedEntity _
+  | G.ImportedModule _
+  | G.GlobalName _
+  | G.TypeName
+  | G.Macro
+  | G.EnumConstant ->
+      true
+
 and m_name a b =
   let dotted_contains_mvars dotted =
     List.exists (fun (s, _) -> Mvar.is_metavar_name s) dotted
@@ -642,31 +686,39 @@ and m_name a b =
   (* For this case, we can just fail here, because this will be taken care of by
      the main `m_name_inner` call.
   *)
-  | ( Id
-        ( _,
-          {
-            id_resolved =
-              {
-                contents =
-                  Some ((GlobalName _ | ImportedEntity _ | ImportedModule _), _);
-              };
-            _;
-          } ),
-      _ ) ->
+  | ( ( Id (_, { id_resolved = { contents = Some (kind, _) }; _ })
+      | IdQualified
+          { name_info = { id_resolved = { contents = Some (kind, _) }; _ }; _ }
+        ),
+      _ )
+    when binding_hides_wildcard_import tin.lang kind ->
       fail () tin
   | _ ->
+      (* A pattern with type arguments is compared with the type arguments
+         of the name. *)
+      let type_arguments =
+        match (a, b) with
+        | ( G.IdQualified { name_last = _, Some _; _ },
+            B.IdQualified { name_last = _, type_arguments; _ } ) ->
+            type_arguments
+        | _ -> None
+      in
       List.fold_left
         (fun acc import ->
           acc
           >||>
-          (* By precondition, the pattern should not have any metavariables in it, meaning
-             that the location data of the imports we are inserting should not matter.
+          (* By precondition, no identifier of the path of the pattern is a metavariable,
+             so none binds an identifier of the import: the location data of the imports
+             we are inserting does not matter. A metavariable in the type arguments of
+             the pattern binds in the type arguments of the name, which keep their
+             location.
           *)
           let import_with_fake_location =
             List_.map (fun (s, _) -> (s, G.fake "")) import
           in
           let b_ids = import_with_fake_location @ dotted_b in
-          m_name_inner a (H.name_of_ids b_ids))
+          m_name_inner a
+            (H.add_type_args_opt_to_name (H.name_of_ids b_ids) type_arguments))
         (fail ()) tin.wildcard_imports tin
 
 and m_name_info a b =
@@ -1025,21 +1077,20 @@ and m_expr ?(is_root = false) ?(arguments_have_changed = true) a b =
       with_lang (fun lang ->
           if lang =*= Lang.Ruby || lang =*= Lang.Crystal then m_name na nb
           else fail ())
-  (* Elixir/Ruby equivalence: identifier-pattern `body` matches atom literal
+  (* Elixir equivalence: identifier-pattern `body` matches atom literal
      `:body` (or keyword form `body:` which lowers to the same atom). The
-     keyword shorthand is syntactic sugar for the atom literal in both
-     languages, so a rule written with a bare-identifier reference at a key
+     keyword shorthand is syntactic sugar for the atom literal, so a rule
+     written with a bare-identifier reference at a key
      position should match the corresponding atom-keyed map. Atom inner
      string is the bare name per AST_generic convention. Exclude metavars
-     so they fall through to the general metavar case below. *)
+     so they fall through to the general metavar case below. In Ruby an
+     identifier is a local variable or a method call, and does not match a
+     symbol. *)
   | G.N (G.Id ((str, _), _)), B.L (B.Atom (_, (atom_str, _)))
     when not (Mvar.is_metavar_name str) ->
       with_lang (fun lang ->
           match lang with
-          | Lang.Elixir
-          | Lang.Ruby
-            when String.equal str atom_str ->
-              return ()
+          | Lang.Elixir when String.equal str atom_str -> return ()
           | _ -> fail ())
   (* PatternHole consists of fake tokens only, and should match $_ but not $A *)
   | G.N (G.Id ((str, _), _)), B.OtherExpr (("PatternHole", _), [])
@@ -1990,6 +2041,16 @@ and m_argument a b =
   | G.Arg a1, B.OtherArg ((tag, _), [ B.E b1 ])
     when String.equal tag G.using_tag ->
       m_expr a1 b1
+  (* Ruby: the keyword argument `k: v` is the pair `:k => v`, so the key of a
+   * pair in a pattern is matched with the symbol `:k`. *)
+  | ( G.Arg { e = G.Container (G.Tuple, (_, [ a_key; a_value ], _)); _ },
+      B.ArgKwd (b_keyword, b_value) ) ->
+      with_lang (fun (lang : Lang.t) ->
+          match lang with
+          | Lang.Ruby ->
+              m_expr a_key (B.L (B.Atom (G.fake ":", b_keyword)) |> G.e)
+              >>= fun () -> m_expr a_value b_value
+          | _ -> fail ())
   | G.Arg _, _
   | G.ArgKwd _, _
   | G.ArgKwdOptional _, _

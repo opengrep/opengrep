@@ -1194,8 +1194,10 @@ and operator =
   | Append (* x[] = ... in PHP, just in AssignOp *)
   | RegexpMatch (* =~, Ruby (and Perl) *)
   | NotMatch (* !~ Ruby less: could be desugared to Not RegexpMatch *)
-  | Range (* .. or ..., Ruby, one arg can be nil for endless range *)
-  | RangeInclusive (* '..=' in Rust *)
+  | Range (* '..' in Rust, '...' in Ruby: the end is excluded; 'a..' has no end *)
+  | RangeInclusive (* '..=' in Rust, '..' in Ruby: the end is included *)
+  | RangeTo (* '..b' in Rust, '..<b' in Swift: no start, the end excluded *)
+  | RangeToInclusive (* '..=b' in Rust, '...b' in Swift: no start *)
   | NotNullPostfix (* ! in Typescript, postfix operator *)
   | Length (* '#' in Lua *)
   (* See https://en.wikipedia.org/wiki/Elvis_operator.
@@ -2567,6 +2569,17 @@ let is_implicit_param s = String.starts_with ~prefix:"!!_implicit_param!" s
  * and of an argument that fills one explicitly, as `f(using x)`
  * ([OtherArg ((using_tag, _), [E x])]). *)
 let using_tag = "using"
+
+(* The self type of a Rust qualified path, `<T>::f` or `<T as Trait>::f`. The
+ * type arguments of [f] carry it as
+ * [OtherTypeArg ((qualified_path_type_tag, _), [T ty])]: it is not a generic
+ * argument of [f], which is an associated item of the type. *)
+let qualified_path_type_tag = "QualifiedPathType"
+
+(* The tag of the attribute of a Jsonnet field [f+: v], which adds [v] to the
+ * field [f] of the object it extends
+ * ([OtherAttribute ((plus_field_tag, _), [])]). *)
+let plus_field_tag = "PlusField"
 
 (* Synthetic [parameter_classic] for a destructuring [ParamPattern].
  * Pass [~index:i] when constructing a parameter list with multiple

@@ -91,6 +91,21 @@ let xtarget_of_file (xlang : Xlang.t) (target : Fpath.t) : Xtarget.t =
 (* target helpers *)
 (*****************************************************************************)
 
+(* Whether a rule file holds a rule for Jsonnet targets. *)
+let rule_analyzes_jsonnet (rule_file : Fpath.t) : bool =
+  match Parse_rule.parse rule_file with
+  | Ok rules ->
+      List.exists
+        (fun (rule : Rule.t) ->
+          match rule.target_analyzer with
+          | Xlang.L (lang, _) -> Lang.equal lang Lang.Jsonnet
+          | Xlang.LRegex
+          | Xlang.LSpacegrep
+          | Xlang.LAliengrep ->
+              false)
+        rules
+  | Error _ -> false
+
 let find_target_of_yaml_file_opt (file : Fpath.t) : Fpath.t option =
   let d, b, ext = Filename_.dbe_of_filename !!file in
   Common2.readdir_to_file_list d @ Common2.readdir_to_link_list d
@@ -110,9 +125,11 @@ let find_target_of_yaml_file_opt (file : Fpath.t) : Fpath.t option =
                (* those are autofix test files that should be skipped *)
                && (not (ext2 =~ ".*fixed"))
                (* ugly: jsonnet exclusion below because of some .jsonnet and
-                * .yaml ambiguities in tests/rules
+                * .yaml ambiguities in tests/rules: a .jsonnet file is a
+                * rule written in Jsonnet, unless the rule of the .yaml file
+                * is for Jsonnet, whose target it is then
                 *)
-               && ext2 <> "jsonnet"
+               && (ext2 <> "jsonnet" || rule_analyzes_jsonnet file)
              then Some (Fpath.v path2)
              else None)
 

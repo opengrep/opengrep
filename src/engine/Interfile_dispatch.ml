@@ -531,7 +531,7 @@ type rule_subgraph = {
   rsg_topo_order : Function_id.t list;
   rsg_files : Fpath.t list;
   rsg_fid_set : FidSet.t;
-  rsg_depth_cut : int option;
+  rsg_reached_depth_bound : int option;
       (* the depth at which a search stopped with calls beyond it *)
 }
 
@@ -604,7 +604,7 @@ let compute_rule_subgraph
       |> List.exists (fun f ->
              not (FpathSet.mem (Fpath.normalize f) specs.rs_target_files))
     in
-    let relevant_graph, depth_cut =
+    let relevant_graph, depth_bound_reached =
       match sources, sinks with
       | [], seeds
       | seeds, [] when scan_is_partial ->
@@ -675,7 +675,8 @@ let compute_rule_subgraph
         rsg_topo_order = topo_order;
         rsg_files = files;
         rsg_fid_set = fid_set;
-        rsg_depth_cut = (if depth_cut then interfile_depth else None);
+        rsg_reached_depth_bound =
+          (if depth_bound_reached then interfile_depth else None);
       }
 
 let empty_file_init_acc : file_init_acc =
@@ -2432,7 +2433,7 @@ let build_rule_states
   let depth_warnings : E.t list =
     List.filter_map
       (fun (rsg : rule_subgraph) ->
-        match rsg.rsg_depth_cut with
+        match rsg.rsg_reached_depth_bound with
         | None -> None
         | Some depth ->
             let rule_id = fst rsg.rsg_specs.rs_rule.R.id in

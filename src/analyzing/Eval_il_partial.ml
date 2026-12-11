@@ -336,7 +336,24 @@ and eval_lval env lval =
       | Some c1, Some c2 -> refine c1 c2)
   | ___else___ -> G.NotCst
 
+(* A comparison, a membership test or a type test gives a boolean, whatever
+ * the type of its operands. Where [fold_op] does not decide it, it gives the
+ * type of the constant operands, which is replaced here by a constant
+ * boolean. *)
 and eval_op memo (env : env) wop args =
+  let value = fold_op memo env wop args in
+  match (fst wop, value) with
+  | ( ( G.Eq | G.NotEq | G.PhysEq | G.NotPhysEq | G.Lt | G.LtE | G.Gt | G.GtE
+      | G.In | G.NotIn | G.Is | G.NotIs ),
+      (G.Lit (G.Bool _) | G.Cst G.Cbool | G.NotCst | G.Sym _) ) ->
+      value
+  | ( ( G.Eq | G.NotEq | G.PhysEq | G.NotPhysEq | G.Lt | G.LtE | G.Gt | G.GtE
+      | G.In | G.NotIn | G.Is | G.NotIs ),
+      (G.Lit _ | G.Cst _) ) ->
+      G.Cst G.Cbool
+  | _ -> value
+
+and fold_op memo (env : env) wop args =
   let op, tok = wop in
   (* Length is handled separately so we can fold it on a Composite argument.
    * Eval.eval on Composite returns NotCst, so routing through [cs] first

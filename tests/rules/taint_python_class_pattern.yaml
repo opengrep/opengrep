@@ -1,0 +1,11 @@
+rules:
+  - id: taint-python-class-pattern
+    message: A capture of a class pattern receives the taint of the subject
+    languages:
+      - python
+    severity: WARNING
+    mode: taint
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)

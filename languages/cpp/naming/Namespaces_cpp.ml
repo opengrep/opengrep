@@ -57,3 +57,5 @@ let class_in_scope_in_its_definition = true
 let attribute_in_type_parameter_scope (_ : Lang_namespaces.definition_kind)
     (_ : AST_generic.attribute) : bool =
   true
+
+let resolved_without_generic_arguments = false

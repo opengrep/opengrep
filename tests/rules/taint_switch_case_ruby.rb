@@ -206,3 +206,71 @@ def hash_pattern_binds_the_value_of_its_key
     sink(y)
   end
 end
+
+def conditions_short_circuit
+  case
+  # ok: taint-switch-case-ruby
+  when true, sink(taint_source())
+  end
+end
+
+def later_condition_after_a_false_one
+  case
+  # ruleid: taint-switch-case-ruby
+  when false, sink(taint_source())
+  end
+end
+
+def hash_pattern_rest_binds_the_hash
+  h = {a: 1, b: taint_source()}
+  case h
+  in {a: 1, **rest}
+    # ruleid: taint-switch-case-ruby
+    sink(rest)
+  end
+end
+
+def hash_pattern_rest_of_an_untainted_hash
+  h = {a: 1, b: 2}
+  case h
+  in {a: 1, **rest}
+    # ok: taint-switch-case-ruby
+    sink(rest)
+  end
+end
+
+def hash_pattern_shorthand_binds_the_key
+  h = {a: taint_source()}
+  case h
+  in {a:}
+    # ruleid: taint-switch-case-ruby
+    sink(a)
+  end
+end
+
+def hash_pattern_key_binds_nothing
+  a = taint_source()
+  h = {a: 1}
+  case h
+  in {a: x}
+    # ruleid: taint-switch-case-ruby
+    sink(a)
+  end
+end
+
+# `when *[a, b]` matches if one of the elements matches.
+def splat_with_no_matching_element
+  case 3
+  when *[1, 2]
+    # ok: taint-switch-case-ruby
+    sink(taint_source())
+  end
+end
+
+def splat_with_a_matching_element
+  case 2
+  when *[1, 2]
+    # ruleid: taint-switch-case-ruby
+    sink(taint_source())
+  end
+end

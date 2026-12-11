@@ -830,17 +830,21 @@ and keyword_pattern (env : env) (x : CST.keyword_pattern) =
   match x with
   | `Semg_ellips tok -> if_in_pattern env (PArgEllipsis (token2 env tok))
   | `Choice_id_imm_tok_colon_opt_pat_expr (v1, v2, v3) ->
+      let v2 = (* ":" *) token2 env v2 in
+      (* the key is a symbol: `a:` and `"a":` are both :a. The colon is
+         written after the key and is not in the range of the symbol. *)
+      let colon = Tok.fake_tok v2 ":" in
       let v1 =
         match v1 with
         | `Id tok ->
             (* identifier *)
-            PatId (str env tok, ID_Lowercase)
-        | `Cst x -> PatId (constant env x)
-        | `Id_suffix x -> PatId (identifier_suffix env x, ID_Lowercase)
-        | `Cst_suffix x -> PatId (constant_suffix env x, ID_Uppercase)
-        | `Str x -> PatLiteral (String (mk_string_kind (string_ env x)))
+            PatAtom (colon, AtomSimple (str env tok))
+        | `Cst (`Semg_meta _ as x) -> PatId (constant env x)
+        | `Cst x -> PatAtom (colon, AtomSimple (fst (constant env x)))
+        | `Id_suffix x -> PatAtom (colon, AtomSimple (identifier_suffix env x))
+        | `Cst_suffix x -> PatAtom (colon, AtomSimple (constant_suffix env x))
+        | `Str x -> PatAtom (colon, AtomFromString (string_ env x))
       in
-      let v2 = (* ":" *) token2 env v2 in
       let v3 =
         match v3 with
         | Some x -> Some (pattern_expr env x)
@@ -1011,17 +1015,15 @@ and pattern_range (env : env) (x : CST.pattern_range) : expr =
       let v1 = pattern_primitive env v1 in
       let v2 = anon_choice_DOTDOT_ed078ec env v2 in
       let v3 = pattern_primitive env v3 in
-      Binop (v1, v2, v3)
+      Range (Some v1, v2, Some v3)
   | `Choice_DOTDOT_pat_prim (v1, v2) ->
       let v1 = anon_choice_DOTDOT_ed078ec env v1 in
       let v2 = pattern_primitive env v2 in
-      let t = snd v1 in
-      Binop (fake_nil t, v1, v2)
+      Range (None, v1, Some v2)
   | `Pat_prim_choice_DOTDOT (v1, v2) ->
       let v1 = pattern_primitive env v1 in
       let v2 = anon_choice_DOTDOT_ed078ec env v2 in
-      let t = snd v2 in
-      Binop (v1, v2, fake_nil t)
+      Range (Some v1, v2, None)
 
 and subshell (env : env) ((v1, v2, v3) : CST.subshell) =
   let v1 = (* subshell_start *) token2 env v1 in
@@ -2247,19 +2249,17 @@ and range (env : env) (x : CST.range) : AST.expr =
   | `Arg_choice_DOTDOT_arg (v1, v2, v3) ->
       let v1 = arg env v1 in
       let v2 = anon_choice_DOTDOT_ed078ec env v2 in
-      Binop (v1, v2, arg env v3)
+      Range (Some v1, v2, Some (arg env v3))
   | `Choice_DOTDOT_arg (v1, v2) ->
       let v1 = anon_choice_DOTDOT_ed078ec env v1 in
       let v2 = arg env v2 in
-      let t = snd v1 in
-      Binop (fake_nil t, v1, v2)
+      Range (None, v1, Some v2)
   | `Arg_choice_DOTDOT (v1, v2) -> (
       let v1 = arg env v1 in
       let ((_, v2_tok) as v2) = anon_choice_DOTDOT_ed078ec env v2 in
-      let t = snd v2 in
       match fst env.extra with
       | Pattern -> Call (v1, fb [ Arg (Ellipsis v2_tok) ], None)
-      | _ -> Binop (v1, v2, fake_nil t))
+      | _ -> Range (Some v1, v2, None))
 
 and right_assignment_list (env : env) ((v1, v2) : CST.right_assignment_list) :
     AST.expr list =
@@ -2468,11 +2468,12 @@ and pair (env : env) (x : CST.pair) =
           (* will be converted to ArgKwd in ruby_to_generic.ml if needed *)
           Left (Binop (v1, (Op_ASSOC, v2), v3))
       | `Choice_str_imm_tok_colon_arg (v1, v2, v3) ->
+          let v2 = (* ":" *) token2 env v2 in
+          (* the key is a symbol: `"k":` is :k *)
           let v1 =
             match v1 with
-            | `Str x -> Literal (String (mk_string_kind (string_ env x)))
+            | `Str x -> Atom (v2, AtomFromString (string_ env x))
           in
-          let v2 = (* ":" *) token2 env v2 in
           let v3 = arg env v3 in
           Left (Binop (v1, (Op_ASSOC, v2), v3))
       | `Choice_hash_key_symb_imm_tok_colon_choice_opt_arg (v1, v2, v3) -> (

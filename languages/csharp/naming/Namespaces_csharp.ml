@@ -68,3 +68,5 @@ let attribute_in_type_parameter_scope
   | Import
   | Static_import ->
       false
+
+let resolved_without_generic_arguments = false

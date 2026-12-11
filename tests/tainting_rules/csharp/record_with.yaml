@@ -1,0 +1,10 @@
+rules:
+- id: taint
+  mode: taint
+  languages: [csharp]
+  message: "tainted data flows to sink through a with expression"
+  severity: INFO
+  pattern-sources:
+    - pattern: Source()
+  pattern-sinks:
+    - pattern: Sink(...)

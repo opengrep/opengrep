@@ -1,0 +1,10 @@
+rules:
+- id: taint
+  mode: taint
+  languages: [rust]
+  message: "tainted data flows to sink and a field label does not assign the local of its name"
+  severity: INFO
+  pattern-sources:
+    - pattern: source()
+  pattern-sinks:
+    - pattern: sink(...)

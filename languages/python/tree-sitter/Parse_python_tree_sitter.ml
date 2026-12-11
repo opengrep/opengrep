@@ -126,8 +126,8 @@ and map_anon_choice_pair_002ffed (env : env) (x : CST.anon_choice_pair_002ffed)
       let k, v = map_pair env x in
       KeyVal (k, v)
   | `Dict_splat x ->
-      let _tpow, e = map_dictionary_splat env x in
-      PowInline e
+      let tpow, e = map_dictionary_splat env x in
+      PowInline (tpow, e)
 
 and map_anon_choice_type_03d361f (env : env) (x : CST.anon_choice_type_03d361f)
     : expr =

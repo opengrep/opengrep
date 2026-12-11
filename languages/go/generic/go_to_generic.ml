@@ -531,7 +531,7 @@ let top_func () =
         wrap_init_in_block_maybe v1 (G.Switch (v0, v2, v3) |> G.s)
     | Select (v1, v2) ->
         let v1 = tok v1 and v2 = list comm_clause v2 in
-        [ G.Switch (v1, None, v2) |> G.s ]
+        [ G.Switch (v1, Some (G.OtherCond (("Select", v1), [])), v2) |> G.s ]
     | For (t, vx, v4) ->
         let vx = for_header vx in
         let v4 = stmt v4 in

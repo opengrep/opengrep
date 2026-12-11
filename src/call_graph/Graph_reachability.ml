@@ -88,11 +88,11 @@ let bfs_vertices ?(g_global : graph option)
     incr depth
   done;
   (* what the last level would have expanded to *)
-  let cut =
+  let bound_reached =
     max_depth >= 0 && !depth >= max_depth
     && not (List_.null (call_successors !level))
   in
-  (!visited, cut)
+  (!visited, bound_reached)
 
 let test_vertex (name : string) : vertex =
   Function_id.of_string_and_tok name (Tok.unsafe_fake_tok "")
@@ -115,7 +115,7 @@ let%test "bfs_vertices: reaches a vertex via a cheaper 0-cost dispatch path" =
   Call_graph.add_edge g ~kind:Call_graph.Dispatch ~src:s ~dst:a ~call_tok:tok;
   Call_graph.add_edge g ~kind:Call_graph.Dispatch ~src:a ~dst:w ~call_tok:tok;
   Call_graph.add_edge g ~kind:Call_graph.Call ~src:w ~dst:x ~call_tok:tok;
-  let reached, _cut = bfs_vertices (iter_e_either G.iter_succ_e) G.E.dst g [ s ] 1 in
+  let reached, _bound_reached = bfs_vertices (iter_e_either G.iter_succ_e) G.E.dst g [ s ] 1 in
   VSet.mem x reached
 
 let induced_subgraph ?(g_global : graph option) (g : graph)
@@ -160,14 +160,15 @@ let compute_seeded_subgraph ?(g_global : Call_graph.G.t option)
       (* Edges run callee -> caller, so successors are callers: take those
          first, since they are what can carry taint in or out, then their
          callees, so the helpers a companion routes through are present too. *)
-      let callers, cut_callers =
+      let callers, callers_bound_reached =
         bfs_vertices ?g_global (iter_e_either G.iter_succ_e) G.E.dst graph seeds max_depth
       in
-      let with_callees, cut_callees =
+      let with_callees, callees_bound_reached =
         bfs_vertices ?g_global (iter_e_either G.iter_pred_e) G.E.src graph
           (VSet.elements callers) max_depth
       in
-      (induced_subgraph ?g_global graph with_callees, cut_callers || cut_callees)
+      ( induced_subgraph ?g_global graph with_callees,
+        callers_bound_reached || callees_bound_reached )
 
 (* Compute the subgraph containing only functions relevant for taint flow
    from sources to sinks. [depth] caps hops; [g_global] is read-only. *)
@@ -192,11 +193,11 @@ let compute_relevant_subgraph ?(g_global : Call_graph.G.t option)
       in
 
       (* Edges are callee -> caller; the two successor-BFSes intersect at common ancestors of sources and sinks. *)
-      let from_sources, cut_sources =
+      let from_sources, sources_bound_reached =
         bfs_vertices ?g_global (iter_e_either G.iter_succ_e) G.E.dst
           graph sources max_depth
       in
-      let from_sinks, cut_sinks =
+      let from_sinks, sinks_bound_reached =
         bfs_vertices ?g_global (iter_e_either G.iter_succ_e) G.E.dst
           graph sinks max_depth
       in
@@ -252,7 +253,7 @@ let compute_relevant_subgraph ?(g_global : Call_graph.G.t option)
       in
       let relevant = VSet.filter is_relevant common in
 
-      let callee_vertices, cut_callees =
+      let callee_vertices, callees_bound_reached =
         bfs_vertices ?g_global (iter_e_either G.iter_pred_e) G.E.src
           graph (VSet.elements relevant) max_depth
       in
@@ -298,7 +299,7 @@ let compute_relevant_subgraph ?(g_global : Call_graph.G.t option)
           loop max_depth callee_vertices
       in
       ( induced_subgraph ?g_global graph with_impls,
-        cut_sources || cut_sinks || cut_callees )
+        sources_bound_reached || sinks_bound_reached || callees_bound_reached )
 
 (*****************************************************************************)
 (* Tests of compute_relevant_subgraph *)
@@ -324,7 +325,7 @@ let interface_with_three_implementations () =
 let%test "compute_relevant_subgraph: an uncalled interface links no \
           implementations" =
   let g, a, b, _d, _i, _tok = interface_with_three_implementations () in
-  let sg, _cut = compute_relevant_subgraph g ~sources:[ a ] ~sinks:[ b ] in
+  let sg, _bound_reached = compute_relevant_subgraph g ~sources:[ a ] ~sinks:[ b ] in
   Int.equal (G.nb_vertex sg) 0
 
 let%test "compute_relevant_subgraph: a caller of an interface links its \
@@ -333,7 +334,7 @@ let%test "compute_relevant_subgraph: a caller of an interface links its \
   let c = Function_id.of_string_and_tok "C" tok in
   G.add_vertex g c;
   Call_graph.add_edge g ~kind:Call_graph.Call ~src:i ~dst:c ~call_tok:tok;
-  let sg, _cut = compute_relevant_subgraph g ~sources:[ a ] ~sinks:[ b ] in
+  let sg, _bound_reached = compute_relevant_subgraph g ~sources:[ a ] ~sinks:[ b ] in
   G.mem_vertex sg a && G.mem_vertex sg b && G.mem_vertex sg i
 
 (* Implementations Src (source) and Snk (sink) of a sub-interface method
@@ -356,5 +357,5 @@ let%test "compute_relevant_subgraph: a caller of the parent interface links \
         ~call_tok:tok)
     [ (src, mid); (snk, mid); (mid, top) ];
   Call_graph.add_edge g ~kind:Call_graph.Call ~src:top ~dst:x ~call_tok:tok;
-  let sg, _cut = compute_relevant_subgraph g ~sources:[ src ] ~sinks:[ snk ] in
+  let sg, _bound_reached = compute_relevant_subgraph g ~sources:[ src ] ~sinks:[ snk ] in
   G.mem_vertex sg src && G.mem_vertex sg snk && G.mem_vertex sg mid

@@ -330,6 +330,7 @@ type namespaces = {
   class_in_scope_in_its_definition : bool;
   attribute_in_type_parameter_scope :
     Lang_namespaces.definition_kind -> attribute -> bool;
+  resolved_without_generic_arguments : bool;
 }
 
 type env = {
@@ -360,6 +361,8 @@ type env = {
   (* Rust: the constants and unit structs declared so far, to which an
      identifier pattern refers instead of binding a new variable. *)
   path_pattern_items : SIdSet.t ref;
+  (* Rust: the unit variants of each enum of the file, by enum. *)
+  enum_unit_variants : (string, ident list) Hashtbl.t;
 }
 
 let fresh_binding (env : env) : int =
@@ -398,6 +401,7 @@ let namespaces_of ((module N) : (module Lang_namespaces.NAMESPACES)) :
     class_rebinds_import = N.class_rebinds_import;
     class_in_scope_in_its_definition = N.class_in_scope_in_its_definition;
     attribute_in_type_parameter_scope = N.attribute_in_type_parameter_scope;
+    resolved_without_generic_arguments = N.resolved_without_generic_arguments;
   }
 
 let default_env (namespaces : namespaces) (lang : Lang.t) (file : string) : env
@@ -418,6 +422,7 @@ let default_env (namespaces : namespaces) (lang : Lang.t) (file : string) : env
     file;
     next_binding = ref 1;
     path_pattern_items = ref SIdSet.empty;
+    enum_unit_variants = Hashtbl.create 8;
   }
 
 (*****************************************************************************)
@@ -885,6 +890,16 @@ let path_pattern_item_opt (env : env) (id : ident) : scope_info option =
       Some resolved
   | _ -> None
 
+(* Rust: the unit variants of the enum of the file that a `use` path
+ * refers to, `E`, `self::E` or `crate::E`. *)
+let rust_enum_unit_variants (env : env) (path : dotted_ident) :
+    ident list option =
+  match path with
+  | [ (enum, _) ]
+  | [ (("self" | "crate"), _); (enum, _) ] ->
+      Hashtbl.find_opt env.enum_unit_variants enum
+  | _ -> None
+
 let declare_func (env : env) (lang : Lang.t)
     (kind : Lang_namespaces.definition_kind) (id : ident) (id_info : id_info)
     (frettype : type_ option) : unit =
@@ -1093,6 +1108,67 @@ let type_definition_kind (def : type_definition) :
   | OtherTypeKind _ ->
       Type_definition
 
+(* Binds the name of a function definition of the given kind. *)
+let declare_function (env : env) (lang : Lang.t)
+    (kind : Lang_namespaces.definition_kind) (id : ident) (id_info : id_info)
+    (frettype : type_ option) : unit =
+  if env.function_namespace then declare_func env lang kind id id_info frettype
+  else
+    match namespace_of env kind with
+    | [] -> ()
+    | namespaces ->
+        (* The scope a definition binds its name in: the file's
+           imported scope at the top level (see [visit_definition]), else
+           the enclosing block, a function's for a nested function, a
+           class's for a method. *)
+        let scope, add =
+          match !(env.names.blocks) with
+          | [] -> (!(env.names.imported), add_imported_scope)
+          | current :: _ -> (current, add_current_scope)
+        in
+        (* A rebinding keeps the type the scope had for the name: a
+           Java field and its same-named accessor are one entry here,
+           and the field's type is what a use of the name carries. *)
+        declare_in_scope env lang namespaces scope add ~keep_type:true id
+          id_info
+
+(* Rust: an item is in scope in its whole module or block, before its
+ * declaration too ("Items", Rust Reference). The functions, types, constants,
+ * unit structs and enum unit variants among [stmts] are recorded before
+ * [stmts] are visited. *)
+let declare_rust_items (env : env) (lang : Lang.t) (stmts : stmt list) : unit
+    =
+  let is_const = function
+    | KeywordAttr (Const, _) -> true
+    | _ -> false
+  in
+  stmts
+  |> List.iter (fun (st : stmt) ->
+         match st.s with
+         | DefStmt ({ name = EN (Id (id, id_info)); attrs; _ }, VarDef _)
+           when List.exists is_const attrs && is_resolvable_name_ctx env lang ->
+             declare_var env lang id id_info ~explicit:true None None;
+             declare_path_pattern_item env id_info
+         | DefStmt (({ name = EN (Id (id, id_info)); _ } as entity), FuncDef def)
+           when is_resolvable_name_ctx env lang ->
+             declare_function env lang
+               (function_definition_kind env entity def)
+               id id_info def.frettype
+         | DefStmt (entity, ClassDef def) ->
+             declare_unit_struct env lang entity;
+             declare_class_or_type env lang entity (class_definition_kind def)
+         | DefStmt (entity, TypeDef def) ->
+             (match (entity.name, def.tbody) with
+             | EN (Id ((enum, _), _)), OrType variants ->
+                 variants
+                 |> List.filter_map (function
+                      | OrEnum (variant, _) -> Some variant
+                      | _ -> None)
+                 |> Hashtbl.replace env.enum_unit_variants enum
+             | _ -> ());
+             declare_class_or_type env lang entity (type_definition_kind def)
+         | _ -> ())
+
 let declare_class_members env lang (c : class_definition) : unit =
   if is_resolvable_name_ctx env lang then
     let _, fields, _ = c.cbody in
@@ -1131,6 +1207,34 @@ let set_resolved_global_if_not_already_resolved env ?vinit id id_info =
         ~force_global:true
         ~explicit:false
         vinit None
+
+(* Where the language resolves a name without the generic arguments of its
+   last segment: the name without them, which shares its [name_info], and
+   the arguments. A qualified path is not such a name: its last identifier
+   is an associated item of its self type. *)
+let without_generic_arguments (env : env) (name : name) :
+    (name * type_arguments) option =
+  let is_self_type = function
+    | OtherTypeArg ((tag, _), _) -> String.equal tag qualified_path_type_tag
+    | TA _
+    | TAWildcard _
+    | TAExpr _ ->
+        false
+  in
+  match name with
+  | IdQualified
+      ({ name_last = id, Some ((_, arguments, _) as type_arguments); _ } as
+       path)
+    when env.namespaces.resolved_without_generic_arguments
+         && not (List.exists is_self_type arguments) ->
+      Some
+        ( (match (path.name_middle, path.name_top) with
+          | None, None -> Id (id, path.name_info)
+          | _ -> IdQualified { path with name_last = (id, None) }),
+          type_arguments )
+  | Id _
+  | IdQualified _ ->
+      None
 
 let assign_implicitly_declares lang =
   lang =*= Lang.Php
@@ -1418,26 +1522,7 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
            *   semgrep-rules/python/django/security/audit/raw-query.py.
            * But do we need a special scope for imported functions? *)
           let kind = function_definition_kind env entity def in
-          (if env.function_namespace then
-             declare_func env lang kind id id_info frettype
-           else if is_resolvable_name_ctx env lang then
-             match namespace_of env kind with
-             | [] -> ()
-             | namespaces ->
-                 (* The scope a definition binds its name in: the file's
-                    imported scope at the top level (see above), else the
-                    enclosing block, a function's for a nested function, a
-                    class's for a method. *)
-                 let scope, add =
-                   match !(env.names.blocks) with
-                   | [] -> (!(env.names.imported), add_imported_scope)
-                   | current :: _ -> (current, add_current_scope)
-                 in
-                 (* A rebinding keeps the type the scope had for the name: a
-                    Java field and its same-named accessor are one entry here,
-                    and the field's type is what a use of the name carries. *)
-                 declare_in_scope env lang namespaces scope add
-                   ~keep_type:true id id_info);
+          declare_function env lang kind id id_info frettype;
           self#visit_in_type_parameter_scope venv kind entity (fun entity ->
               match namespace_of env kind with
               | [] ->
@@ -1516,6 +1601,20 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
                 (fun entity ->
                   self#visit_defining_entity venv entity;
                   self#visit_definition_kind venv kind))
+      (* Rust: the type parameters of an `impl` block are in scope in its
+         types and in its items. Its items are associated items, which their
+         identifier alone does not refer to, as those of a trait. *)
+      | entity, (OtherDef (("Impl", _), _) as definition) ->
+          self#visit_in_type_parameter_scope venv Class entity (fun entity ->
+              with_new_context InClass env (fun () ->
+                  super#visit_definition venv (entity, definition)))
+      (* Rust: the items of a module are in scope in the module. Those of the
+         modules that enclose it stay in scope in it, as with `use super::*`. *)
+      | entity, ModuleDef { mbody = ModuleStruct (_, items) }
+        when Lang.equal lang Lang.Rust ->
+          self#visit_defining_entity venv entity;
+          with_new_block_scope env.names (fun () ->
+              self#visit_rust_items venv items)
       (* general case, just recurse *)
       | _ -> super#visit_definition venv x
 
@@ -1531,7 +1630,24 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
         then Static_import
         else Import
       in
-      (match x.d with
+      (* Rust: a `use` declaration in a block is in scope in that block. *)
+      let add =
+        match !(env.names.blocks) with
+        | _ :: _ when Lang.equal lang Lang.Rust -> add_current_scope
+        | _ -> add_imported_scope
+      in
+      (* Rust: `use a::b::{self}` imports `a::b`, as `use a::b` does. *)
+      let d =
+        match x.d with
+        | ImportFrom (tok, DottedName path, [ (("self", _), alias) ])
+          when Lang.equal lang Lang.Rust -> (
+            match List.rev path with
+            | last :: rev_path ->
+                ImportFrom (tok, DottedName (List.rev rev_path), [ (last, alias) ])
+            | [] -> x.d)
+        | d -> d
+      in
+      (match d with
       | ImportFrom (_, DottedName xs, imported_names) ->
           List.iter
             (function
@@ -1543,7 +1659,7 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
                     untyped_ent (ImportedEntity canonical, sid)
                   in
                   set_resolved env id_info resolved;
-                  bind env import add_imported_scope alias resolved
+                  bind env import add alias resolved
               | id, None ->
                   (* for python *)
                   let sid = SId.of_tok ~binding:(fresh_binding env) ~file:env.file (snd id) in
@@ -1551,7 +1667,7 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
                   let resolved =
                     untyped_ent (ImportedEntity canonical, sid)
                   in
-                  bind env import add_imported_scope id resolved)
+                  bind env import add id resolved)
             imported_names
       | ImportFrom (_, FileName (s, tok), imported_names) ->
           List.iter
@@ -1569,7 +1685,7 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
                   let resolved =
                     untyped_ent (ImportedEntity canonical, sid)
                   in
-                  bind env import add_imported_scope id resolved
+                  bind env import add id resolved
               | id, Some (alias, id_info)
                 when Lang.is_js lang && fst id <> Ast_js.default_entity ->
                   (* for JS *)
@@ -1581,7 +1697,7 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
                     untyped_ent (ImportedEntity canonical, sid)
                   in
                   set_resolved env id_info resolved;
-                  bind env import add_imported_scope alias resolved
+                  bind env import add alias resolved
               | _ -> ())
             imported_names
       | ImportAs (_, DottedName xs, Some (alias, id_info)) ->
@@ -1590,7 +1706,7 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
           let canonical = dotted_to_canonical xs in
           let resolved = untyped_ent (ImportedModule canonical, sid) in
           set_resolved env id_info resolved;
-          bind env import add_imported_scope alias resolved
+          bind env import add alias resolved
       | ImportAs (_, FileName (s, tok), Some (alias, id_info)) ->
           (* for Go *)
           let sid = SId.of_tok ~binding:(fresh_binding env) ~file:env.file (snd alias) in
@@ -1599,8 +1715,45 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
           let canonical = dotted_to_canonical [ base ] in
           let resolved = untyped_ent (ImportedModule canonical, sid) in
           set_resolved env id_info resolved;
-          bind env import add_imported_scope alias resolved
+          bind env import add alias resolved
       | _ -> ());
+      (* Rust: `use E::A`, `use E::{A, B}` and `use E::*` bring unit variants
+         of an enum of the file into scope, to which an identifier pattern
+         then refers. *)
+      (if Lang.equal lang Lang.Rust then
+         match x.d with
+         | ImportFrom (_, DottedName path, imported_names) -> (
+             match rust_enum_unit_variants env path with
+             | Some variants ->
+                 imported_names
+                 |> List.iter (fun ((id, alias) : ident * alias option) ->
+                        let is_variant ((v, _) : ident) = String.equal v (fst id) in
+                        let local = Option.fold ~none:id ~some:fst alias in
+                        match lookup_scope_opt local env with
+                        | Some { entname = _, sid; _ }
+                          when List.exists is_variant variants ->
+                            env.path_pattern_items :=
+                              SIdSet.add sid !(env.path_pattern_items)
+                        | _ -> ())
+             | None -> ())
+         | ImportAll (_, DottedName path, _) -> (
+             match rust_enum_unit_variants env path with
+             | Some variants ->
+                 variants
+                 |> List.iter (fun (v : ident) ->
+                        let sid =
+                          SId.of_tok ~binding:(fresh_binding env) ~file:env.file
+                            (snd v)
+                        in
+                        let canonical = dotted_to_canonical (path @ [ v ]) in
+                        let resolved =
+                          untyped_ent (ImportedEntity canonical, sid)
+                        in
+                        bind env import add v resolved;
+                        env.path_pattern_items :=
+                          SIdSet.add sid !(env.path_pattern_items))
+             | None -> ())
+         | _ -> ());
       super#visit_directive venv x
 
     method! visit_catch venv x =
@@ -1746,7 +1899,15 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
               | _ -> ())
           | _ -> ());
           super#visit_name venv x
-      | IdQualified _ -> ()
+      | IdQualified { name_last = _, type_arguments; _ } -> (
+          match without_generic_arguments env x with
+          | Some (name, type_arguments) ->
+              self#visit_name venv name;
+              self#visit_type_arguments venv type_arguments
+          (* the self type of a qualified path *)
+          | None when env.namespaces.resolved_without_generic_arguments ->
+              Option.iter (self#visit_type_arguments venv) type_arguments
+          | None -> ())
 
     method! visit_expr venv x =
       (* ugly: hack. If we use a classic recursive-with-env visitor,
@@ -1805,6 +1966,13 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
           | Some resolved ->
               set_resolved env id_info resolved;
               self#visit_arguments venv args;
+              recurse := false
+          | None -> ())
+      | N (IdQualified _ as name) -> (
+          match without_generic_arguments env name with
+          | Some (name, type_arguments) ->
+              self#visit_expr venv { x with e = N name };
+              self#visit_type_arguments venv type_arguments;
               recurse := false
           | None -> ())
       (* specialized kname case when in expr context *)
@@ -1870,11 +2038,18 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
            * reference to that function, so this code sets no [id_resolved]
            * on the bare name; the project index resolves a method bare name
            * by receiver type. *)
-          (match fname with
-           | FN (Id (id, id_info)) -> type_field_from_scope env id id_info
-           | FN (IdQualified _)
-           | FDynamic _ ->
-               self#visit_field_name venv fname);
+          let rec visit_member (fname : field_name) : unit =
+            match fname with
+            | FN (Id (id, id_info)) -> type_field_from_scope env id id_info
+            | FN (IdQualified _ as name) -> (
+                match without_generic_arguments env name with
+                | Some (name, type_arguments) ->
+                    visit_member (FN name);
+                    self#visit_type_arguments venv type_arguments
+                | None -> self#visit_field_name venv fname)
+            | FDynamic _ -> self#visit_field_name venv fname
+          in
+          visit_member fname;
           recurse := false
       | Comprehension (_op, (_l, (e, xs), _r)) ->
           (* Actually in Python2, no new scope was created, so iterator vars
@@ -1980,6 +2155,33 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
                  | _ -> self#visit_class_parent venv (parent, args));
           super#visit_class_definition venv { x with cextends = [] }
 
+    (* Rust: visits the statements of a module or of a block: its items and
+       its `use` declarations are in scope in all of it. *)
+    method private visit_rust_items (venv : unit) (stmts : stmt list) =
+      let uses, others =
+        List.partition
+          (fun (st : stmt) ->
+            match st.s with
+            | DirectiveStmt _ -> true
+            | _ -> false)
+          stmts
+      in
+      declare_rust_items env lang others;
+      List.iter (self#visit_stmt venv) uses;
+      List.iter (self#visit_stmt venv) others
+
+    method! visit_program venv prog =
+      if Lang.equal lang Lang.Rust then self#visit_rust_items venv prog
+      else super#visit_program venv prog
+
+    (* Rust: the bindings of the pattern of a `match` arm are in scope in the
+       arm. *)
+    method! visit_case_and_body venv x =
+      if Lang.equal lang Lang.Rust then
+        with_new_block_scope env.names (fun () ->
+            super#visit_case_and_body venv x)
+      else super#visit_case_and_body venv x
+
     (* TODO: support other types of statements that create block scopes. *)
     method! visit_stmt venv x =
       match x.s with
@@ -2007,6 +2209,17 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
               with_new_block_scope env.names (fun () ->
                   self#visit_stmt venv s2))
             s2_opt
+      (* Rust: the bindings of a loop pattern are in scope in the loop body. *)
+      | ( For (_, ForEach (pat, _, e), body)
+        | While (_, OtherCond (("LetCond", _), [ P pat; E e ]), body) )
+        when Lang.equal lang Lang.Rust ->
+          self#visit_expr venv e;
+          with_new_block_scope env.names (fun () ->
+              self#visit_pattern venv pat;
+              self#visit_stmt venv body)
+      | Block (_, stmts, _) when Lang.equal lang Lang.Rust ->
+          with_new_block_scope env.names (fun () ->
+              self#visit_rust_items venv stmts)
       (* But is there any point in doing that? Probably yes. *)
       (* Commented out: docker constant propagation test fails... *)
       (* | Block (_, stmts, _) when has_block_scope lang ->
@@ -2028,6 +2241,7 @@ let namespaces_of_lang (lang : Lang.t) : (module Lang_namespaces.NAMESPACES) =
   | Lang.Python2
   | Lang.Python3 ->
       (module Namespaces_python)
+  | Lang.Rust -> (module Namespaces_rust)
   | _ -> (module Lang_namespaces.Single_without_type_bindings)
 
 let resolve (lang : Lang.t) (prog : program) : unit =

@@ -222,6 +222,16 @@ let case_and_body_of_stab_clause (x : stab_clause_generic) : G.case_and_body =
   let stmt = G.stmt1 stmts in
   G.case_of_pat_and_stmt (pat, stmt)
 
+(* A clause of `cond`: the condition it tests and its body. *)
+let case_and_body_of_cond_clause (x : stab_clause_generic) : G.case_and_body =
+  let (args, _when), tarrow, stmts = x in
+  let condition =
+    match args with
+    | [ arg ] -> H.argument_to_expr arg
+    | _ -> G.OtherExpr (("CondClause", tarrow), List_.map (fun a -> G.Ar a) args) |> G.e
+  in
+  G.CasesAndBody ([ G.CaseEqualExpr (tarrow, condition) ], G.stmt1 stmts)
+
 let case_and_body_of_case_clause (x : stab_clause_generic) : G.case_and_body =
   let (args, when_opt), _tarrow, stmts = x in
   let pat =
@@ -575,6 +585,9 @@ and map_stmt env (v : stmt) : G.stmt =
       let xs = map_clauses env clauses in
       let cases = xs |> List_.map case_and_body_of_case_clause in
       G.Switch (tcase, Some (G.Cond e), cases) |> G.s
+  | Cond (tcond, (_tdo, clauses, _tend)) ->
+      let cases = map_clauses env clauses |> List_.map case_and_body_of_cond_clause in
+      G.Switch (tcond, None, cases) |> G.s
   | For (tfor, clauses, (tdo, body, tend)) ->
       let comp_clauses = List_.map (fun (clause : for_clause) ->
         match clause with
@@ -1032,6 +1045,10 @@ and map_expr env v : G.expr =
       | OMatch, _tk -> map_match env v1 v3
       | OPipeline, tk -> map_pipeline env v1 tk v3
       | _else_ -> map_binary_op env v1 v2 v3)
+  | Range (start, dots, stop, step) ->
+      let step = Option.map (fun (_slashes, s) -> map_expr env s) step in
+      G.opcall (G.RangeInclusive, dots)
+        ([ map_expr env start; map_expr env stop ] @ Option.to_list step)
   | OpArity (v1, tslash, pi) ->
       let id = map_wrap_operator_ident env v1 in
       let lit = G.L (G.Int pi) |> G.e in

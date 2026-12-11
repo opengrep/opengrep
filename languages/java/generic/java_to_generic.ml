@@ -358,7 +358,7 @@ and expr e =
       match v3 with
       | None ->
           G.Call
-            ( G.IdSpecial (G.Instanceof, unsafe_fake "instanceof") |> G.e,
+            ( G.IdSpecial (G.Op G.Is, unsafe_fake "instanceof") |> G.e,
               fb [ G.Arg v1; G.ArgType v2 ] )
       | Some id ->
           (* javaext: 16, 'o instanceof String s' binds 's'. We model it like

@@ -1,0 +1,10 @@
+rules:
+- id: taint
+  mode: taint
+  languages: [python]
+  message: "tainted data flows to sink through a dict spread after an entry"
+  severity: INFO
+  pattern-sources:
+    - pattern: source()
+  pattern-sinks:
+    - pattern: sink(...)

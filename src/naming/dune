@@ -18,6 +18,7 @@
    parser_java.naming
    parser_kotlin.naming
    parser_python.naming
+   parser_rust.naming
    parser_typescript.naming
  )
  (preprocess
