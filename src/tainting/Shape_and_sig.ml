@@ -551,10 +551,11 @@ and Effect : sig
 
   val compare : t -> t -> int
   (** Guard-excluding: two effects equal up to their [guards] compare as 0,
-      and so do two [ToLval] effects on one l-value and two [ToSinkInCall]
-      effects on one call, whatever their taints. An [Effects] set holds one
-      element per such identity; on insertion it fuses guards and joins
-      those taints (see [fuse_guards]). *)
+      and so do two [ToLval] effects on one l-value, whatever their taints,
+      and two [ToSinkInCall] effects on one call whose arguments differ only
+      in sources of one same label. An [Effects] set holds one element per
+      such identity; on insertion it fuses guards and joins those taints (see
+      [fuse_guards]). *)
 
   val fuse_guards : t -> t -> t
   (** [fuse_guards e1 e2], where [compare e1 e2 = 0], is [e1] with every
@@ -666,9 +667,10 @@ end = struct
 
   (* The [compare_*] below ignore [guards]. The identity of a [ToSink] or a
    * [ToReturn] is its guard-less content; that of a [ToLval] is its l-value,
-   * and that of a [ToSinkInCall] its call and the shapes of its arguments,
-   * without their taints. [Effects] fuses the guards, and joins those
-   * taints, of same-identity effects on insertion (see [fuse_guards]). *)
+   * and that of a [ToSinkInCall] its call and its arguments, without the
+   * taints that [compare_arg_taints] leaves out. [Effects] fuses the guards,
+   * and joins those taints, of same-identity effects on insertion (see
+   * [fuse_guards]). *)
   let compare_taints_to_sink
       {
         taints_with_precondition = ttsis1, pre1;
@@ -721,16 +723,53 @@ end = struct
       { taints = _; lval = lv2; guards = _ } =
     T.compare_lval lv1 lv2
 
-  (* The taints of an argument are not part of the identity of a
-   * [ToSinkInCall]: [fuse_guards] joins the taints that two effects of the
-   * same call give to an argument. *)
+  (* The labels of the sources of an argument. *)
+  type source_labels = No_source | One_label of string | Other_sources
+
+  let source_labels (taints : Taints.t) : source_labels =
+    Taints.fold
+      (fun (bundle : T.guarded_taint) (labels : source_labels) ->
+        match (labels, bundle.taint.orig) with
+        | _, (T.Var _ | T.Shape_var _ | T.Control) -> labels
+        | No_source, T.Src { label; precondition = None; _ } -> One_label label
+        | One_label label', T.Src { label; precondition = None; _ }
+          when String.equal label' label ->
+            labels
+        | (No_source | One_label _ | Other_sources), T.Src _ -> Other_sources)
+      taints No_source
+
+  (* The sources of an argument of a [ToSinkInCall] are outside its identity
+   * when they all have one label and no precondition. A [requires] formula
+   * reads the labels of the taints that reach a sink
+   * ([Taint.solve_precondition]); two sets that differ only in such sources
+   * have the same labels, and so has their join, whatever their other taints
+   * become at a call. [fuse_guards] joins them. Any other set of taints is
+   * part of the identity. *)
+  let compare_arg_taints (taints1 : Taints.t) (taints2 : Taints.t) : int =
+    if phys_equal taints1 taints2 then 0
+    else
+      match (source_labels taints1, source_labels taints2) with
+      | One_label label1, One_label label2 -> (
+          match String.compare label1 label2 with
+          | 0 -> Taints.compare_non_sources taints1 taints2
+          | other -> other)
+      | One_label _, (No_source | Other_sources) -> -1
+      | (No_source | Other_sources), One_label _ -> 1
+      | (No_source | Other_sources), (No_source | Other_sources) ->
+          Taints.compare taints1 taints2
+
   let compare_arg (arg1 : _ IL.argument) (arg2 : _ IL.argument) =
+    let compare_taints_and_shape (taints1, shape1) (taints2, shape2) =
+      match compare_arg_taints taints1 taints2 with
+      | 0 -> Shape.compare_shape shape1 shape2
+      | other -> other
+    in
     match (arg1, arg2) with
-    | Unnamed (_, shape1), Unnamed (_, shape2) ->
-        Shape.compare_shape shape1 shape2
-    | Named (name1, (_, shape1)), Named (name2, (_, shape2)) -> (
+    | Unnamed (taints1, shape1), Unnamed (taints2, shape2) ->
+        compare_taints_and_shape (taints1, shape1) (taints2, shape2)
+    | Named (name1, (taints1, shape1)), Named (name2, (taints2, shape2)) -> (
         match AST_generic.compare_ident name1 name2 with
-        | 0 -> Shape.compare_shape shape1 shape2
+        | 0 -> compare_taints_and_shape (taints1, shape1) (taints2, shape2)
         | other -> other)
     | Unnamed _, Named _ -> -1
     | Named _, Unnamed _ -> 1
@@ -976,9 +1015,10 @@ end = struct
   (* Whether two identity-equal effects ([compare] = 0) carry the same
    * guards, including every guard-bearing payload: [ToSink] item guards
    * and the bundle guards inside the [Taints.t] payloads (effect
-   * identity compares those guard-blind). The taints of a [ToLval] and of
-   * the arguments of a [ToSinkInCall] are outside the identity, and are
-   * compared here too. The [Effects] insertion no-op
+   * identity compares those guard-blind). The taints of a [ToLval], and
+   * those of the arguments of a [ToSinkInCall] that [compare_arg_taints]
+   * leaves out of the identity, are compared here too. The [Effects]
+   * insertion no-op
    * check and the fixpoint stability tests must use this: comparing
    * [guards_of] alone misses payload-guard refinement, so a fused
    * [A or B] guard would be discarded for the narrower [A] — a lost

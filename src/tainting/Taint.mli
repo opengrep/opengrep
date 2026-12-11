@@ -249,6 +249,10 @@ module Taint_set : sig
       the second set with the same identity. *)
 
   val compare : t -> t -> int
+
+  val compare_non_sources : t -> t -> int
+  (** [compare] on the taints of the two sets that are not sources. *)
+
   val singleton : taint -> t
   val add : guarded_taint -> t -> t
   val union : t -> t -> t
