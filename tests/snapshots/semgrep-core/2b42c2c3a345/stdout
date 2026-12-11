@@ -1,0 +1,9 @@
+--- begin input files ---
+hof.py
+--- end input files ---
+digraph call_graph {
+  n0 [kind="function", name="<top_level>", file="hof.py", line=1, col=0, byte=0, label="<top_level>"];
+  n1 [kind="function", name="_tmp_lambda", file="hof.py", line=4, col=14, byte=41, label="_tmp_lambda"];
+  n2 [kind="function", name="util", file="hof.py", line=1, col=4, byte=4, label="util"];
+  n1 -> n2 [kind="call", file="hof.py", line=4, col=24, byte=51];
+}

@@ -7,3 +7,9 @@ id,kind,name,file,line,col,byte
 2,method,initialize,a.rb,2,6,14
 3,class,K,a.rb,1,6,6
 4,module,a,a.rb,,,
+source,target,kind,file,line,col,byte
+1,2,call,a.rb,6,2,43
+3,2,contains,,,,
+4,0,contains,,,,
+4,1,contains,,,,
+4,3,contains,,,,

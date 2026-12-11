@@ -1504,12 +1504,15 @@ let binding_of_name_callee ~(func_lookup : Func_lookup.t)
       (follow_chain ~func_lookup ~caller_parent_path ~position:Term_position)
   | _ -> None
 
-let callee_binds_project_class ~(func_lookup : Func_lookup.t)
+let callee_binds_project_class ~(lang : Lang.t) ~(func_lookup : Func_lookup.t)
     ~(caller_parent_path : IL.name option list) (callee : G.expr) : bool =
-  match binding_of_name_callee ~func_lookup ~caller_parent_path callee with
-  | Some (Bound_class _) -> true
-  | Some (Bound_module _ | Bound_functions _ | Bound_object _)
-  | None -> false
+  match class_constructed_by ~lang ~func_lookup ~caller_parent_path callee with
+  | Some (_ : Names.Class_qn.t) -> true
+  | None -> (
+    match binding_of_name_callee ~func_lookup ~caller_parent_path callee with
+    | Some (Bound_class _) -> true
+    | Some (Bound_module _ | Bound_functions _ | Bound_object _)
+    | None -> false)
 
 let identify_callee_interfile ~(lang : Lang.t)
     ~(type_state : Type_state.t)

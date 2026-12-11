@@ -669,7 +669,7 @@ let edges_for_file (ctx : ctx) (fi : file_info) : file_edges =
     let unresolved_recording : FA.unresolved_recording =
       if record_structure then
         FA.Recorded_except_project_classes
-          Callee_resolution.callee_binds_project_class
+          (Callee_resolution.callee_binds_project_class ~lang)
       else FA.Unrecorded
     in
     let per_fdef_edges, per_fdef_unresolved, vertex_ancestors =

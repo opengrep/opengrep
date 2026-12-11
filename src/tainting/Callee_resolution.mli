@@ -63,8 +63,10 @@ val constructor_of_class :
   func_info list
 
 (* Whether [callee], a name or a dotted chain of names, binds a class of the
-   project in the scope of [caller_parent_path]. *)
+   project in the scope of [caller_parent_path], or is the construction
+   method of [lang] on a class of the project ([K.new] in Ruby). *)
 val callee_binds_project_class :
+  lang:Lang.t ->
   func_lookup:Func_lookup.t ->
   caller_parent_path:IL.name option list ->
   AST_generic.expr ->

@@ -84,11 +84,25 @@ let write_graph_export (caps : < Cap.stdout ; .. >) (format : Graph_export.forma
     fail
       (spf "%s is a symbolic link or has other hard links" (Fpath.to_string file))
   in
+  let discard (temp : string) : unit =
+    try Sys.remove temp with
+    | Sys_error (_ : string) -> ()
+  in
   (* A table goes to a new file in [dir], which [publish] renames over its
      file, so that both tables are in place before either replaces the
-     previous one. *)
-  let stage (dir : Fpath.t) (text : string) : string =
+     previous one. The new file takes the permissions of [file] when [file]
+     is a regular file. *)
+  let stage (dir : Fpath.t) (file : Fpath.t) (text : string) : string =
     try
+      let file_perm : int option =
+        match UUnix.lstat (Fpath.to_string file) with
+        | { UUnix.st_kind = UUnix.S_REG; st_perm = (perm : int); _ } ->
+            Some perm
+        | (_ : UUnix.stats) -> None
+        | exception UUnix.Unix_error (UUnix.ENOENT, (_ : string), (_ : string))
+          ->
+            None
+      in
       let temp, channel =
         Filename.open_temp_file ~perms:0o666 ~temp_dir:(Fpath.to_string dir)
           ".opengrep-graph-" ".tmp"
@@ -96,13 +110,18 @@ let write_graph_export (caps : < Cap.stdout ; .. >) (format : Graph_export.forma
       Fun.protect
         ~finally:(fun () -> close_out channel)
         (fun () -> output_string channel text);
+      (match file_perm with
+       | Some (perm : int) -> (
+           try UUnix.chmod temp perm with
+           | UUnix.Unix_error _ as exn ->
+               discard temp;
+               raise exn)
+       | None -> ());
       temp
     with
     | Sys_error (msg : string) -> fail msg
-  in
-  let discard (temp : string) : unit =
-    try Sys.remove temp with
-    | Sys_error (_ : string) -> ()
+    | UUnix.Unix_error ((err : UUnix.error), (_ : string), (_ : string)) ->
+        fail (spf "%s: %s" (Fpath.to_string file) (UUnix.error_message err))
   in
   (* [temp] replaces [file], or is removed *)
   let publish (temp : string) (file : Fpath.t) : unit =
@@ -149,8 +168,10 @@ let write_graph_export (caps : < Cap.stdout ; .. >) (format : Graph_export.forma
           | UFile.Unreadable
           | UFile.Special -> ())
         [ nodes_file; edges_file ];
-      let nodes_temp = stage dir nodes in
-      let edges_temp = discarding nodes_temp (fun () -> stage dir edges) in
+      let nodes_temp = stage dir nodes_file nodes in
+      let edges_temp =
+        discarding nodes_temp (fun () -> stage dir edges_file edges)
+      in
       discarding edges_temp (fun () -> publish nodes_temp nodes_file);
       publish edges_temp edges_file
   | Tables _, (Some _ | None) ->

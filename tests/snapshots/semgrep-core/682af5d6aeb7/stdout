@@ -1,0 +1,14 @@
+--- begin input files ---
+a.rb
+--- end input files ---
+id,kind,name,file,line,col,byte
+0,function,<top_level>,a.rb,1,0,0
+1,function,f,a.rb,4,4,17
+2,class,K,a.rb,1,6,6
+3,module,a,a.rb,,,
+4,unresolved,Missing.new,,,,
+source,target,kind,file,line,col,byte
+1,4,unresolved_call,a.rb,5,2,21
+3,0,contains,,,,
+3,1,contains,,,,
+3,2,contains,,,,

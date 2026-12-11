@@ -324,6 +324,25 @@ let test_dump_intrafile_graph_lambda_dot_path (caps : caps) : Testo.t =
       in
       Exit_code.Check.ok exit_code)
 
+(* A call in a lambda passed to a higher-order function outside every
+   function has one call edge, from the lambda. *)
+let test_dump_intrafile_graph_toplevel_callback (caps : caps) : Testo.t =
+  t ~checked_output:(Testo.stdout ()) __FUNCTION__ (fun () ->
+      let files =
+        [ F.File
+            ( "hof.py",
+              "def util(x):\n    return x\n\nys = list(map(lambda x: util(x), [1]))\n"
+            ) ]
+      in
+      let exit_code =
+        Testutil_files.with_tempfiles ~chdir:true ~verbose:true files
+          (fun (_cwd : Fpath.t) ->
+            Show_subcommand.main caps
+              [| "opengrep-show"; "dump-intrafile-graph"; "hof.py"; "--format";
+                 "dot" |])
+      in
+      Exit_code.Check.ok exit_code)
+
 (* In DOT, a backslash in a path is written as is in [file], which Graphviz
    reads without escapes. *)
 let test_dump_intrafile_graph_dot_backslash (caps : caps) : Testo.t =
@@ -384,16 +403,34 @@ let test_resolved_super_call (caps : caps) : Testo.t =
    class token, and is not an unresolved call. *)
 let test_resolved_ruby_new (caps : caps) : Testo.t =
   t ~checked_output:(Testo.stdout ()) __FUNCTION__ (fun () ->
-      interfile_nodes caps "ruby" "a.rb"
+      interfile_tables caps "ruby" "a.rb"
         "class K\n  def initialize\n  end\nend\n\
-         def f\n  K.new\nend\n")
+         def f\n  K.new\nend\n"
+        [ "nodes.csv"; "edges.csv" ])
 
 (* A Ruby construction [K.new] outside every function has an edge at [new],
    and is not an unresolved call. *)
 let test_resolved_ruby_toplevel_new (caps : caps) : Testo.t =
   t ~checked_output:(Testo.stdout ()) __FUNCTION__ (fun () ->
-      interfile_nodes caps "ruby" "a.rb"
-        "class K\n  def initialize\n  end\nend\nK.new\n")
+      interfile_tables caps "ruby" "a.rb"
+        "class K\n  def initialize\n  end\nend\nK.new\n"
+        [ "nodes.csv"; "edges.csv" ])
+
+(* A Ruby construction [K.new] of a class of the project without
+   [initialize] is not an unresolved call. *)
+let test_ruby_new_without_initialize (caps : caps) : Testo.t =
+  t ~checked_output:(Testo.stdout ()) __FUNCTION__ (fun () ->
+      interfile_tables caps "ruby" "a.rb"
+        "class K\nend\n\ndef f\n  K.new\nend\n"
+        [ "nodes.csv"; "edges.csv" ])
+
+(* A Ruby construction [Missing.new] of a class outside the project is an
+   unresolved call. *)
+let test_ruby_new_of_missing_class (caps : caps) : Testo.t =
+  t ~checked_output:(Testo.stdout ()) __FUNCTION__ (fun () ->
+      interfile_tables caps "ruby" "a.rb"
+        "class K\nend\n\ndef f\n  Missing.new\nend\n"
+        [ "nodes.csv"; "edges.csv" ])
 
 (* A spread and a template string are operations, not calls. *)
 let test_unresolved_operation (caps : caps) : Testo.t =
@@ -669,6 +706,36 @@ let test_output_mode_follows_umask (caps : caps) : Testo.t =
                          mode expected))))
         [ (0o022, 0o644); (0o077, 0o600) ])
 
+(* A csv table that replaces a regular file keeps the mode of that file; a
+   new table has the mode the umask gives a new file. *)
+let test_csv_table_keeps_mode (caps : caps) : Testo.t =
+  t __FUNCTION__ (fun () ->
+      let files =
+        [ F.File ("a.py", "def f():\n    return 0\n");
+          F.Dir ("out", [ F.File ("nodes.csv", "previous") ]) ]
+      in
+      let previous = Unix.umask 0o022 in
+      Fun.protect
+        ~finally:(fun () -> ignore (Unix.umask previous : int))
+        (fun () ->
+          Testutil_files.with_tempfiles ~chdir:true ~verbose:true files
+            (fun (_cwd : Fpath.t) ->
+              Unix.chmod "out/nodes.csv" 0o600;
+              let exit_code =
+                Show_subcommand.main caps
+                  [| "opengrep-show"; "dump-intrafile-graph"; "a.py";
+                     "--format"; "csv"; "--output"; "out" |]
+              in
+              Exit_code.Check.ok exit_code;
+              List.iter
+                (fun ((table, expected) : string * int) ->
+                  let mode = (Unix.stat table).Unix.st_perm in
+                  if not (Int.equal mode expected) then
+                    failwith
+                      (Printf.sprintf "%s has mode %o, not %o" table mode
+                         expected))
+                [ ("out/nodes.csv", 0o600); ("out/edges.csv", 0o644) ])))
+
 (* An output path that is a hard link is refused; the other name of the
    file keeps its contents. *)
 let test_output_hard_link_not_written (caps : caps) : Testo.t =
@@ -939,11 +1006,14 @@ let tests (caps : caps) =
       test_dump_intrafile_graph_no_site caps;
       test_dump_intrafile_graph_dot_path caps;
       test_dump_intrafile_graph_lambda_dot_path caps;
+      test_dump_intrafile_graph_toplevel_callback caps;
       test_dump_intrafile_graph_dot_backslash caps;
       test_unresolved_super_call caps;
       test_resolved_super_call caps;
       test_resolved_ruby_new caps;
       test_resolved_ruby_toplevel_new caps;
+      test_ruby_new_without_initialize caps;
+      test_ruby_new_of_missing_class caps;
       test_unresolved_operation caps;
       test_unresolved_callee_text caps;
       test_unresolved_call_in_lambda caps;
@@ -965,6 +1035,7 @@ let tests (caps : caps) =
       test_output_symlink_not_followed caps;
       test_output_hard_link_not_written caps;
       test_output_mode_follows_umask caps;
+      test_csv_table_keeps_mode caps;
       test_csv_symlinked_directory caps;
       test_export_control_character caps;
       test_export_c1_character caps;

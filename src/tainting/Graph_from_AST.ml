@@ -202,23 +202,29 @@ let callee_with_member_identifier ~(lang : Lang.t) (callee : G.expr) : G.expr =
       | None -> callee)
   | _ -> callee
 
+(* the code whose calls are extracted: the body of a function, or the
+   statements of a file outside every function *)
+type call_scope =
+  | Function_body of G.function_definition
+  | Top_level of G.program
+
 (* The token the call graph records as the site of the call [call] of
-   [callee], a callee already passed through [callee_with_member_identifier].
-   Ruby/Crystal [ClassName.new()] uses the class-name token, not the method
-   token. *)
-let site_tok_of_member_callee ~(lang : Lang.t) (callee : G.expr)
-    (call : G.expr) : Tok.t =
+   [callee] in [scope], a callee already passed through
+   [callee_with_member_identifier]. Ruby/Crystal [ClassName.new()] in a
+   function body uses the class-name token, not the method token. *)
+let site_tok_of_member_callee ~(lang : Lang.t) (scope : call_scope)
+    (callee : G.expr) (call : G.expr) : Tok.t =
   let first_tok () : Tok.t =
     match AST_generic_helpers.ii_of_any (G.E call) with
     | tok :: _ -> tok
     | [] -> Tok.unsafe_fake_tok ""
   in
-  match callee.G.e with
-  | G.DotAccess (_, _, G.FN (G.Id (("new", _), _)))
+  match (scope, callee.G.e) with
+  | Function_body _, G.DotAccess (_, _, G.FN (G.Id (("new", _), _)))
     when Lang.(lang =*= Ruby || lang =*= Crystal) ->
     first_tok ()
-  | G.DotAccess (_, _, G.FN (G.Id ((_, method_tok), _))) -> method_tok
-  | _ -> first_tok ()
+  | _, G.DotAccess (_, _, G.FN (G.Id ((_, method_tok), _))) -> method_tok
+  | _, _ -> first_tok ()
 
 let callee_bare_name_id_info (callee : G.expr) : G.id_info option =
   match callee.G.e with
@@ -257,12 +263,6 @@ let memo_lookup_or_compute ~(lang : Lang.t) (memo_tbl : callee_memo)
    | Some fn_id -> write_back_callee_definition callee fn_id
    | None -> ());
   result
-
-(* the code whose calls are extracted: the body of a function, or the
-   statements of a file outside every function *)
-type call_scope =
-  | Function_body of G.function_definition
-  | Top_level of G.program
 
 let extract_calls_in ~(lang : Lang.t)
     ~(identify_callee : Callee_resolution.call_site_resolver)
@@ -400,7 +400,7 @@ let extract_calls_in ~(lang : Lang.t)
     match unresolved_recording with
     | Recorded_except_project_classes (binds_class : class_binding_test)
       when not (binds_class ~func_lookup ~caller_parent_path callee) ->
-      add_unresolved (site_tok_of_member_callee ~lang callee call)
+      add_unresolved (site_tok_of_member_callee ~lang scope callee call)
         written_callee unresolved
     | Recorded_except_project_classes _
     | Unrecorded -> unresolved
@@ -455,7 +455,7 @@ let extract_calls_in ~(lang : Lang.t)
           let calls, unresolved =
             match identify_callee_cached ~call_arity call_callee with
             | Some fn_id ->
-              ((fn_id, site_tok_of_member_callee ~lang callee e) :: calls,
+              ((fn_id, site_tok_of_member_callee ~lang scope callee e) :: calls,
                unresolved)
             | None ->
               (match callee.G.e with
