@@ -3028,7 +3028,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
   | G.DotAccessEllipsis _ ->
       sgrep_construct (G.E g_expr)
   | G.StmtExpr st -> stmt_expr env ~g_expr st
-  (* Go [<-ch] and [ch <- v], see [channel_element]. *)
+  (* Go [<-ch] and [ch <- v], see [channel_element] and [sent_element]. *)
   | G.OtherExpr (("Receive", tok), [ G.E ch ]) ->
       let ss, ch = channel env tok ch in
       (ss, mk_e (Fetch (channel_element env tok ch)) eorig)
@@ -3036,7 +3036,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
       let ss_ch, ch = channel env tok ch in
       let ss_value, value = expr env value in
       ( ss_ch @ ss_value
-        @ [ mk_s (Instr (mk_i (Assign (channel_element env tok ch, value)) eorig)) ],
+        @ [ mk_s (Instr (mk_i (Assign (sent_element ch, value)) eorig)) ],
         mk_unit tok eorig )
   | G.OtherExpr (("ImplicitObject", tok), []) -> (
       match env.implicit_object with
@@ -4547,14 +4547,19 @@ and channel env tok (ch : G.expr) : stmts * lval =
       let aux_ss, _, lval = aux_var env tok ch in
       (ss @ aux_ss, lval)
 
-(* A Go channel is a container of its elements, all at one index that is not
-   known: [ch <- v] is [ch[e] = v] and [<-ch] is [ch[e]], with [e] a fresh
-   variable, so an element is at the offset [*] of the channel. *)
+(* A Go channel is a container of its elements. [<-ch] reads one at an index
+   that is not known: it is [ch[e]], with [e] a fresh variable, so an element
+   is at the offset [*] of the channel. *)
 and channel_element env tok (ch : lval) : lval =
   let index =
     mk_e (Fetch (lval_of_base (Var (fresh_var ~str:"element" env tok)))) NoOrig
   in
   { ch with rev_offset = { o = Index index; oorig = NoOrig } :: ch.rev_offset }
+
+(* [ch <- v] adds an element to the channel and leaves those already sent: it
+   is [ch[] = v]. *)
+and sent_element (ch : lval) : lval =
+  { ch with rev_offset = { o = Append; oorig = NoOrig } :: ch.rev_offset }
 
 (* [lhs = <-ch]. In the Go form [x, ok = <-ch], [x] receives the element and
    [ok] is a Boolean that says whether a send delivered it. *)
@@ -4590,7 +4595,7 @@ and select env tok (cases_and_bodies : G.case_and_body list) : stmts =
         let ss_ch, ch = channel env stok ch in
         let ss_value, value = expr env value in
         ( ss_ch @ ss_value,
-          [ mk_s (Instr (mk_i (Assign (channel_element env stok ch, value)) (SameAs comm))) ] )
+          [ mk_s (Instr (mk_i (Assign (sent_element ch, value)) (SameAs comm))) ] )
     | _ ->
         let ss, _ = expr env comm in
         (ss, [])

@@ -43,3 +43,10 @@ func cleanChannel(ch chan string) {
 	// ok: taint-go-channel
 	sink(<-ch)
 }
+
+func cleanSendAfterTaintedSend(ch chan string) {
+	ch <- source()
+	ch <- "constant"
+	// ruleid: taint-go-channel
+	sink(<-ch)
+}
