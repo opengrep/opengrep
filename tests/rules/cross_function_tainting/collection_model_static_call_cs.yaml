@@ -1,0 +1,12 @@
+rules:
+  - id: collection_model_static_call_csharp
+    languages: [csharp]
+    severity: ERROR
+    message: Tainted value reaches the sink.
+    mode: taint
+    options:
+      taint_intrafile: true
+    pattern-sources:
+      - pattern: Source()
+    pattern-sinks:
+      - pattern: Sink(...)

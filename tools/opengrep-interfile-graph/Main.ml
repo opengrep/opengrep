@@ -198,7 +198,7 @@ let cmd_dump_interfile_ast (project_root_opt : string option) (lang_str : string
            file_str root;
          None)
     | None ->
-      let res = Parse_target.parse_and_resolve_name lang file in
+      let res = Parse_target.parse_and_resolve_name ~mark_types_and_modules:true lang file in
       ignore (Graph_from_AST.build_call_graph ~lang res.ast);
       if Parsing_result2.has_error res then begin
         Printf.eprintf "dump-interfile-ast: failed to fully parse %s\n" file_str;

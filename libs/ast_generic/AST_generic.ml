@@ -1729,6 +1729,9 @@ and keyword_attribute =
   | EnumClass
   (* for Scala and Java *)
   | SealedClass
+  (* C# 'partial': a type or a method whose other parts may be declared in
+     other files *)
+  | PartialDeclaration
   (* for variables (JS) *)
   | Var
   | Let

@@ -868,26 +868,94 @@ let get_signature_for_object ?(callee_id_info : G.id_info option)
      | None -> Shape_and_sig.lookup_signature db method_name arity)
 
 (* Helper to fallback to builtin signature database if regular lookup fails *)
-let try_builtin_fallback env func_name arity result =
+let try_builtin_fallback (env : env) (kind : Shape_and_sig.builtin_kind)
+    (func_name : string) (arity : int)
+    (result : Shape_and_sig.Signature.t option) :
+    Shape_and_sig.Signature.t option =
   match result with
   | Some _ -> result
   | None ->
       (match env.builtin_signature_db with
       | Some builtin_db ->
-          let builtin_result = Shape_and_sig.(lookup_builtin_signature builtin_db func_name arity) in
+          let builtin_result = Shape_and_sig.(lookup_builtin_signature builtin_db kind func_name arity) in
           Log.debug (fun m ->
-              m "TAINT_SIG: Builtin lookup for %s: %s"
+              m "TAINT_SIG: Builtin lookup (%s) for %s: %s"
+                (Shape_and_sig.show_builtin_kind kind)
                 func_name
                 (if Option.is_some builtin_result then "FOUND" else "NOT FOUND"));
           builtin_result
       | None -> None)
+
+let is_type_or_module (name : IL.name) : bool =
+  IdFlags.is_type_or_module !(name.id_info.id_flags)
+
+(* The class a type refers to, when the type is a class written as a name or
+   a dotted name, without type arguments. *)
+let class_of_type (ty : G.type_) : G.expr option =
+  match ty.t with
+  | G.TyN name -> Some (G.e (G.N name))
+  | G.TyExpr ({ e = G.N (G.Id _) | G.DotAccess (_, _, G.FN (G.Id _)); _ } as cls) ->
+      Some cls
+  | _ -> None
+
+(* The builtin models of a call on a receiver. A receiver read gives the
+   receiver's taint without the arguments'. A call on a type or on a module,
+   such as [Paths.get(name)] or [requests.get(url)], calls a function whose
+   result may depend on its arguments: where default propagation is on, it
+   takes no receiver read. The other models apply to every receiver, as the
+   write [Registry.add(x)]. A receiver read with a default also gives the
+   taint of the default, under every option, as the write [xs.append(x)]
+   gives the taint of its argument; it applies to a receiver whose class, its
+   instance type or else its declared type, has the canonical name of a
+   dictionary class of the language, or is not known, so that
+   [cfg.get(section, option)] on a [ConfigParser] takes the receiver read. A
+   class of the file has no canonical name. *)
+let try_builtin_fallback_on_receiver (env : env) (receiver : IL.name option)
+    (func_name : string) (arity : int)
+    (result : Shape_and_sig.Signature.t option) :
+    Shape_and_sig.Signature.t option =
+  match result with
+  | Some _ -> result
+  | None ->
+      let lookup (kind : Shape_and_sig.builtin_kind)
+          (result : Shape_and_sig.Signature.t option) :
+          Shape_and_sig.Signature.t option =
+        try_builtin_fallback env kind func_name arity result
+      in
+      let on_type_or_module = Option.exists is_type_or_module receiver in
+      let dictionary_receiver =
+        match
+          Option.bind receiver (fun (name : IL.name) ->
+              Option.bind
+                (Ty_bare_name.instance_or_declared_type name.id_info)
+                class_of_type)
+        with
+        | None -> true
+        | Some cls -> (
+            match Ty_bare_name.canonical_name_of_expr cls with
+            | Some (canonical : string list) ->
+                List.exists
+                  (List.equal String.equal canonical)
+                  (Lang_config.dictionary_classes env.taint_inst.lang)
+            | None -> false)
+      in
+      let receiver_read =
+        if on_type_or_module && propagate_through_functions env then None
+        else if dictionary_receiver then
+          lookup Shape_and_sig.Builtin_receiver_read_with_default None
+          |> lookup Shape_and_sig.Builtin_receiver_read
+        else lookup Shape_and_sig.Builtin_receiver_read None
+      in
+      lookup Shape_and_sig.Builtin_other receiver_read
 
 (* Resolve a bare function name against the signature DB. Tries the
  * call graph first (keyed on the current function), then falls back
  * to a direct DB lookup; in the no-class-context case, also runs the
  * builtin fallback on the bare name. Shared between the bare-name
  * call branch and the Ruby [method(:name)] recogniser. *)
-let lookup_bare_function_name env db (name : IL.name) arity =
+let lookup_bare_function_name (env : env)
+    (db : Shape_and_sig.signature_database) (name : IL.name) (arity : int) :
+    Shape_and_sig.Signature.t option =
   match
     signature_via_callee_definition
       ~project_root:env.taint_inst.project_root db name.IL.id_info arity
@@ -923,7 +991,10 @@ let lookup_bare_function_name env db (name : IL.name) arity =
           let result =
             Shape_and_sig.lookup_signature db (Function_id.of_il_name name) arity
           in
-          try_builtin_fallback env func_name arity result)
+          try_builtin_fallback env Shape_and_sig.Builtin_receiver_read
+            func_name arity result
+          |> try_builtin_fallback env Shape_and_sig.Builtin_other func_name
+               arity)
 
 (* Extract the [(str, tok)] of a bare atom argument from
  * [Sym (Call ({e=N(Id ("method", _)); _}, [Arg (L (Atom (_, (str, tok))))]))].
@@ -941,7 +1012,8 @@ let ruby_method_ref_atom (svalue : G.svalue option) =
       Some atom_ident
   | _ -> None
 
-let lookup_signature_with_object_context env fun_exp arity =
+let lookup_signature_with_object_context (env : env) (fun_exp : IL.exp)
+    (arity : int) : Shape_and_sig.Signature.t option =
   Log.debug (fun m ->
       m "TAINT_SIG_LOOKUP: Looking up %s with arity %d"
         (Display_IL.string_of_exp fun_exp) arity);
@@ -1018,10 +1090,14 @@ let lookup_signature_with_object_context env fun_exp arity =
               in
               let result = Shape_and_sig.lookup_signature db (Function_id.of_il_name qualified_name) arity in
               (* Try builtin fallback - first with qualified name, then with just method name *)
-              let result = try_builtin_fallback env (fst qualified_name.ident) arity result in
-              try_builtin_fallback env (fst method_name.ident) arity result)
+              let result =
+                try_builtin_fallback env Shape_and_sig.Builtin_other
+                  (fst qualified_name.ident) arity result
+              in
+              try_builtin_fallback_on_receiver env (Some obj)
+                (fst method_name.ident) arity result)
       | Fetch { base = Var _ | Mem _;
-                rev_offset = { o = Dot method_name; _ } :: _ } -> (
+                rev_offset = { o = Dot method_name; _ } :: receiver_offset } -> (
           (* For a chained call such as [i.Next.G(s)], the stamp on the bare
              method name resolves the callee. The single-offset branch
              resolves it the same way. The base may also be a dereferenced
@@ -1046,7 +1122,14 @@ let lookup_signature_with_object_context env fun_exp arity =
                 Shape_and_sig.lookup_signature db
                   (Function_id.of_il_name method_name) arity
               in
-              try_builtin_fallback env (fst method_name.ident) arity result)
+              (* the receiver of [java.nio.file.Paths.get(s)] is [Paths] *)
+              let receiver =
+                match receiver_offset with
+                | { o = Dot receiver; _ } :: _ -> Some receiver
+                | _ -> None
+              in
+              try_builtin_fallback_on_receiver env receiver
+                (fst method_name.ident) arity result)
       | Fetch
           {
             base = VarSpecial ((Self | This | Parent | Super), _);

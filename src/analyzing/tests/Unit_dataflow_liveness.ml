@@ -54,7 +54,7 @@ let function_cfgs (parse_program : Fpath.t -> G.program) (lang : Lang.t)
     (suffix : string) (text : string) : IL.fun_cfg list =
   UTmp.with_temp_file ~contents:text ~suffix (fun (file : Fpath.t) ->
       let ast = parse_program file in
-      Naming_AST.resolve lang ast;
+      Naming_AST.resolve ~mark_types_and_modules:true lang ast;
       List.filter_map
         (fun (st : G.stmt) ->
           match st.s with

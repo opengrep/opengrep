@@ -229,26 +229,28 @@ let find_in_scope_where (ns : namespace_hash) (s : string)
     (p : scope_info -> bool) (xs : scope) : scope_info option =
   find_entry s p (entries_of ns xs)
 
+(* The binding of [s] in the first namespace of [group] that has one in [xs],
+   with that namespace. *)
 let find_in_scope (group : namespace_hash list) (s : string) (xs : scope) :
-    scope_info option =
+    (namespace_hash * scope_info) option =
+  let find (ns : namespace_hash) : (namespace_hash * scope_info) option =
+    find_in_scope_where ns s (fun _ -> true) xs
+    |> Option.map (fun (res : scope_info) -> (ns, res))
+  in
   match group with
-  | [ ns ] -> find_in_scope_where ns s (fun _ -> true) xs
-  | _ ->
-      List.find_map
-        (fun (ns : namespace_hash) ->
-          find_in_scope_where ns s (fun _ -> true) xs)
-        group
+  | [ ns ] -> find ns
+  | _ -> List.find_map find group
 
 let rec lookup_group ~(class_attr : bool) (group : namespace_hash list)
-    (s : string) (xxs : scope list) : scope_info option =
+    (s : string) (xxs : scope list) : (namespace_hash * scope_info) option =
   match xxs with
   | [] -> None
   | xs :: xxs -> (
       match find_in_scope group s xs with
       | None -> lookup_group ~class_attr group s xxs
-      | Some res when class_attr -> (
+      | Some ((_, res) as found) when class_attr -> (
           match res.entname with
-          | EnclosedVar, _ -> Some res
+          | EnclosedVar, _ -> Some found
           (* If we are looking for a class attribute, and we encounter something
            * else, e.g. a 'Parameter', then we should keep looking. This happens
            * e.g. in this situation:
@@ -262,10 +264,10 @@ let rec lookup_group ~(class_attr : bool) (group : namespace_hash list)
            *     }
            *)
           | __else__ -> lookup_group ~class_attr group s xxs)
-      | Some res -> Some res)
+      | Some found -> Some found)
 
 let lookup_groups ~(class_attr : bool) (groups : namespace_hash list list)
-    (s : string) (xxs : scope list) : scope_info option =
+    (s : string) (xxs : scope list) : (namespace_hash * scope_info) option =
   List.find_map
     (fun (group : namespace_hash list) -> lookup_group ~class_attr group s xxs)
     groups
@@ -273,12 +275,13 @@ let lookup_groups ~(class_attr : bool) (groups : namespace_hash list list)
 (* see also lookup_scope_opt below taking as a parameter the environment *)
 let lookup (ns : namespace_hash) (s : string) (xxs : scope list) :
     scope_info option =
-  lookup_group ~class_attr:false [ ns ] s xxs
+  lookup_group ~class_attr:false [ ns ] s xxs |> Option.map snd
 
-(* for Python, PHP *)
+(* for Python, PHP: the bindings of the file, whose imports and functions are
+   in the imported scope *)
 let lookup_global_scope (ns : namespace_hash) ((s, _) : ident)
     (scopes : scopes) : scope_info option =
-  lookup ns s [ !(scopes.global) ]
+  lookup ns s [ !(scopes.global); !(scopes.imported) ]
 
 (* for Python, PHP *)
 let lookup_nonlocal_scope (ns : namespace_hash) (id : ident) (scopes : scopes)
@@ -330,6 +333,37 @@ type namespaces = {
   class_in_scope_in_its_definition : bool;
   attribute_in_type_parameter_scope :
     Lang_namespaces.definition_kind -> attribute -> bool;
+  type_namespaces : namespace_hash list;
+  imports_bind_modules : bool;
+  locals_in_scope_before_binding : bool;
+  class_bindings_limited_to_class_block : bool;
+  dynamic_binding_builtin : any -> string option;
+  (* whether an expression can refer to a name in a type namespace *)
+  expressions_refer_to_types : bool;
+  (* whether a class, and an import, binds its name as a value, in the
+     namespace of variables *)
+  classes_bind_values : bool;
+  imports_bind_values : bool;
+}
+
+(* The names that the bindings of one scope (the file, a class block or a
+   function) bind, read before resolution: a name that a scope reaching a use
+   binds as a value is not marked there as a type or a module, as the value
+   may be in scope at the use. *)
+type scope_bindings = {
+  (* the names bound as values: variables, fields, properties, constants,
+     parameters, functions and, where a class binds a value, classes *)
+  value_names : Common.SSet.t;
+  (* for each name that imports bind, whether each of these imports binds a
+     module *)
+  import_names : bool list Common.SMap.t;
+  (* whether the scope may bind values whose names are not known here: a
+     wildcard import that may bind values, a static one, as Java's
+     [import static p.C.*], or one of a language whose imports bind values;
+     or a builtin that binds names of the module at run time; or the other
+     parts of a partial class *)
+  binds_unknown_values : bool;
+  class_block : bool;
 }
 
 type env = {
@@ -360,6 +394,12 @@ type env = {
   (* Rust: the constants and unit structs declared so far, to which an
      identifier pattern refers instead of binding a new variable. *)
   path_pattern_items : SIdSet.t ref;
+  (* whether a use that refers to a type or a module is marked *)
+  marks_types_and_modules : bool;
+  (* the bindings on which a mark of a type or a module depends, of the
+     scopes that enclose the visit, innermost first; empty where no use is
+     marked *)
+  scope_bindings : scope_bindings list ref;
 }
 
 let fresh_binding (env : env) : int =
@@ -368,6 +408,18 @@ let fresh_binding (env : env) : int =
   binding
 
 (* The groups of each use position are computed once, not at each lookup. *)
+let mem_namespace (ns : namespace_hash) (namespaces : namespace_hash list) :
+    bool =
+  List.exists (Int.equal ns) namespaces
+
+(* Whether a directive is a static import, as Java's [import static p.C.m]. *)
+let is_static_directive (d : directive) : bool =
+  List.exists
+    (function
+      | KeywordAttr (Static, _) -> true
+      | _ -> false)
+    d.d_attrs
+
 let namespaces_of ((module N) : (module Lang_namespaces.NAMESPACES)) :
     namespaces =
   let groups (position : Lang_namespaces.use_position) :
@@ -381,8 +433,10 @@ let namespaces_of ((module N) : (module Lang_namespaces.NAMESPACES)) :
   and qualifier = groups Qualifier
   and name = groups Name
   and base_class = groups Base_class in
+  let variables = N.namespace_hash N.variables in
+  let type_namespaces = List_.map N.namespace_hash N.type_namespaces in
   {
-    variables = N.namespace_hash N.variables;
+    variables;
     of_definition =
       (fun (kind : Lang_namespaces.definition_kind) ->
         List_.map N.namespace_hash (N.of_definition kind));
@@ -398,10 +452,25 @@ let namespaces_of ((module N) : (module Lang_namespaces.NAMESPACES)) :
     class_rebinds_import = N.class_rebinds_import;
     class_in_scope_in_its_definition = N.class_in_scope_in_its_definition;
     attribute_in_type_parameter_scope = N.attribute_in_type_parameter_scope;
+    type_namespaces;
+    imports_bind_modules = N.imports_bind_modules;
+    locals_in_scope_before_binding = N.locals_in_scope_before_binding;
+    class_bindings_limited_to_class_block =
+      N.class_bindings_limited_to_class_block;
+    dynamic_binding_builtin = N.dynamic_binding_builtin;
+    expressions_refer_to_types =
+      List.exists
+        (List.exists (fun (ns : namespace_hash) -> mem_namespace ns type_namespaces))
+        expression;
+    classes_bind_values =
+      mem_namespace variables (List_.map N.namespace_hash (N.of_definition Class));
+    imports_bind_values =
+      mem_namespace variables
+        (List_.map N.namespace_hash (N.of_definition Import));
   }
 
-let default_env (namespaces : namespaces) (lang : Lang.t) (file : string) : env
-    =
+let default_env (namespaces : namespaces) (lang : Lang.t) (file : string)
+    (file_bindings : scope_bindings option) : env =
   {
     ctx = ref [ AtToplevel ];
     names = default_scopes ();
@@ -418,6 +487,8 @@ let default_env (namespaces : namespaces) (lang : Lang.t) (file : string) : env
     file;
     next_binding = ref 1;
     path_pattern_items = ref SIdSet.empty;
+    marks_types_and_modules = Option.is_some file_bindings;
+    scope_bindings = ref (Option.to_list file_bindings);
   }
 
 (*****************************************************************************)
@@ -472,9 +543,10 @@ let bind (env : env) (kind : Lang_namespaces.definition_kind)
     (namespace_of env kind)
 
 (* accessors *)
-let lookup_position_opt ~(class_attr : bool)
+(* The binding of a use at [position], with the namespace it is found in. *)
+let lookup_position_in_namespace_opt ~(class_attr : bool)
     (position : Lang_namespaces.use_position) ((s, _) : ident) (env : env) :
-    scope_info option =
+    (namespace_hash * scope_info) option =
   let scopes = env.names in
 
   let actual_scopes =
@@ -508,6 +580,74 @@ let lookup_position_opt ~(class_attr : bool)
   lookup_groups ~class_attr (env.namespaces.searched_by position) s
     actual_scopes
 
+let lookup_position_opt ~(class_attr : bool)
+    (position : Lang_namespaces.use_position) (id : ident) (env : env) :
+    scope_info option =
+  lookup_position_in_namespace_opt ~class_attr position id env
+  |> Option.map snd
+
+(* The bindings of the scopes whose bindings may be in scope at the visit:
+   the innermost scope, and each enclosing scope but a class block whose
+   bindings are limited to it. *)
+let reaching_scope_bindings (env : env) : scope_bindings list =
+  match !(env.scope_bindings) with
+  | [] -> []
+  | innermost :: enclosing ->
+      innermost
+      :: List.filter
+           (fun (bindings : scope_bindings) ->
+             not
+               (bindings.class_block
+               && env.namespaces.class_bindings_limited_to_class_block))
+           enclosing
+
+(* Whether the bindings of a scope may bind [s] as a value. *)
+let may_bind_value (s : string) (bindings : scope_bindings) : bool =
+  bindings.binds_unknown_values || Common.SSet.mem s bindings.value_names
+
+(* Whether a use of [s] found in [ns] refers to a type: [ns] holds types
+   only, and neither a value [s] nor a wildcard import that may bind values,
+   of a scope that reaches the use, may hide the type, as a field that a
+   class inherits or a static import brings in does (JLS 6.4.2, C# 12.8.4). *)
+let refers_to_type (env : env) (ns : namespace_hash) (s : string) : bool =
+  env.marks_types_and_modules
+  && mem_namespace ns env.namespaces.type_namespaces
+  && not (List.exists (may_bind_value s) (reaching_scope_bindings env))
+
+(* Whether a use of [s], unresolved or resolved to a module, refers to the
+   module that an import binds: every binding of [s] in the scopes that reach
+   the use is an import of a module, as in [try: import simplejson as json]
+   followed by [except ImportError: import json], and no wildcard import may
+   bind [s]. *)
+let refers_to_module (env : env) (s : string) : bool =
+  env.marks_types_and_modules && env.namespaces.imports_bind_modules
+  &&
+  let reaching = reaching_scope_bindings env in
+  (not (List.exists (may_bind_value s) reaching))
+  &&
+  match
+    List.concat_map
+      (fun (bindings : scope_bindings) ->
+        Option.value (Common.SMap.find_opt s bindings.import_names) ~default:[])
+      reaching
+  with
+  | [] -> false
+  | imports -> List.for_all Fun.id imports
+
+let set_type_or_module (id_info : id_info) : unit =
+  id_info.id_flags := IdFlags.set_type_or_module !(id_info.id_flags)
+
+(* Whether [e] is the dotted name whose names, last first, are [rev_names],
+   and whose first name is not resolved: [p.q] for [[q; p]]. *)
+let rec is_unresolved_dotted_name (e : expr) (rev_names : string list) : bool
+    =
+  match (e.e, rev_names) with
+  | N (Id ((s, _), id_info)), [ name ] ->
+      String.equal s name && Option.is_none !(id_info.id_resolved)
+  | DotAccess (e1, _, FN (Id ((s, _), _))), name :: rev_names ->
+      String.equal s name && is_unresolved_dotted_name e1 rev_names
+  | _ -> false
+
 let lookup_scope_opt ?(class_attr = false) (id : ident) (env : env) :
     scope_info option =
   lookup_position_opt ~class_attr Expression id env
@@ -518,8 +658,8 @@ let lookup_scope_opt ?(class_attr = false) (id : ident) (env : env) :
  * scope as a typed global, a constructor parameter 'http: Ty' types the
  * field 'this.http' (see tests/rules/js_constructor_naming), and a typed
  * metavariable reads the type off the bare name. *)
-let type_field_from_scope env id id_info =
-  match lookup_scope_opt id env with
+let type_field_of_binding env (resolved : scope_info option) id_info =
+  match resolved with
   | Some { enttype = Some { t = TyFun _; _ }; _ }
   | Some { enttype = None; _ }
   | None ->
@@ -527,6 +667,9 @@ let type_field_from_scope env id id_info =
   | Some { enttype = Some ty; _ } ->
       if Option.is_none !(id_info.id_type) && not !(env.in_type) then
         id_info.id_type := Some ty
+
+let type_field_from_scope env id id_info =
+  type_field_of_binding env (lookup_scope_opt id env) id_info
 
 (* Decides whether an implicit assignment [x = e] rebinds an existing
  * variable (Some _) or declares a new one (None).
@@ -1064,11 +1207,12 @@ let with_type_parameters (env : env) (tparams : type_parameters option)
           f ())
   | _ -> f ()
 
-let function_definition_kind (env : env) (entity : entity)
+(* The kind of a function definition in a scope of kind [context]. *)
+let function_definition_kind (context : context) (entity : entity)
     (def : function_definition) : Lang_namespaces.definition_kind =
   if is_constructor entity then Constructor
   else
-    match (top_context env, fst def.fkind) with
+    match (context, fst def.fkind) with
     | InClass, _
     | _, Method ->
         Method
@@ -1108,7 +1252,7 @@ let declare_class_members env lang (c : class_definition) : unit =
                  FuncDef ({ frettype; _ } as def) )
              when env.function_namespace ->
                declare_func env lang
-                 (function_definition_kind env entity def)
+                 (function_definition_kind (top_context env) entity def)
                  id id_info frettype
            | DefStmt (entity, ClassDef def) ->
                declare_class_or_type env lang entity (class_definition_kind def)
@@ -1138,6 +1282,365 @@ let assign_implicitly_declares lang =
   || lang =*= Lang.Ruby
   || lang =*= Lang.Crystal
   || Lang.is_js lang
+
+(* The names an assignment to [e] binds: [x], and the names of [x, y]. *)
+let rec assigned_names (e : expr) : string list =
+  match e.e with
+  | N (Id ((s, _), _)) -> [ s ]
+  | Container (_, (_, elements, _)) -> List.concat_map assigned_names elements
+  | Call ({ e = IdSpecial (Spread, _); _ }, (_, [ Arg target ], _)) ->
+      assigned_names target
+  | _ -> []
+
+(* The names in an expression that stands for a pattern, as a Python [case]
+   pattern does: each of them may be a capture. A dotted name is a value
+   pattern and the class of a class pattern is a reference (PEP 634), so
+   neither binds a name. *)
+let pattern_expr_names (e : expr) : string list =
+  let names = ref [] in
+  let visitor =
+    object
+      inherit [_] AST_generic.iter_no_id_info as super
+
+      method! visit_expr () (e : expr) =
+        match e.e with
+        | N (Id ((s, _), _)) -> names := s :: !names
+        | DotAccess _ -> ()
+        | Call (_, args) -> super#visit_arguments () args
+        | _ -> super#visit_expr () e
+    end
+  in
+  visitor#visit_expr () e;
+  !names
+
+(* The bindings of the module that a function or any scope may make, read
+   from the whole file: the names that a [global] declaration refers to and
+   that the function or class block declaring it binds, which binds them in
+   the module; and the builtins called that may bind any name of the module
+   (see [Lang_namespaces.dynamic_binding_builtin]). A [nonlocal] declaration
+   refers to a binding of an enclosing function, never to one of the module
+   (Python Language Reference 7.13). The visitor carries the bindings of the
+   innermost function or class block, computed at its first [global]
+   declaration. *)
+let module_bindings_of_scopes (namespaces : namespaces)
+    ~(function_bindings : function_definition -> scope_bindings)
+    ~(class_bindings : class_definition -> scope_bindings) (prog : program) :
+    Common.SSet.t * Common.SSet.t =
+  let outer_names = ref Common.SSet.empty
+  and builtins = ref Common.SSet.empty in
+  let add_builtin (any : any) : unit =
+    Option.iter
+      (fun (builtin : string) -> builtins := Common.SSet.add builtin !builtins)
+      (namespaces.dynamic_binding_builtin any)
+  in
+  let visitor =
+    object
+      inherit [_] AST_generic.iter_no_id_info as super
+
+      method! visit_expr (block : scope_bindings Lazy.t option) (e : expr) =
+        add_builtin (E e);
+        super#visit_expr block e
+
+      method! visit_stmt (block : scope_bindings Lazy.t option) (s : stmt) =
+        add_builtin (S s);
+        super#visit_stmt block s
+
+      method! visit_function_definition (_ : scope_bindings Lazy.t option)
+          (def : function_definition) =
+        super#visit_function_definition
+          (Some (lazy (function_bindings def)))
+          def
+
+      method! visit_class_definition (_ : scope_bindings Lazy.t option)
+          (def : class_definition) =
+        super#visit_class_definition (Some (lazy (class_bindings def))) def
+
+      method! visit_definition (block : scope_bindings Lazy.t option)
+          ((entity, def) as x : definition) =
+        (match (entity.name, def, block) with
+        | EN (Id ((s, _), _)), UseOuterDecl tok, Some bindings
+          when String.equal (Tok.content_of_tok tok) "global" ->
+            let bindings = Lazy.force bindings in
+            if
+              Common.SSet.mem s bindings.value_names
+              || Common.SMap.mem s bindings.import_names
+            then outer_names := Common.SSet.add s !outer_names
+        | _ -> ());
+        super#visit_definition block x
+    end
+  in
+  visitor#visit_program None prog;
+  (!outer_names, !builtins)
+
+(* The fields of [scope_bindings], accumulated while a scope is visited. *)
+type scope_bindings_accumulator = {
+  values : Common.SSet.t ref;
+  imports : bool list Common.SMap.t ref;
+  wildcard : bool ref;
+  (* the kind of the scope: in the body of a function, resolution sees the
+     parameters at each of their uses, and the locals too where a local is
+     in scope from its binding only *)
+  context : context;
+  (* whether the bindings visited belong to the scope collected *)
+  records : bool;
+  (* whether the members of the classes nested in the scope are collected
+     with the scope *)
+  with_class_members : bool;
+}
+
+(* Collects the bindings of one scope. A nested function or class is a scope
+   of its own, collected when resolution enters it. Where the members of a
+   class are in scope beyond its class block, in its subclasses, which may be
+   anywhere in the file, the file collects the members of every class. *)
+class ['self] scope_bindings_visitor (namespaces : namespaces) =
+  object (self : 'self)
+    inherit [_] AST_generic.iter_no_id_info as super
+
+    (* a binding that resolution may not see at a use of its name *)
+    method private add_value (bindings : scope_bindings_accumulator)
+        (s : string) =
+      match bindings.context with
+      | InFunction when not namespaces.locals_in_scope_before_binding -> ()
+      | AtToplevel
+      | InClass
+      | InFunction ->
+          self#add_unresolved bindings s
+
+    (* a binding that resolution does not record, wherever it is *)
+    method private add_unresolved (bindings : scope_bindings_accumulator)
+        (s : string) =
+      if bindings.records then
+        bindings.values := Common.SSet.add s !(bindings.values)
+
+    method! visit_function_definition (bindings : scope_bindings_accumulator)
+        (def : function_definition) =
+      if bindings.with_class_members then
+        super#visit_function_definition
+          { bindings with context = InFunction; records = false }
+          def
+
+    method! visit_class_definition (bindings : scope_bindings_accumulator)
+        (def : class_definition) =
+      if bindings.with_class_members then
+        super#visit_class_definition
+          { bindings with context = InClass; records = true }
+          def
+
+    method private add_import (bindings : scope_bindings_accumulator)
+        (s : string) (binds_module : bool) =
+      if bindings.records then
+        bindings.imports :=
+          Common.SMap.update s
+            (fun (imports : bool list option) ->
+              Some (binds_module :: Option.value imports ~default:[]))
+            !(bindings.imports)
+
+    (* A function binds its name in the namespaces of its kind, which
+       expression lookup may not search, as Java's method namespace. *)
+    method! visit_definition (bindings : scope_bindings_accumulator)
+        ((entity, def) as x : definition) =
+      (match (entity.name, def) with
+      | EN (Id ((s, _), _)), (ClassDef _ | TypeDef _) ->
+          if namespaces.classes_bind_values then self#add_value bindings s
+      | EN (Id ((s, _), _)), FuncDef func ->
+          let searched = namespaces.searched_by Expression in
+          if
+            List.exists
+              (fun (ns : namespace_hash) ->
+                List.exists (mem_namespace ns) searched)
+              (namespaces.of_definition
+                 (function_definition_kind bindings.context entity func))
+          then self#add_value bindings s
+      (* a [global] or [nonlocal] declaration refers to a binding of another
+         scope *)
+      | _, UseOuterDecl _ -> ()
+      | EN (Id ((s, _), _)), _ -> self#add_value bindings s
+      | _ -> ());
+      super#visit_definition bindings x
+
+    method! visit_for_var_or_expr (bindings : scope_bindings_accumulator)
+        (init : for_var_or_expr) =
+      (match init with
+      | ForInitVar ({ name = EN (Id ((s, _), _)); _ }, _) ->
+          self#add_unresolved bindings s
+      | ForInitVar _
+      | ForInitExpr _ ->
+          ());
+      super#visit_for_var_or_expr bindings init
+
+    (* the parameter of a function is in scope in its whole body; one of a
+       class, as a C# primary constructor's, is in scope in the members *)
+    (* resolution binds no rest parameter, as Python's [*args] and
+       [**kwargs] *)
+    method! visit_parameter (bindings : scope_bindings_accumulator)
+        (param : parameter) =
+      (match param with
+      | ParamRest (_, { pname = Some (s, _); _ })
+      | ParamHashSplat (_, { pname = Some (s, _); _ }) ->
+          self#add_unresolved bindings s
+      | _ -> ());
+      super#visit_parameter bindings param
+
+    method! visit_parameter_classic (bindings : scope_bindings_accumulator)
+        (param : parameter_classic) =
+      (match bindings.context with
+      | InFunction -> ()
+      | AtToplevel
+      | InClass ->
+          Option.iter
+            (fun ((s, _) : ident) -> self#add_value bindings s)
+            param.pname);
+      super#visit_parameter_classic bindings param
+
+    method! visit_pattern (bindings : scope_bindings_accumulator)
+        (pat : pattern) =
+      (match pat with
+      | PatId ((s, _), _)
+      | PatAs (_, ((s, _), _)) ->
+          self#add_value bindings s
+      | OtherPat (("ExprToPattern", _), [ E e ]) ->
+          List.iter (self#add_value bindings) (pattern_expr_names e)
+      | _ -> ());
+      super#visit_pattern bindings pat
+
+    method! visit_expr (bindings : scope_bindings_accumulator) (e : expr) =
+      (match e.e with
+      | Assign (lhs, _, _)
+      | AssignOp (lhs, _, _) ->
+          List.iter (self#add_value bindings) (assigned_names lhs)
+      | _ -> ());
+      super#visit_expr bindings e
+
+    method! visit_directive (bindings : scope_bindings_accumulator)
+        (d : directive) =
+      (match d.d with
+      | ImportAs (_, DottedName ((s, _) :: _), None)
+      | ImportAs (_, DottedName _, Some ((s, _), _)) ->
+          self#add_import bindings s true
+      | ImportAs (_, FileName _, Some ((s, _), _)) ->
+          self#add_import bindings s false
+      | ImportFrom (_, _, imported_names) ->
+          List.iter
+            (fun (((name, _) : ident), (alias : alias option)) ->
+              let s =
+                match alias with
+                | Some ((alias_name, _), _) -> alias_name
+                | None -> name
+              in
+              self#add_import bindings s false)
+            imported_names
+      | ImportAll _ when namespaces.imports_bind_values || is_static_directive d
+        ->
+          if bindings.records then bindings.wildcard := true
+      | _ -> ());
+      super#visit_directive bindings d
+
+    method private bindings_of (context : context)
+        ~(with_class_members : bool)
+        (visit : scope_bindings_accumulator -> unit) : scope_bindings =
+      let bindings =
+        {
+          values = ref Common.SSet.empty;
+          imports = ref Common.SMap.empty;
+          wildcard = ref false;
+          context;
+          records = true;
+          with_class_members;
+        }
+      in
+      visit bindings;
+      {
+        value_names = !(bindings.values);
+        import_names = !(bindings.imports);
+        binds_unknown_values = !(bindings.wildcard);
+        class_block =
+          (match context with
+          | InClass -> true
+          | AtToplevel
+          | InFunction ->
+              false);
+      }
+
+    (* A builtin that binds names of the module at run time is the builtin
+       only where the module does not bind its name. *)
+    method program_bindings (prog : program) : scope_bindings =
+      let outer_names, builtins =
+        module_bindings_of_scopes namespaces
+          ~function_bindings:self#function_bindings
+          ~class_bindings:self#class_bindings prog
+      in
+      let file =
+        self#bindings_of AtToplevel
+          ~with_class_members:
+            (not namespaces.class_bindings_limited_to_class_block)
+          (fun (bindings : scope_bindings_accumulator) ->
+            self#visit_program bindings prog;
+            Common.SSet.iter (self#add_unresolved bindings) outer_names)
+      in
+      let dynamic_binding =
+        Common.SSet.exists
+          (fun (builtin : string) ->
+            not
+              (Common.SSet.mem builtin file.value_names
+              || Common.SMap.mem builtin file.import_names))
+          builtins
+      in
+      { file with
+        binds_unknown_values = file.binds_unknown_values || dynamic_binding }
+
+    method function_bindings (def : function_definition) : scope_bindings =
+      self#bindings_of InFunction ~with_class_members:false
+        (fun (bindings : scope_bindings_accumulator) ->
+          super#visit_function_definition bindings def)
+
+    method class_bindings (def : class_definition) : scope_bindings =
+      self#bindings_of InClass ~with_class_members:false
+        (fun (bindings : scope_bindings_accumulator) ->
+          super#visit_class_definition bindings def)
+  end
+
+(* The bindings of the file, read only where a name may be marked as a type
+   or a module. *)
+let file_bindings_of_program ~(mark_types_and_modules : bool)
+    (namespaces : namespaces) (prog : program) : scope_bindings option =
+  if
+    mark_types_and_modules
+    && (namespaces.expressions_refer_to_types || namespaces.imports_bind_modules)
+  then Some ((new scope_bindings_visitor namespaces)#program_bindings prog)
+  else None
+
+(* Runs [visit] in a nested scope, with the bindings of the scope where a use
+   may be marked. *)
+let with_scope_bindings (env : env) (bindings : unit -> scope_bindings)
+    (visit : unit -> unit) : unit =
+  if env.marks_types_and_modules then
+    Common.save_excursion_unsafe env.scope_bindings
+      (bindings () :: !(env.scope_bindings))
+      visit
+  else visit ()
+
+(* Runs [visit] in a class with the attributes [attrs]. The other parts of a
+   partial class may be declared in other files (C# 15.2.7), so their
+   members, unknown here, are bindings of the class. *)
+let with_partial_class_bindings (env : env) (attrs : attribute list)
+    (visit : unit -> unit) : unit =
+  if
+    List.exists
+      (function
+        | KeywordAttr (PartialDeclaration, _) -> true
+        | _ -> false)
+      attrs
+  then
+    with_scope_bindings env
+      (fun () ->
+        {
+          value_names = Common.SSet.empty;
+          import_names = Common.SMap.empty;
+          binds_unknown_values = true;
+          class_block = true;
+        })
+      visit
+  else visit ()
 
 (*****************************************************************************)
 (* Entry point *)
@@ -1209,6 +1712,10 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
             !(env.hidden_blocks)
       in
       Common.save_excursion_unsafe env.hidden_blocks hidden_blocks (fun () ->
+      with_scope_bindings env
+        (fun () ->
+          (new scope_bindings_visitor env.namespaces)#function_bindings x)
+        (fun () ->
       with_new_context InFunction env (fun () ->
           with_new_function_scope (parameter_scope env new_params) env.names
             (fun () ->
@@ -1229,7 +1736,7 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
                * without the new_params (this would also prevent cycle if
                * a parameter name is the same than type name used in ptype
                * (see tests/naming/python/shadow_name_type.py) *)
-              super#visit_function_definition venv x)))
+              super#visit_function_definition venv x))))
 
     method! visit_definition venv x =
       match x with
@@ -1257,7 +1764,8 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
                       in
                       declare_type_parameters env entity.tparams;
                       self#visit_defining_entity venv entity;
-                      self#visit_class_definition venv c)));
+                      with_partial_class_bindings env attrs (fun () ->
+                          self#visit_class_definition venv c))));
           resolve_constructors env entity c
       (* `const x = require('y');` (or var, or let)
        *
@@ -1417,7 +1925,7 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
            * import came later, breaking
            *   semgrep-rules/python/django/security/audit/raw-query.py.
            * But do we need a special scope for imported functions? *)
-          let kind = function_definition_kind env entity def in
+          let kind = function_definition_kind (top_context env) entity def in
           (if env.function_namespace then
              declare_func env lang kind id id_info frettype
            else if is_resolvable_name_ctx env lang then
@@ -1450,7 +1958,7 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
         ->
           self#visit_entity_name venv name;
           self#visit_in_type_parameter_scope venv
-            (function_definition_kind env entity def)
+            (function_definition_kind (top_context env) entity def)
             entity
             (fun entity ->
               self#visit_attributes_and_type_parameters venv entity.attrs
@@ -1458,7 +1966,7 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
               self#visit_definition_kind venv definition)
       | entity, (FuncDef def as definition) ->
           self#visit_in_type_parameter_scope venv
-            (function_definition_kind env entity def)
+            (function_definition_kind (top_context env) entity def)
             entity
             (fun entity -> super#visit_definition venv (entity, definition))
       | { name = EN (Id (id, id_info)); _ }, UseOuterDecl tok ->
@@ -1522,14 +2030,7 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
     (* sgrep: the import aliases *)
     method! visit_directive venv x =
       let import : Lang_namespaces.definition_kind =
-        if
-          List.exists
-            (function
-              | KeywordAttr (Static, _) -> true
-              | _ -> false)
-            x.d_attrs
-        then Static_import
-        else Import
+        if is_static_directive x then Static_import else Import
       in
       (match x.d with
       | ImportFrom (_, DottedName xs, imported_names) ->
@@ -1820,13 +2321,26 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
             && is_resolvable_name_ctx env lang
           in
           let resolved =
-            if implicit_declaration then lookup_for_implicit_assign_opt id env
-            else lookup_scope_opt id env
+            if implicit_declaration then
+              lookup_for_implicit_assign_opt id env
+              |> Option.map (fun (res : scope_info) -> (variables env, res))
+            else
+              lookup_position_in_namespace_opt ~class_attr:false Expression id
+                env
           in
           (match resolved with
-          | Some resolved ->
+          | Some (ns, resolved) ->
               (* name resolution *)
-              set_resolved env id_info resolved
+              set_resolved env id_info resolved;
+              let s, _ = id in
+              if
+                (not !(env.in_lvalue))
+                && (refers_to_type env ns s
+                   ||
+                   match resolved.entname with
+                   | ImportedModule _, _ -> refers_to_module env s
+                   | _ -> false)
+              then set_type_or_module id_info
           | None ->
               if implicit_declaration then
                 (* first use of a variable can be a VarDef in some languages *)
@@ -1838,7 +2352,8 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
                  * currently tagged
                  *)
                 let s, tok = id in
-                if is_implicit_param s then ()
+                if refers_to_module env s then set_type_or_module id_info
+                else if is_implicit_param s then ()
                 else
                   error tok (spf "could not find '%s' in environment" s));
           recurse := false
@@ -1871,7 +2386,28 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
            * on the bare name; the project index resolves a method bare name
            * by receiver type. *)
           (match fname with
-           | FN (Id (id, id_info)) -> type_field_from_scope env id id_info
+           | FN (Id (id, id_info)) -> (
+               let found =
+                 lookup_position_in_namespace_opt ~class_attr:false Expression
+                   id env
+               in
+               type_field_of_binding env (Option.map snd found) id_info;
+               (* A qualified name [p.q.C] whose first name is not in scope
+                  and that equals the canonical name of an imported type
+                  [C] refers to that type. [C] is looked up as an expression,
+                  so that a static import of a member [C], which binds a
+                  variable first, is not taken for a type. *)
+               match found with
+               | Some (ns, { entname = ImportedEntity canonical, _; _ })
+                 when env.namespaces.expressions_refer_to_types
+                      && refers_to_type env ns (fst id) -> (
+                   match List.rev canonical with
+                   | last :: rev_qualifier
+                     when String.equal last (fst id)
+                          && is_unresolved_dotted_name e1 rev_qualifier ->
+                       set_type_or_module id_info
+                   | _ -> ())
+               | _ -> ())
            | FN (IdQualified _)
            | FDynamic _ ->
                self#visit_field_name venv fname);
@@ -1963,8 +2499,14 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
               super#visit_type_ venv x)
 
     method! visit_class_definition venv x =
+      let visit_body (def : class_definition) =
+        with_scope_bindings env
+          (fun () ->
+            (new scope_bindings_visitor env.namespaces)#class_bindings def)
+          (fun () -> super#visit_class_definition venv def)
+      in
       match x.ckind with
-      | Interface, _ -> super#visit_class_definition venv x
+      | Interface, _ -> visit_body x
       | (Class | Trait | Object), _ ->
           x.cextends
           |> List.iter (fun ((parent, args) : class_parent) ->
@@ -1978,7 +2520,7 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
                            |> Option.iter (set_resolved env id_info));
                      Option.iter (self#visit_arguments venv) args
                  | _ -> self#visit_class_parent venv (parent, args));
-          super#visit_class_definition venv { x with cextends = [] }
+          visit_body { x with cextends = [] }
 
     (* TODO: support other types of statements that create block scopes. *)
     method! visit_stmt venv x =
@@ -2030,7 +2572,8 @@ let namespaces_of_lang (lang : Lang.t) : (module Lang_namespaces.NAMESPACES) =
       (module Namespaces_python)
   | _ -> (module Lang_namespaces.Single_without_type_bindings)
 
-let resolve (lang : Lang.t) (prog : program) : unit =
+let resolve ~(mark_types_and_modules : bool) (lang : Lang.t) (prog : program) :
+    unit =
   (* The real file of the program, read off its first real token; used to
      stamp every resolved-name sid with its genuine source path. *)
   let file =
@@ -2038,7 +2581,11 @@ let resolve (lang : Lang.t) (prog : program) : unit =
     | Some (loc, _) -> Fpath.to_string (Fpath.normalize loc.Tok.pos.file)
     | None -> ""
   in
-  let env = default_env (namespaces_of (namespaces_of_lang lang)) lang file in
+  let namespaces = namespaces_of (namespaces_of_lang lang) in
+  let env =
+    default_env namespaces lang file
+      (file_bindings_of_program ~mark_types_and_modules namespaces prog)
+  in
 
   (* coupling: we do similar things in Constant_propagation.ml so if you
    * add a feature here, you might want to add a similar thing over there too.

@@ -20,7 +20,7 @@ let tests parse_program parse_pattern =
           try
             let ast = parse_program file in
             let lang = Lang.lang_of_filename_exn file in
-            Naming_AST.resolve lang ast;
+            Naming_AST.resolve ~mark_types_and_modules:true lang ast;
 
             let v =
               object (_self : 'self)
@@ -47,7 +47,7 @@ let tests parse_program parse_pattern =
           try
             let ast = parse_program file in
             let lang = Lang.lang_of_filename_exn file in
-            Naming_AST.resolve lang ast;
+            Naming_AST.resolve ~mark_types_and_modules:true lang ast;
 
             let v =
               object (_self : 'self)
@@ -95,7 +95,7 @@ let tests parse_program parse_pattern =
           try
             let ast = parse_program file in
             let lang = Lang.lang_of_filename_exn file in
-            Naming_AST.resolve lang ast;
+            Naming_AST.resolve ~mark_types_and_modules:true lang ast;
 
             let v =
               object (_self : 'self)
@@ -135,7 +135,7 @@ let tests parse_program parse_pattern =
           try
             let ast = parse_program file in
             let lang = Lang.lang_of_filename_exn file in
-            Naming_AST.resolve lang ast;
+            Naming_AST.resolve ~mark_types_and_modules:true lang ast;
 
             let v =
               object (_self : 'self)
@@ -196,7 +196,7 @@ let tests parse_program parse_pattern =
           try
             let ast = parse_program file in
             let lang = Lang.lang_of_filename_exn file in
-            Naming_AST.resolve lang ast;
+            Naming_AST.resolve ~mark_types_and_modules:true lang ast;
 
             let v =
               object (_self : 'self)
@@ -223,7 +223,7 @@ let tests parse_program parse_pattern =
           try
             let ast = parse_program file in
             let lang = Lang.lang_of_filename_exn file in
-            Naming_AST.resolve lang ast;
+            Naming_AST.resolve ~mark_types_and_modules:true lang ast;
 
             let v =
               object (_self : 'self)
@@ -270,7 +270,7 @@ let tests parse_program parse_pattern =
           try
             let ast = parse_program file in
             let lang = Lang.lang_of_filename_exn file in
-            Naming_AST.resolve lang ast;
+            Naming_AST.resolve ~mark_types_and_modules:true lang ast;
 
             let v =
               object (_self : 'self)

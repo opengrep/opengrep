@@ -324,14 +324,15 @@ let targets_of_config (config : Core_scan_config.t) :
 (* Parsing *)
 (*****************************************************************************)
 
-let parse_and_resolve_name (lang : Lang.t) (fpath : Fpath.t) :
+let parse_and_resolve_name ~(mark_types_and_modules : bool) (lang : Lang.t)
+    (fpath : Fpath.t) :
     AST_generic.program * Tok.location list =
   let { Parsing_result2.ast; skipped_tokens; _ } =
     Logs_.with_debug_trace ~__FUNCTION__ (fun () ->
         Logs.debug (fun m ->
             m "Parsing (and naming) %s (with lang %s)" !!fpath
               (Lang.to_string lang));
-        Parse_target.parse_and_resolve_name lang fpath)
+        Parse_target.parse_and_resolve_name ~mark_types_and_modules lang fpath)
   in
   (ast, skipped_tokens)
 
@@ -748,7 +749,23 @@ let mk_target_handler (caps : < Cap.time_limit >) (config : Core_scan_config.t)
 
       (* TODO: can we skip all of this if there are no applicable
          rules? In particular, can we skip print_cli_progress? *)
-      let xtarget = Xtarget.resolve parse_and_resolve_name target in
+      (* the marks of types and modules are read by the taint engine only *)
+      let mark_types_and_modules =
+        List.exists
+          (fun (rule : Rule.t) ->
+            match rule.mode with
+            | `Taint _
+            | `Steps _ ->
+                true
+            | `Search _
+            | `Extract _
+            | `SCA _ ->
+                false)
+          rules
+      in
+      let xtarget =
+        Xtarget.resolve (parse_and_resolve_name ~mark_types_and_modules) target
+      in
       let match_hook _ = () in
       let xconf =
         {

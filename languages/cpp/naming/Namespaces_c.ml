@@ -42,6 +42,12 @@ let class_rebinds_import = Lang_namespaces.Every_scope
 (* a tag is in scope just after its appearance in its declaration (C11
    6.2.1), as in [struct node { struct node *next; }] *)
 let class_in_scope_in_its_definition = true
+(* C has no method call *)
+let type_namespaces : t list = []
+let imports_bind_modules = false
+let locals_in_scope_before_binding = false
+let class_bindings_limited_to_class_block = false
+let dynamic_binding_builtin (_ : AST_generic.any) : string option = None
 let attribute_in_type_parameter_scope (_ : Lang_namespaces.definition_kind)
     (_ : AST_generic.attribute) : bool =
   true

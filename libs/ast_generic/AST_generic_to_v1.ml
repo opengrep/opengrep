@@ -721,6 +721,7 @@ and map_keyword_attribute = function
   | Rethrows -> Left `Rethrows
   | Lazy -> Left `Lazy
   | KeywordOnly -> Right "keyword_only"
+  | PartialDeclaration -> Right "partial"
   | RecordClass -> Left `RecordClass
   | AnnotationClass -> Left `AnnotationClass
   | EnumClass -> Left `EnumClass

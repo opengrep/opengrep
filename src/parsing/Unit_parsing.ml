@@ -46,7 +46,7 @@ let missing_tokens_tests_for_lang files lang =
          Testo.create ~tags:(Test_tags.tags_of_lang lang)
            (Filename.basename file) (fun () ->
              let { Parsing_result2.errors; tolerated_errors; _ } =
-               Parse_target.parse_and_resolve_name lang (Fpath.v file)
+               Parse_target.parse_and_resolve_name ~mark_types_and_modules:true lang (Fpath.v file)
              in
              (match errors with
              | [] -> ()
@@ -70,7 +70,7 @@ let partial_parsing_tests_for_lang files lang =
                 "tree-sitter parsing error is expected: skipped tokens or \
                  missing tokens") (Filename.basename file) (fun () ->
              let { Parsing_result2.errors; tolerated_errors; _ } =
-               Parse_target.parse_and_resolve_name lang (Fpath.v file)
+               Parse_target.parse_and_resolve_name ~mark_types_and_modules:true lang (Fpath.v file)
              in
              let all_errors = errors @ tolerated_errors in
              match all_errors with

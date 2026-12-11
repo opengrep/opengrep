@@ -28,6 +28,13 @@ type collection_model_kind =
       methods : string list;
       arity : int;
     }
+  (* The receiver and one argument taint the return value: the argument is
+     the default value that a read returns when the key is absent. *)
+  | ThisAndArgTaintReturn of {
+      methods : string list;
+      arity : int;
+      taint_arg_index : int;
+    }
 
 type construction_form =
   | Bare_call
@@ -78,7 +85,12 @@ let python = {
     ArgTaintsThis { methods = ["extend"; "update"]; arity = 1; taint_arg_index = 0; returns_this = false };
     ThisTaintsReturn { methods = ["pop"]; arity = 0 };
     ThisTaintsReturn { methods = ["get"; "pop"; "setdefault"]; arity = 1 };
+    (* A read with a default takes the second model, which also returns the
+       default's taint; the first applies where the class of the receiver
+       is known and is not one of [dictionary_classes] (see
+       Dataflow_tainting.try_builtin_fallback_on_receiver). *)
     ThisTaintsReturn { methods = ["get"; "pop"; "setdefault"]; arity = 2 };
+    ThisAndArgTaintReturn { methods = ["get"; "pop"; "setdefault"]; arity = 2; taint_arg_index = 1 };
     ThisTaintsReturn { methods = ["copy"; "keys"; "values"; "items"]; arity = 0 };
   ];
   constructor_names = ["__init__"];
@@ -635,6 +647,41 @@ let union_type_constructors (lang : Lang.t) : string list list =
   | Lang.Python2
   | Lang.Python3 ->
       [ [ "typing"; "Optional" ]; [ "typing"; "Union" ] ]
+  | _ -> []
+
+(* The classes of the mappings whose read with a default, as [get(k, d)],
+   returns the default when the key is absent: the [dict] subclasses and the
+   [Mapping] classes of the standard library, by canonical name. *)
+let dictionary_classes (lang : Lang.t) : string list list =
+  match lang with
+  | Lang.Python
+  | Lang.Python2
+  | Lang.Python3 ->
+      [
+        [ "dict" ];
+        [ "typing"; "Dict" ];
+        [ "typing"; "DefaultDict" ];
+        [ "typing"; "OrderedDict" ];
+        [ "typing"; "Counter" ];
+        [ "typing"; "ChainMap" ];
+        [ "typing"; "Mapping" ];
+        [ "typing"; "MutableMapping" ];
+        [ "collections"; "defaultdict" ];
+        [ "collections"; "OrderedDict" ];
+        [ "collections"; "Counter" ];
+        [ "collections"; "ChainMap" ];
+        [ "collections"; "UserDict" ];
+        [ "collections"; "Mapping" ];
+        [ "collections"; "MutableMapping" ];
+        [ "collections"; "abc"; "Mapping" ];
+        [ "collections"; "abc"; "MutableMapping" ];
+        [ "UserDict"; "UserDict" ];
+        [ "UserDict"; "IterableUserDict" ];
+        [ "types"; "MappingProxyType" ];
+        [ "weakref"; "WeakKeyDictionary" ];
+        [ "weakref"; "WeakValueDictionary" ];
+        [ "shelve"; "Shelf" ];
+      ]
   | _ -> []
 
 (* Whether a named argument binds a parameter: in PHP the argument 'ids: $v'

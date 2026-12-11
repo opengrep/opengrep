@@ -1326,11 +1326,21 @@ type signature_database = {
   signatures : SignatureSet.t FunctionMap.t;
 }
 
+(* The kind of a builtin model. A receiver read is a method whose result is
+   the receiver's taint, as the collection read [list.get(i)]; a receiver
+   read with a default also returns one argument, as [d.get(k, default)].
+   Any other model is a [Builtin_other]: a function, a method that takes a
+   function, a method that writes its receiver. *)
+type builtin_kind =
+  | Builtin_other
+  | Builtin_receiver_read
+  | Builtin_receiver_read_with_default
+[@@deriving ord, show]
+
 (** Separate database for builtin function signatures.
     This is for builtin stdlib functions that aren't in the call graph. *)
 module BuiltinMap = Map.Make(struct
-  type t = string
-  let compare = String.compare
+  type t = builtin_kind * string [@@deriving ord]
 end)
 
 type builtin_signature_database = SignatureSet.t BuiltinMap.t
@@ -1338,9 +1348,10 @@ type builtin_signature_database = SignatureSet.t BuiltinMap.t
 let empty_builtin_signature_database () : builtin_signature_database =
   BuiltinMap.empty
 
-let add_builtin_signature (db : builtin_signature_database) (func_name : string)
-    (signature : extended_sig) : builtin_signature_database =
-  BuiltinMap.update func_name
+let add_builtin_signature (db : builtin_signature_database)
+    (kind : builtin_kind) (func_name : string) (signature : extended_sig) :
+    builtin_signature_database =
+  BuiltinMap.update (kind, func_name)
     (fun existing_sigs ->
       match existing_sigs with
       | Some sigs -> Some (SignatureSet.add signature sigs)
@@ -1382,8 +1393,9 @@ let find_by_arity (sigs : SignatureSet.t) (arity : int) : Signature.t option =
       |> Option.map (fun (x : extended_sig) -> x.sig_)
 
 let lookup_builtin_signature (db : builtin_signature_database)
-    (func_name : string) (arity : int) : Signature.t option =
-  match BuiltinMap.find_opt func_name db with
+    (kind : builtin_kind) (func_name : string) (arity : int) :
+    Signature.t option =
+  match BuiltinMap.find_opt (kind, func_name) db with
   | Some sigs when not (SignatureSet.is_empty sigs) ->
     (* NOTE: We do not use [find_by_arity sigs arity] because for built-ins we require an exact
        arity match. *)

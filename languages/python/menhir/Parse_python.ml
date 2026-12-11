@@ -45,12 +45,15 @@ let error_msg_tok tok = Parsing_helpers.error_message_info (TH.info_of_tok tok)
 (* Lexing only *)
 (*****************************************************************************)
 
-let python2_strings (parsing_mode : parsing_mode) : bool =
+let is_python2 (parsing_mode : parsing_mode) : bool =
   match parsing_mode with
   | Python2 -> true
   | Python3
   | Python ->
       false
+
+let python2_strings (parsing_mode : parsing_mode) : bool =
+  is_python2 parsing_mode
 
 let tokens ~(python2_strings : bool) (parsing_mode : parsing_mode)
     (input_source : Parsing_helpers.input_source) =
@@ -111,7 +114,9 @@ let rec parse_with ~(python2_strings : bool) (parsing_mode : parsing_mode)
   let toks =
     tokens ~python2_strings parsing_mode (Parsing_helpers.file !!filename)
   in
-  let toks = Parsing_hacks_python.fix_tokens toks in
+  let toks =
+    Parsing_hacks_python.fix_tokens ~python2:(is_python2 parsing_mode) toks
+  in
 
   let tr, lexer, lexbuf_fake =
     Parsing_helpers.mk_lexer_for_yacc toks TH.is_comment
@@ -210,7 +215,9 @@ let any_of_string ?(parsing_mode = Python) s =
           ~python2_strings:(python2_strings parsing_mode)
           parsing_mode (Parsing_helpers.Str s)
       in
-      let toks = Parsing_hacks_python.fix_tokens toks in
+      let toks =
+        Parsing_hacks_python.fix_tokens ~python2:(is_python2 parsing_mode) toks
+      in
       let _tr, lexer, lexbuf_fake =
         Parsing_helpers.mk_lexer_for_yacc toks TH.is_comment
       in
