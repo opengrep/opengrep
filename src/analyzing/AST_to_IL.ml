@@ -547,8 +547,8 @@ let key_expr_of_pattern (key_pat : G.pattern) : G.expr option =
   | G.OtherPat (("ExprToPattern", _), [ G.E e ]) -> Some e
   | _ -> None
 
-(* A named type as the operand of a type test ([Is], [NotIs]): the last
-   segment of its name, as a string literal. *)
+(* The operand of a type test ([Is], [NotIs]) whose type is a name: the last
+   segment of the name, as a string literal. *)
 let type_name_lit (tok : Tok.t) (name : G.name) : exp =
   let s =
     match name with
@@ -3363,8 +3363,9 @@ and arguments env xs : stmts * exp argument list =
   let args = List.map snd results in
   (ss, args)
 
-(* The operands of a type test, a named type written as [pm_lower_type]
-   writes it, so the two forms of the same test give the same condition. *)
+(* The operands of a type test, a type that is a name written as
+   [pm_lower_type] writes it, so the two forms of the same test give the same
+   condition. *)
 and type_test_arguments env (xs : G.argument list) : stmts * exp argument list =
   match xs with
   | [ value; G.ArgType { t = G.TyN name; _ } ] ->
@@ -3431,8 +3432,9 @@ and record env ((_tok, origfields, _) as record_def) : stmts * exp =
               | ___else___ -> todo (G.E e_gen)
             in
             (ss, Some (Field (field_name, field_def)))
-        (* A field named by an expression (Jsonnet [[e]: v], an HCL key that
-           is not a name, a Rust tuple field [0: v]) is the entry of that key. *)
+        (* A field whose key is an expression (Jsonnet [[e]: v], an HCL key
+           that is not a name, a Rust tuple field [0: v]) is the entry of that
+           key. *)
         | G.F
             {
               s =
