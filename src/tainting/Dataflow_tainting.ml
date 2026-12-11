@@ -889,14 +889,12 @@ let try_builtin_fallback (env : env) (kind : Shape_and_sig.builtin_kind)
 let is_type_or_module (name : IL.name) : bool =
   IdFlags.is_type_or_module !(name.id_info.id_flags)
 
-(* The class a declared type refers to, when the type is a class written as
-   a name or a dotted name, without type arguments. *)
-let class_of_type (ty : G.type_) : string option =
+(* The class a type refers to, when the type is a class written as a name or
+   a dotted name, without type arguments. *)
+let class_of_type (ty : G.type_) : G.expr option =
   match ty.t with
-  | G.TyN (G.Id ((cls, _), _))
-  | G.TyN (G.IdQualified { name_last = (cls, _), _; _ })
-  | G.TyExpr
-      { e = G.N (G.Id ((cls, _), _)) | G.DotAccess (_, _, G.FN (G.Id ((cls, _), _))); _ } ->
+  | G.TyN name -> Some (G.e (G.N name))
+  | G.TyExpr ({ e = G.N (G.Id _) | G.DotAccess (_, _, G.FN (G.Id _)); _ } as cls) ->
       Some cls
   | _ -> None
 
@@ -907,9 +905,11 @@ let class_of_type (ty : G.type_) : string option =
    takes no receiver read. The other models apply to every receiver, as the
    write [Registry.add(x)]. A receiver read with a default also gives the
    taint of the default, under every option, as the write [xs.append(x)]
-   gives the taint of its argument; it applies to a receiver whose declared
-   class is a dictionary class of the language, or is not known, so that
-   [cfg.get(section, option)] on a [ConfigParser] takes the receiver read. *)
+   gives the taint of its argument; it applies to a receiver whose class, its
+   instance type or else its declared type, has the canonical name of a
+   dictionary class of the language, or is not known, so that
+   [cfg.get(section, option)] on a [ConfigParser] takes the receiver read. A
+   class of the file has no canonical name. *)
 let try_builtin_fallback_on_receiver (env : env) (receiver : IL.name option)
     (func_name : string) (arity : int)
     (result : Shape_and_sig.Signature.t option) :
@@ -926,12 +926,18 @@ let try_builtin_fallback_on_receiver (env : env) (receiver : IL.name option)
       let dictionary_receiver =
         match
           Option.bind receiver (fun (name : IL.name) ->
-              Option.bind !(name.id_info.id_type) class_of_type)
+              Option.bind
+                (Ty_bare_name.instance_or_declared_type name.id_info)
+                class_of_type)
         with
         | None -> true
-        | Some cls ->
-            List.exists (String.equal cls)
-              (Lang_config.dictionary_classes env.taint_inst.lang)
+        | Some cls -> (
+            match Ty_bare_name.canonical_name_of_expr cls with
+            | Some (canonical : string list) ->
+                List.exists
+                  (List.equal String.equal canonical)
+                  (Lang_config.dictionary_classes env.taint_inst.lang)
+            | None -> false)
       in
       let receiver_read =
         if on_type_or_module && propagate_through_functions env then None

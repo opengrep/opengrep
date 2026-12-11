@@ -18,21 +18,69 @@ let locals_in_scope_before_binding = true
    blocks of its methods (Python Language Reference 4.2.2) *)
 let class_bindings_limited_to_class_block = true
 
-(* [exec] runs code in the module's namespace, [globals()] returns the
-   module's namespace as a dictionary, and [sys.modules[__name__]] is the
-   module object (Python Library Reference, Built-in Functions) *)
-let dynamic_binding_builtin (e : AST_generic.expr) : string option =
-  let is_globals_call (e : AST_generic.expr) : bool =
-    match e.e with
-    | Call ({ e = N (Id (("globals", _), _)); _ }, (_, [], _)) -> true
-    | _ -> false
-  in
+(* the methods of [dict] that modify the dictionary (Python Library
+   Reference, Mapping Types) *)
+let dictionary_modifying_methods : string list =
+  [
+    "update";
+    "setdefault";
+    "pop";
+    "popitem";
+    "clear";
+    "__setitem__";
+    "__delitem__";
+    "__ior__";
+  ]
+
+let is_globals_call (e : AST_generic.expr) : bool =
   match e.e with
-  | Call ({ e = N (Id (("exec", _), _)); _ }, _) -> Some "exec"
-  | Assign ({ e = ArrayAccess (target, _); _ }, _, _)
-  | AssignOp ({ e = ArrayAccess (target, _); _ }, _, _)
-  | Call ({ e = DotAccess (target, _, _); _ }, _)
-    when is_globals_call target ->
+  | Call ({ e = N (Id (("globals", _), _)); _ }, (_, [], _)) -> true
+  | _ -> false
+
+let is_globals_item (e : AST_generic.expr) : bool =
+  match e.e with
+  | ArrayAccess (target, _) -> is_globals_call target
+  | _ -> false
+
+(* a dictionary display or a call of [dict] creates a dictionary *)
+let is_new_dictionary (e : AST_generic.expr) : bool =
+  match e.e with
+  | Container (Dict, _)
+  | Comprehension (Dict, _)
+  | Call ({ e = N (Id (("dict", _), _)); _ }, _) ->
+      true
+  | _ -> false
+
+(* the [globals] argument of [exec(source, globals, locals)] *)
+let exec_globals_argument (args : AST_generic.argument list) :
+    AST_generic.expr option =
+  match args with
+  | _ :: Arg globals :: _ -> Some globals
+  | _ ->
+      List.find_map
+        (fun (arg : AST_generic.argument) ->
+          match arg with
+          | ArgKwd (("globals", _), globals) -> Some globals
+          | _ -> None)
+        args
+
+(* [exec] runs code in the module's namespace unless its [globals] argument
+   is another dictionary, [globals()] returns the module's namespace as a
+   dictionary, and [sys.modules[__name__]] is the module object (Python
+   Library Reference, Built-in Functions) *)
+let dynamic_binding_builtin_of_expr (e : AST_generic.expr) : string option =
+  match e.e with
+  | Call ({ e = N (Id (("exec", _), _)); _ }, (_, args, _))
+    when not (Option.exists is_new_dictionary (exec_globals_argument args)) ->
+      Some "exec"
+  | Assign (target, _, _)
+  | AssignOp (target, _, _)
+    when is_globals_item target ->
+      Some "globals"
+  | Call ({ e = DotAccess (target, _, FN (Id ((method_name, _), _))); _ }, _)
+    when is_globals_call target
+         && List.exists (String.equal method_name) dictionary_modifying_methods
+    ->
       Some "globals"
   | Call
       ( { e = N (Id (("setattr", _), _)); _ },
@@ -55,6 +103,19 @@ let dynamic_binding_builtin (e : AST_generic.expr) : string option =
           :: _,
           _ ) ) ->
       Some "setattr"
+  | _ -> None
+
+let dynamic_binding_builtin (any : AST_generic.any) : string option =
+  match any with
+  | E e -> dynamic_binding_builtin_of_expr e
+  | S { s = OtherStmt (OS_Delete, deleted); _ }
+    when List.exists
+           (fun (deleted : AST_generic.any) ->
+             match deleted with
+             | E e -> is_globals_item e
+             | _ -> false)
+           deleted ->
+      Some "globals"
   | _ -> None
 
 (* decorators are evaluated outside the annotation scope that holds the type

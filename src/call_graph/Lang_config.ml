@@ -86,8 +86,8 @@ let python = {
     ThisTaintsReturn { methods = ["pop"]; arity = 0 };
     ThisTaintsReturn { methods = ["get"; "pop"; "setdefault"]; arity = 1 };
     (* A read with a default takes the second model, which also returns the
-       default's taint; the first applies where the declared class of the
-       receiver is not one of [dictionary_classes] (see
+       default's taint; the first applies where the class of the receiver
+       is known and is not one of [dictionary_classes] (see
        Dataflow_tainting.try_builtin_fallback_on_receiver). *)
     ThisTaintsReturn { methods = ["get"; "pop"; "setdefault"]; arity = 2 };
     ThisAndArgTaintReturn { methods = ["get"; "pop"; "setdefault"]; arity = 2; taint_arg_index = 1 };
@@ -651,28 +651,36 @@ let union_type_constructors (lang : Lang.t) : string list list =
 
 (* The classes of the mappings whose read with a default, as [get(k, d)],
    returns the default when the key is absent: the [dict] subclasses and the
-   [Mapping] classes of the standard library, under the names they are
-   written with. *)
-let dictionary_classes (lang : Lang.t) : string list =
+   [Mapping] classes of the standard library, by canonical name. *)
+let dictionary_classes (lang : Lang.t) : string list list =
   match lang with
   | Lang.Python
   | Lang.Python2
   | Lang.Python3 ->
       [
-        "dict";
-        "Dict";
-        "defaultdict";
-        "DefaultDict";
-        "OrderedDict";
-        "Counter";
-        "ChainMap";
-        "UserDict";
-        "Mapping";
-        "MutableMapping";
-        "MappingProxyType";
-        "WeakKeyDictionary";
-        "WeakValueDictionary";
-        "Shelf";
+        [ "dict" ];
+        [ "typing"; "Dict" ];
+        [ "typing"; "DefaultDict" ];
+        [ "typing"; "OrderedDict" ];
+        [ "typing"; "Counter" ];
+        [ "typing"; "ChainMap" ];
+        [ "typing"; "Mapping" ];
+        [ "typing"; "MutableMapping" ];
+        [ "collections"; "defaultdict" ];
+        [ "collections"; "OrderedDict" ];
+        [ "collections"; "Counter" ];
+        [ "collections"; "ChainMap" ];
+        [ "collections"; "UserDict" ];
+        [ "collections"; "Mapping" ];
+        [ "collections"; "MutableMapping" ];
+        [ "collections"; "abc"; "Mapping" ];
+        [ "collections"; "abc"; "MutableMapping" ];
+        [ "UserDict"; "UserDict" ];
+        [ "UserDict"; "IterableUserDict" ];
+        [ "types"; "MappingProxyType" ];
+        [ "weakref"; "WeakKeyDictionary" ];
+        [ "weakref"; "WeakValueDictionary" ];
+        [ "shelve"; "Shelf" ];
       ]
   | _ -> []
 

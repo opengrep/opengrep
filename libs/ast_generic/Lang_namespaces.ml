@@ -87,11 +87,11 @@ module type NAMESPACES = sig
      C# 7.7.1). *)
   val class_bindings_limited_to_class_block : bool
 
-  (* The builtin function through which an expression may bind any name of
-     the module, as Python's [exec(s)], [globals()[k] = v] and
-     [setattr(sys.modules[__name__], k, v)]; it is that builtin only where
-     the file does not bind its name. *)
-  val dynamic_binding_builtin : AST_generic.expr -> string option
+  (* The builtin function through which an expression or a statement may bind
+     any name of the module, as Python's [exec(s)], [globals()[k] = v],
+     [del globals()[k]] and [setattr(sys.modules[__name__], k, v)]; it is
+     that builtin only where the file does not bind its name. *)
+  val dynamic_binding_builtin : AST_generic.any -> string option
 
   (* Whether an attribute of a definition of the given kind (an annotation, a
      decorator, or a clause that the generic AST carries as an attribute) is
@@ -114,7 +114,7 @@ module Single : NAMESPACES = struct
   let imports_bind_modules = false
   let locals_in_scope_before_binding = false
   let class_bindings_limited_to_class_block = false
-  let dynamic_binding_builtin (_ : AST_generic.expr) : string option = None
+  let dynamic_binding_builtin (_ : AST_generic.any) : string option = None
   let attribute_in_type_parameter_scope (_ : definition_kind)
       (_ : AST_generic.attribute) : bool =
     true

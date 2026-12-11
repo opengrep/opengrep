@@ -277,10 +277,11 @@ let lookup (ns : namespace_hash) (s : string) (xxs : scope list) :
     scope_info option =
   lookup_group ~class_attr:false [ ns ] s xxs |> Option.map snd
 
-(* for Python, PHP *)
+(* for Python, PHP: the bindings of the file, whose imports and functions are
+   in the imported scope *)
 let lookup_global_scope (ns : namespace_hash) ((s, _) : ident)
     (scopes : scopes) : scope_info option =
-  lookup ns s [ !(scopes.global) ]
+  lookup ns s [ !(scopes.global); !(scopes.imported) ]
 
 (* for Python, PHP *)
 let lookup_nonlocal_scope (ns : namespace_hash) (id : ident) (scopes : scopes)
@@ -336,7 +337,7 @@ type namespaces = {
   imports_bind_modules : bool;
   locals_in_scope_before_binding : bool;
   class_bindings_limited_to_class_block : bool;
-  dynamic_binding_builtin : expr -> string option;
+  dynamic_binding_builtin : any -> string option;
   (* whether an expression can refer to a name in a type namespace *)
   expressions_refer_to_types : bool;
   (* whether a class, and an import, binds its name as a value, in the
@@ -1313,34 +1314,62 @@ let pattern_expr_names (e : expr) : string list =
   !names
 
 (* The bindings of the module that a function or any scope may make, read
-   from the whole file: the names that a [global] or [nonlocal] declaration
-   refers to, which an assignment in the function binds in an enclosing scope,
-   taken here for the file; and the builtins called that may bind any name of
-   the module (see [Lang_namespaces.dynamic_binding_builtin]). *)
-let module_bindings_of_scopes (namespaces : namespaces) (prog : program) :
+   from the whole file: the names that a [global] declaration refers to and
+   that the function or class block declaring it binds, which binds them in
+   the module; and the builtins called that may bind any name of the module
+   (see [Lang_namespaces.dynamic_binding_builtin]). A [nonlocal] declaration
+   refers to a binding of an enclosing function, never to one of the module
+   (Python Language Reference 7.13). The visitor carries the bindings of the
+   innermost function or class block, computed at its first [global]
+   declaration. *)
+let module_bindings_of_scopes (namespaces : namespaces)
+    ~(function_bindings : function_definition -> scope_bindings)
+    ~(class_bindings : class_definition -> scope_bindings) (prog : program) :
     Common.SSet.t * Common.SSet.t =
   let outer_names = ref Common.SSet.empty
   and builtins = ref Common.SSet.empty in
+  let add_builtin (any : any) : unit =
+    Option.iter
+      (fun (builtin : string) -> builtins := Common.SSet.add builtin !builtins)
+      (namespaces.dynamic_binding_builtin any)
+  in
   let visitor =
     object
       inherit [_] AST_generic.iter_no_id_info as super
 
-      method! visit_expr () (e : expr) =
-        Option.iter
-          (fun (builtin : string) ->
-            builtins := Common.SSet.add builtin !builtins)
-          (namespaces.dynamic_binding_builtin e);
-        super#visit_expr () e
+      method! visit_expr (block : scope_bindings Lazy.t option) (e : expr) =
+        add_builtin (E e);
+        super#visit_expr block e
 
-      method! visit_definition () ((entity, def) as x : definition) =
-        (match (entity.name, def) with
-        | EN (Id ((s, _), _)), UseOuterDecl _ ->
-            outer_names := Common.SSet.add s !outer_names
+      method! visit_stmt (block : scope_bindings Lazy.t option) (s : stmt) =
+        add_builtin (S s);
+        super#visit_stmt block s
+
+      method! visit_function_definition (_ : scope_bindings Lazy.t option)
+          (def : function_definition) =
+        super#visit_function_definition
+          (Some (lazy (function_bindings def)))
+          def
+
+      method! visit_class_definition (_ : scope_bindings Lazy.t option)
+          (def : class_definition) =
+        super#visit_class_definition (Some (lazy (class_bindings def))) def
+
+      method! visit_definition (block : scope_bindings Lazy.t option)
+          ((entity, def) as x : definition) =
+        (match (entity.name, def, block) with
+        | EN (Id ((s, _), _)), UseOuterDecl tok, Some bindings
+          when String.equal (Tok.content_of_tok tok) "global" ->
+            let bindings = Lazy.force bindings in
+            if
+              Common.SSet.mem s bindings.value_names
+              || Common.SMap.mem s bindings.import_names
+            then outer_names := Common.SSet.add s !outer_names
         | _ -> ());
-        super#visit_definition () x
+        super#visit_definition block x
     end
   in
-  visitor#visit_program () prog;
+  visitor#visit_program None prog;
   (!outer_names, !builtins)
 
 (* The fields of [scope_bindings], accumulated while a scope is visited. *)
@@ -1422,6 +1451,9 @@ class ['self] scope_bindings_visitor (namespaces : namespaces) =
               (namespaces.of_definition
                  (function_definition_kind bindings.context entity func))
           then self#add_value bindings s
+      (* a [global] or [nonlocal] declaration refers to a binding of another
+         scope *)
+      | _, UseOuterDecl _ -> ()
       | EN (Id ((s, _), _)), _ -> self#add_value bindings s
       | _ -> ());
       super#visit_definition bindings x
@@ -1532,7 +1564,11 @@ class ['self] scope_bindings_visitor (namespaces : namespaces) =
     (* A builtin that binds names of the module at run time is the builtin
        only where the module does not bind its name. *)
     method program_bindings (prog : program) : scope_bindings =
-      let outer_names, builtins = module_bindings_of_scopes namespaces prog in
+      let outer_names, builtins =
+        module_bindings_of_scopes namespaces
+          ~function_bindings:self#function_bindings
+          ~class_bindings:self#class_bindings prog
+      in
       let file =
         self#bindings_of AtToplevel
           ~with_class_members:
