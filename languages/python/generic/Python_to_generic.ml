@@ -912,8 +912,8 @@ and case env = function
       G.Case (x, to_pattern cp)
 
 (* The pattern of a [case]: a mapping is a map pattern ([H.map_pattern]),
- * [p1 | p2] matches if either does; the other forms are converted as
- * expressions are. *)
+ * [p1 | p2] matches if either does, [C(...)] is a constructor pattern; the
+ * other forms are converted as expressions are. *)
 and case_pattern env (e : expr) : G.pattern =
   match e with
   | BinOp (p1, (BitOr, _), p2) ->
@@ -928,7 +928,34 @@ and case_pattern env (e : expr) : G.pattern =
       G.PatAs (case_pattern env p, (name env id, G.empty_id_info ()))
   (* a group pattern [(p)] matches what [p] matches *)
   | ParenExpr (_, p, _) -> case_pattern env p
+  (* a class pattern [C(p, k=q)] *)
+  | Call (callee, (_, args, _)) -> (
+      match (H.name_of_dot_access (expr env callee), class_subpatterns env args)
+      with
+      | Some name, Some subpatterns -> G.PatConstructor (name, subpatterns)
+      | Some _, None
+      | None, _ ->
+          H.expr_to_pattern (expr env e))
   | _ -> H.expr_to_pattern (expr env e)
+
+(* The subpatterns of a class pattern: [p] is matched by position, and [k=q]
+ * matches [q] against the attribute [k]. The name [k] selects an attribute
+ * and binds nothing, so the key is a literal, which the IL lowers to a field
+ * offset. *)
+and class_subpatterns env (args : argument list) : G.pattern list option =
+  List.fold_right
+    (fun (arg : argument) (subpatterns : G.pattern list option) ->
+      match (arg, subpatterns) with
+      | Arg p, Some subpatterns -> Some (case_pattern env p :: subpatterns)
+      | ArgKwd (k, q), Some subpatterns ->
+          Some
+            (G.PatKeyVal
+               (G.PatLiteral (G.String (fb (name env k))), case_pattern env q)
+            :: subpatterns)
+      | (ArgStar _ | ArgPow _ | ArgComp _), _
+      | (Arg _ | ArgKwd _), None ->
+          None)
+    args (Some [])
 
 and case_mapping_entry env (entry : dictorset_elt) : G.pattern =
   match entry with
