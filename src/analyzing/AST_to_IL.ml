@@ -1901,14 +1901,21 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
           | _ -> impossible (G.E g_expr))
       | _ -> (
           (* All other operators *)
-          let ss_args, args =
+          let is_type_test =
             match op with
             | G.Is
             | G.NotIs ->
-                type_test_arguments env (Tok.unbracket args)
-            | _ -> arguments env (Tok.unbracket args)
+                true
+            | _ -> false
           in
-          if not void then (ss_args, mk_e (Operator ((op, tok), args)) eorig)
+          let ss_args, args =
+            if is_type_test then type_test_arguments env (Tok.unbracket args)
+            else arguments env (Tok.unbracket args)
+          in
+          (* A type test has no side effect, also where its result is not
+           * used. *)
+          if (not void) || is_type_test then
+            (ss_args, mk_e (Operator ((op, tok), args)) eorig)
           else
             (* The operation's result is not being used, so it may have side-effects.
              * We then assume this is just syntax sugar for a method call. E.g. in
