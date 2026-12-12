@@ -1,0 +1,6 @@
+﻿&α field: !tag.α foo
+alias: *α
+entries:
+  # MATCH:
+  - note: "value &é"
+  - note: "value &%j"
