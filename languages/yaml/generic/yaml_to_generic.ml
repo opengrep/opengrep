@@ -59,8 +59,9 @@ type env = {
      Essentially, a string using "|" or ">".
   *)
   text : string;
-  (* function *)
-  bytepos_to_pos : (int -> int * int) option;
+  bytepos_to_pos : int -> int * int;
+  input : string;
+  mutable cursor : int * int;
   (* From yaml.mli: "[parser] tracks the state of generating {!Event.t}
    * values" *)
   parser : S.parser;
@@ -101,65 +102,41 @@ let _pos_str
   Printf.sprintf "index: %d line: %d col %d -> index: %d line: %d col %d"
     s_index (s_line + 1) s_column e_index (e_line + 1) e_column
 
-let tok (index, line, column) str env =
-  let pos = Pos.make env.file ~line:(line + 1) ~column index in
+let tok (index : int) (str : string) (env : env) =
+  let line, column = env.bytepos_to_pos index in
+  let pos = Pos.make env.file ~line ~column index in
   Tok.OriginTok { str; pos }
 
-let mk_tok ?(style : Y.scalar_style = `Plain)
-    {
-      E.start_mark = { M.index; M.line; M.column };
-      E.end_mark = { M.index = e_index; _ };
-      _;
-    } str env =
-  let index, line, column, str =
-    match style with
-    (* This is for strings that use `|`, `>` and strip markers `+`, `-`
-     *)
-    | `Literal
-    | `Folded ->
-        let s = String.sub env.text (index + 1) (e_index - index - 1) in
-        let l = String.length s in
-        if String.starts_with "+" s then
-          (index + 2, line, column + 2, String.sub s 1 (l - 1))
-        else if String.starts_with "-" s then
-          (index + 2, line, column + 2, String.sub s 1 (l - 1))
-        else (index + 1, line, column + 1, s)
-    (* This is for strings that use quotes.
-     *)
-    | `Double_quoted
-    | `Single_quoted ->
-        (index, line, column, String.sub env.text index (e_index - index))
-    | `Plain
-    | `Any ->
-        (index, line, column, str)
+let mk_tok ?(style : Y.scalar_style = `Plain) (pos : E.pos) (str : string)
+    (env : env) =
+  let index = pos.start_mark.index in
+  let source (start : int) =
+    tok start (String.sub env.text start (pos.end_mark.index - start)) env
   in
-  (* their tokens are 0 indexed for line and column, AST_generic's are 1
-   * indexed for line, 0 for column *)
-  tok (index, line, column) str env
+  match style with
+  | `Literal
+  | `Folded ->
+      (* Skip the | or > indicator and any chomping indicator. *)
+      let next = index + 1 in
+      if
+        next < String.length env.text
+        && (Char.equal env.text.[next] '+' || Char.equal env.text.[next] '-')
+      then source (next + 1)
+      else source next
+  | `Double_quoted
+  | `Single_quoted ->
+      source index
+  | `Plain
+  | `Any ->
+      tok index str env
 
-let mk_bracket
-    ( {
-        E.start_mark =
-          { M.index = s_index; M.line = s_line; M.column = s_column };
-        _;
-      },
-      {
-        E.end_mark = { M.index = e_index; M.line = e_line; M.column = e_column };
-        _;
-      } ) v env =
-  (* The end index needs to be adjusted by one because the token is off *)
-  let e_index' = e_index - 1 in
-  let e_line, e_column =
-    match env.bytepos_to_pos with
-    | None -> (e_line, e_column)
-    | Some f ->
-        let e_line, e_column = f e_index' in
-        (* e_line - 1 because tok expects e_line 0-indexed *)
-        (e_line - 1, e_column)
-  in
-  ( tok (s_index, s_line, s_column) "(" env,
-    v,
-    tok (e_index', e_line, e_column) ")" env )
+let mk_bracket ((start_pos, end_pos) : E.pos * E.pos) (v : G.expr list)
+    (env : env) =
+  (* libyaml reports an exclusive end for a mapping or sequence. The
+     generic AST expects the closing token at the last included byte. *)
+  let first = start_pos.start_mark.index in
+  let last = end_pos.end_mark.index - 1 in
+  (tok first "(" env, v, tok last ")" env)
 
 let mk_id str pos env = G.Id ((str, mk_tok pos "" env), G.empty_id_info ())
 let fb = Tok.unsafe_fake_bracket
@@ -197,7 +174,37 @@ let check_expanded_size ~(max_expansion_ratio : int)
              max_expansion_ratio max_expansion_difference,
            Tok.tok_of_loc (Tok.first_loc_of_file env.file) ))
 
-let do_parse env =
+(* libyaml consumes an initial BOM without advancing its character index. *)
+let first_byte (input : string) =
+  if String.length input > 0 then
+    let first = String.get_utf_8_uchar input 0 in
+    if Uchar.equal (Uchar.utf_decode_uchar first) Uchar.bom then
+      Uchar.utf_decode_length first
+    else 0
+  else 0
+
+(* Translate marks as libyaml emits them, before the parser reuses earlier
+   events to close containers. This avoids a table of offsets proportional
+   to the input size. Only the index is used to locate tokens. *)
+let byte_mark (env : env) (mark : M.t) =
+  let rec advance (character : int) (byte : int) =
+    if character >= mark.index || byte >= String.length env.input then byte
+    else
+      let width =
+        if Char.code env.input.[byte] < 128 then 1
+        else Uchar.utf_decode_length (String.get_utf_8_uchar env.input byte)
+      in
+      advance (character + 1) (byte + width)
+  in
+  let character, byte = env.cursor in
+  let index =
+    if character <= mark.index then advance character byte
+    else advance 0 (first_byte env.input)
+  in
+  env.cursor <- (mark.index, index);
+  if Int.equal index mark.index then mark else { mark with index }
+
+let do_parse (env : env) =
   match S.do_parse env.parser with
   (* like get_res, but with better error location *)
   | Result.Error (`Msg str) ->
@@ -212,6 +219,9 @@ let do_parse env =
       in
       raise (Parsing_error.Other_error (prefix ^ str, tok))
   | Result.Ok (ev, pos) ->
+      let start_mark = byte_mark env pos.start_mark in
+      let end_mark = byte_mark env pos.end_mark in
+      let pos = { E.start_mark; end_mark } in
       env.last_event <- Some (ev, pos);
       (ev, pos)
 
@@ -667,90 +677,154 @@ let preprocess_yaml str =
   in
   String.concat "\n" (process_lines lines [] [])
 
-let mask_unicode str =
-  (* The YAML parser returns the charpos as the number of unicode (not 8-bit)
-     characters. However, the bytepos_to_pos function expects the bytepos
-     to be the number of 8-bit characters. This difference causes incorrect
-     line/col to be assigned to the end tokens of mappings after unicode
-     characters. *)
-  (* Note that the YAML parser does return a correct line and col, which we
-     use everywhere else. However, it gives an exclusive end when returning
-     the token that ends a mapping/sequence/other bracket, whereas Semgrep
-     expects an inclusive end. To adjust this, we currently need the bytepos *)
-  let char_range = 128 in
-  let control_char_start_range = 32 in
-  let control_char_end_range = 1 in
-  let available_range =
-    char_range - (control_char_end_range + control_char_start_range)
+(* libyaml rejects malformed UTF-8 and C1 controls, and treats NEL, LS and
+   PS as line breaks even in comments. Keep the old one-byte substitution
+   only for these inputs. Rule files still go to libyaml unchanged. *)
+let needs_mask (dec : Uchar.utf_decode) =
+  let code = Uchar.to_int (Uchar.utf_decode_uchar dec) in
+  (not (Uchar.utf_decode_is_valid dec))
+  || (code >= 0x80 && code <= 0x9f)
+  || Int.equal code 0x2028 || Int.equal code 0x2029 || Int.equal code 0xfffe
+  || Int.equal code 0xffff
+
+let mask_byte (c : char) = Char.chr ((Char.code c mod 95) + 32)
+
+let parser_input (str : string) =
+  if String.for_all (fun (c : char) -> Char.code c < 128) str then str
+  else
+    let mask (copy : bytes Lazy.t) (i : int) (dec : Uchar.utf_decode) =
+      if needs_mask dec then
+        for j = i to i + Uchar.utf_decode_length dec - 1 do
+          Bytes.set (Lazy.force copy) j (mask_byte str.[j])
+        done;
+      copy
+    in
+    let copy = Utf8.fold mask (lazy (Bytes.of_string str)) str in
+    if Lazy.is_val copy then Bytes.unsafe_to_string (Lazy.force copy) else str
+
+(* For identifiers libyaml rejects, locate node properties in an ASCII
+   copy with one character per byte. Only mask those properties in the
+   retry, since the same text inside a scalar must retain its value. *)
+let mask_properties (input : string) =
+  let bom = first_byte input in
+  let ascii =
+    String.mapi
+      (fun (i : int) (c : char) ->
+        if i < bom || Char.code c < 128 then c else 'x')
+      input
   in
-  String.of_seq
-    (Seq.map
-       (fun c ->
-         let code = Char.code c in
-         if code < char_range then c
-         else Char.chr ((code mod available_range) + control_char_start_range))
-       (String.to_seq str))
+  (* A scalar event includes its optional tag and anchor, separated by
+     whitespace and possibly comments, before the scalar itself. *)
+  let properties =
+    Re.(
+      compile
+        (seq [ start; Perl.re {|(?:[!&]\S*(?:\s+(?:#[^\r\n]*)?)*){1,2}|} ]))
+  in
+  let copy = Bytes.of_string input in
+  let rec loop (parser : S.parser) =
+    match S.do_parse parser with
+    | Error _ -> input
+    | Ok (E.Stream_end, _) -> Bytes.unsafe_to_string copy
+    | Ok (event, pos) ->
+        let first = bom + pos.start_mark.index in
+        let last = bom + pos.end_mark.index in
+        let stop =
+          match event with
+          | E.Document_start _
+          | E.Sequence_start _
+          | E.Mapping_start _
+          | E.Alias _ ->
+              last
+          | E.Scalar { anchor = Some _; _ }
+          | E.Scalar { tag = Some _; _ } -> (
+              match
+                Re.exec_opt ~pos:first ~len:(last - first) properties ascii
+              with
+              | None -> first
+              | Some group -> Re.Group.stop group 0)
+          | _ -> first
+        in
+        for i = first to stop - 1 do
+          if Char.code input.[i] >= 128 then
+            Bytes.set copy i (mask_byte input.[i])
+        done;
+        loop parser
+  in
+  match S.parser ascii with
+  | Ok parser -> loop parser
+  | Error _ -> input
 
 (*****************************************************************************)
 (* Entry points *)
 (*****************************************************************************)
 
-let parse_yaml_file ~(input_kind : yaml_input_kind)
-    ~(max_expansion_ratio : int) ~(max_expansion_difference : int)
-    (file : Fpath.t) str : G.program =
-  (* we do not preprocess the yaml here; ellipsis should be transformed
-   * only in the pattern *)
-  let bytepos_to_pos =
-    Some (Pos.full_converters_large file).bytepos_to_linecol_fun
+let parse_yaml ~(input_kind : yaml_input_kind) ~(max_expansion_ratio : int)
+    ~(max_expansion_difference : int) (file : Fpath.t) (text : string) =
+  if String.starts_with "\xff\xfe" text || String.starts_with "\xfe\xff" text
+  then
+    get_res file
+      (Error (`Msg "UTF-16 YAML is unsupported. Save the file as UTF-8."));
+  let input =
+    match input_kind with
+    | Rule_file -> text
+    | Target_file
+    | Pattern ->
+        parser_input text
   in
-  let parser = get_res file (S.parser str) in
-  let env =
-    {
-      file;
-      text = str;
-      bytepos_to_pos;
-      parser;
-      anchors = Hashtbl.create 1;
-      last_event = None;
-      input_kind;
-      unexpanded_size = 0;
-      expanded_size = 0;
-    }
+  let bytepos_to_pos = (Pos.full_converters_str text).bytepos_to_linecol_fun in
+  let read (input : string) =
+    let parser = get_res file (S.parser input) in
+    let env =
+      {
+        file;
+        text;
+        bytepos_to_pos;
+        input;
+        cursor = (0, first_byte input);
+        parser;
+        anchors = Hashtbl.create 1;
+        last_event = None;
+        input_kind;
+        unexpanded_size = 0;
+        expanded_size = 0;
+      }
+    in
+    (parse env, env)
   in
-  let xs = parse env in
+  let xs, env =
+    match read input with
+    | result -> result
+    | exception (Parsing_error.Other_error _ as exn) -> (
+        match input_kind with
+        | Rule_file -> raise exn
+        | Target_file
+        | Pattern ->
+            if not (String.exists (fun (c : char) -> Char.code c >= 128) input)
+            then raise exn;
+            let masked = mask_properties input in
+            if String.equal input masked then raise exn else read masked)
+  in
   check_expanded_size ~max_expansion_ratio ~max_expansion_difference env;
-  List_.map G.exprstmt xs
+  xs
 
 let rule_file ~(max_expansion_ratio : int) ~(max_expansion_difference : int)
     (file : Fpath.t) : G.program =
-  parse_yaml_file ~input_kind:Rule_file ~max_expansion_ratio
+  parse_yaml ~input_kind:Rule_file ~max_expansion_ratio
     ~max_expansion_difference file (UFile.read_file file)
+  |> List_.map G.exprstmt
 
 (* The entry points for yaml-language parsing *)
 
-let any ~(max_expansion_ratio : int) ~(max_expansion_difference : int) str =
+let any ~(max_expansion_ratio : int) ~(max_expansion_difference : int)
+    (str : string) =
   let file = Fpath.v "<pattern_file>" in
-  let str = preprocess_yaml (mask_unicode str) in
-  let parser = get_res file (S.parser str) in
-  let env =
-    {
-      file;
-      text = str;
-      bytepos_to_pos = None;
-      parser;
-      anchors = Hashtbl.create 1;
-      last_event = None;
-      input_kind = Pattern;
-      unexpanded_size = 0;
-      expanded_size = 0;
-    }
-  in
-  let xs = parse env in
-  check_expanded_size ~max_expansion_ratio ~max_expansion_difference env;
-  make_pattern_expr xs
+  parse_yaml ~input_kind:Pattern ~max_expansion_ratio ~max_expansion_difference
+    file (preprocess_yaml str)
+  |> make_pattern_expr
 
 let program ~(max_expansion_ratio : int) ~(max_expansion_difference : int)
     (file : Fpath.t) =
-  let str = mask_unicode (UFile.read_file file) in
-  parse_yaml_file ~input_kind:Target_file ~max_expansion_ratio
-    ~max_expansion_difference file str
+  (* Ellipses are transformed only in patterns. *)
+  parse_yaml ~input_kind:Target_file ~max_expansion_ratio
+    ~max_expansion_difference file (UFile.read_file file)
+  |> List_.map G.exprstmt

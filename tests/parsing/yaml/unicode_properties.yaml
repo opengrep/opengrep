@@ -1,0 +1,6 @@
+%TAG !t! tag:e,1:α
+---
+bare: ! &α foo
+comment: !custom # comment between node properties
+  &β foo
+verbatim: !<tag:e,1:a> &γ foo

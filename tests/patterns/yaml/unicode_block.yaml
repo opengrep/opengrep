@@ -1,0 +1,8 @@
+entries:
+  # MATCH:
+  - token: |-
+      ś😀
+  - token: |-
+      śX
+  # MATCH:
+  - token: "\u015b\U0001f600"
