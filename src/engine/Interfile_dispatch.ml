@@ -1033,15 +1033,6 @@ let function_findings (sigs : rule_signatures) (fid : Function_id.t)
            nothing. *)
         if Option.is_none (file_of_fid fid) then []
         else
-          (* The re-extraction against [converged_db] is NOT redundant:
-             [check_fundef_with_cfg] depends on the immediately preceding
-             extraction against a db that already holds this function's own
-             converged signature (and its lambda/nested sub-signatures).
-             Checking against [converged_db] without re-extracting collapses
-             some sink ranges onto the taint origin, and skipping the
-             phase-1 summary for no-successor nodes loses source-variant
-             findings.  Both were observed on gitlab; don't optimise this
-             away without an A/B on a large corpus. *)
           let _db, findings =
             extract_and_check_function rs fid info ~detect_findings:true
               sigs.converged_db

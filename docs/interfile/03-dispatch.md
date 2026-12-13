@@ -207,10 +207,9 @@ which runs in two phases:
   (`run`, bounded by `max_iter` with an `on_max_iter` escape that keeps
   the current database rather than looping on a pathological rule).
 - **Phase 2 — emit findings.**  A single pass over `rs.topo_order`
-  against the converged database.  Each function is re-extracted
-  against the converged database before checking; the re-extraction
-  is deliberate — dropping it silently loses findings on large
-  corpora, so it must not be optimised away without an A/B run.
+  against the converged database.  Each function is checked against
+  its converged entry; a signature is extracted only for a function
+  that has no entry.
   Every function's callees already carry their final signatures, so
   order no longer matters and the database is not threaded through
   this pass.
