@@ -1,0 +1,10 @@
+--- begin input files ---
+eqeq-basic.yaml
+targets/nested_paths/.semgrepignore
+targets/nested_paths/app/src/d.js
+targets/nested_paths/src/a.js
+targets/nested_paths/src/lib/b.js
+targets/nested_paths/src/util/c.js
+targets/nested_paths/top.js
+--- end input files ---
+{"version":"<MASKED>","results":[{"check_id":"eqeq-bad","path":"targets/nested_paths/top.js","start":{"line":1,"col":1,"offset":0},"end":{"line":1,"col":7,"offset":6},"extra":{"metavars":{"$X":{"start":{"line":1,"col":1,"offset":0},"end":{"line":1,"col":2,"offset":1},"abstract_content":"e"}},"message":"useless comparison","metadata":{},"severity":"ERROR","fingerprint":"68914195c45ab1086426f265a8826ea197d1752210f1068b67b6800f3ee826d15b65e828bdcf8c3a8ca02f2f7811b859b112f4ecb0317999e1cbb4d373dc5230_0","lines":"e == e","is_ignored":false,"validation_state":"NO_VALIDATOR","engine_kind":"Opengrep"}}],"errors":[],"paths":{"scanned":["targets/nested_paths/top.js"]},"interfile_languages_used":[],"skipped_rules":[]}

@@ -592,6 +592,36 @@ let tests (caps : < Scan_subcommand.caps >) =
                     ];
                 ]
               ~extra_args:[ "targets/nested_paths" ]));
+      t "ignore file that is a symbolic link" ~checked_output:(Testo.stdout ())
+        ~normalize:normalise
+        (with_one_ignore_file_warning ~reason:"not a regular file"
+           (run_scan caps ~root ~git:false ~format_args:[ "--json" ]
+              ~rule:"rules/eqeq-basic.yaml" ~targets:[]
+              ~extra_files:
+                [
+                  F.dir "targets"
+                    [
+                      target_dir_with "nested_paths"
+                        [
+                          F.File ("patterns", "src/\n");
+                          F.Symlink (".semgrepignore", "patterns");
+                        ];
+                    ];
+                ]
+              ~extra_args:[ "targets/nested_paths" ]));
+      t "ignore file that is a regular file" ~checked_output:(Testo.stdout ())
+        ~normalize:normalise
+        (run_scan caps ~root ~git:false ~format_args:[ "--json" ]
+           ~rule:"rules/eqeq-basic.yaml" ~targets:[]
+           ~extra_files:
+             [
+               F.dir "targets"
+                 [
+                   target_dir_with "nested_paths"
+                     [ F.File (".semgrepignore", "src/\n") ];
+                 ];
+             ]
+           ~extra_args:[ "targets/nested_paths" ]);
       t "ignore file without read permission" ?skipped:unless_root
         ~checked_output:(Testo.stdout ())
         ~normalize:normalise
