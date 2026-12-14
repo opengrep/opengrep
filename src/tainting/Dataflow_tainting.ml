@@ -25,6 +25,7 @@ module PM = Core_match
 module R = Rule
 module LV = IL_helpers
 module T = Taint
+module Guard_map = Map.Make (Effect_guard)
 module Lval_env = Taint_lval_env
 module Taints = T.Taint_set
 module TM = Taint_spec_match
@@ -742,8 +743,8 @@ let effects_of_tainted_return env taints shape return_tok : Effect.t list =
   let has_ctrl = not (Taints.is_empty control_taints) in
   if (not relevant_data) && not has_ctrl then []
   else
-    (* Emit one [ToReturn] per [(taint, guard)] bundle so that disjunctive
-     * provenance survives instantiation: each bundle's [guard] becomes the
+    (* Emit one [ToReturn] per bundle guard so that disjunctive provenance
+     * survives instantiation: the [guard] of the bundles becomes the
      * effect's own [guards] field, which [Sig_inst.classify_guards]
      * evaluates per effect at the caller. *)
     let data_returns =
@@ -763,18 +764,27 @@ let effects_of_tainted_return env taints shape return_tok : Effect.t list =
             };
         ]
       else
-        Taints.elements taints
-        |> List_.map (fun (b : T.guarded_taint) ->
-               let single =
-                 Taints.add (T.lift_taint b.taint) Taints.empty
-               in
+        (* Bundles with the same guard share one [ToReturn]: the shape is
+           then stored, and instantiated at each caller, once per guard
+           rather than once per taint. *)
+        Taints.fold
+          (fun (b : T.guarded_taint) (acc : Taints.t Guard_map.t) ->
+            Guard_map.update b.guard
+              (fun (prev : Taints.t option) ->
+                Some
+                  (Taints.add (T.lift_taint b.taint)
+                     (Option.value prev ~default:Taints.empty)))
+              acc)
+          taints Guard_map.empty
+        |> Guard_map.bindings
+        |> List_.map (fun ((guard : Effect_guard.t), (data_taints : Taints.t)) ->
                Effect.ToReturn
                  {
-                   data_taints = single;
+                   data_taints;
                    data_shape = shape;
                    control_taints = Taints.empty;
                    return_tok;
-                   guards = b.guard;
+                   guards = guard;
                  })
     in
     let ctrl_return =
@@ -2423,8 +2433,8 @@ let check_function_call env fun_exp args
                     * bundle. The bundles travel with the value through the
                     * outer's storage; at outer's later emission sites
                     * ([effects_of_tainted_return], [record_effects],
-                    * [effects_from_arg_updates_at_exit]) one effect emerges
-                    * per bundle, each carrying its own guard. Fan-in of
+                    * [effects_from_arg_updates_at_exit]) every effect carries
+                    * the guard of the bundles it holds. Fan-in of
                     * disjoint inner branches is preserved as separate
                     * bundles in [Taint_set] and fused via [compose_or] at
                     * joins — the smart-constructor complement rule then

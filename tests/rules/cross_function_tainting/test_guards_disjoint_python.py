@@ -6,7 +6,7 @@
 # Each branch's [source()] call produces a distinct taint identity, so
 # at the call-effect handler the per-taint storage keeps them as
 # separate bundles each carrying its own guard. The forwarder's
-# emission then surfaces one [ToReturn] per bundle, and
+# emission then surfaces one [ToReturn] per bundle guard, and
 # [Sig_inst.classify_guards] evaluates each independently at the
 # caller — when any path's guard holds, that path's effect fires.
 
