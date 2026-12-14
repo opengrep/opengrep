@@ -358,13 +358,8 @@ let check_destination_in_targets (targets : Scanning_root.t list)
            then
              let dir = Scanning_root.directory root in
              let inside =
-               match
-                 Fpath.relativize
-                   ~root:(absolute dir.as_written)
-                   (absolute dest_path)
-               with
-               | Some rel -> not (Fpath.is_parent_dir ~prefix:true rel)
-               | None -> false
+               Fpath.is_rooted ~root:(absolute dir.as_written)
+                 (absolute dest_path)
              in
              if inside then
                (* not normalised: a '..' after a symbolic link goes to the
@@ -375,8 +370,8 @@ let check_destination_in_targets (targets : Scanning_root.t list)
                       (Fpath.parent (Fpath.append cwd dest_path)))
                with
                | Ok path
-                 when Fpath.is_prefix
-                        (Fpath.to_dir_path dir.canonical)
+                 when Fpath.is_rooted
+                        ~root:(Fpath.to_dir_path dir.canonical)
                         (Fpath.to_dir_path (Rpath.to_fpath path)) ->
                    ()
                | Ok _
