@@ -275,12 +275,22 @@ let included_file ~orig_semgrepignore_path (line : string) :
       let include_path =
         get_include_path ~orig_semgrepignore_path relative_include_path
       in
-      if UFile.is_reg ~follow_symlinks:true include_path then
-        match ignore_file_contents include_path with
-        | Ok (contents : string) ->
-            Some (include_path, read_lines_from_file_contents contents)
-        | Error (reason : string) ->
-            warn_ignored_file include_path reason;
+      if UFile.is_reg ~follow_symlinks:false include_path then
+        match
+          ( Rpath.of_fpath (Fpath.parent orig_semgrepignore_path),
+            Rpath.of_fpath include_path )
+        with
+        | Ok (Rpath.Rpath (folder : Fpath.t)), Ok (Rpath.Rpath (file : Fpath.t))
+          when Fpath.is_rooted ~root:(Fpath.to_dir_path folder) file -> (
+            match ignore_file_contents include_path with
+            | Ok (contents : string) ->
+                Some (include_path, read_lines_from_file_contents contents)
+            | Error (reason : string) ->
+                warn_ignored_file include_path reason;
+                Some (include_path, []))
+        | Ok _, Ok _
+        | Error _, _
+        | _, Error _ ->
             Some (include_path, [])
       else
         (* ignore silently
