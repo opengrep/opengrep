@@ -2704,19 +2704,42 @@ and effect_any_orig (pred : T.orig -> bool) (eff : Effect.t) : bool =
         taints_any_orig pred taints || shape_any_orig pred shp
       ) args_taints
 
+let orig_is_bglob (orig : T.orig) : bool =
+  match orig with
+  | T.Var { base = T.BGlob _; _ }
+  | T.Shape_var ({ base = T.BGlob _; _ }, _) -> true
+  | _ -> false
+
 (* BGlob-dependent effect: merge_dispatch_signatures drops these (impl globals resolve wrong at the interface call site). *)
 let effect_has_bglob_dependency (eff : Effect.t) : bool =
-  let orig_is_bglob (orig : T.orig) : bool =
-    match orig with
-    | T.Var { base = T.BGlob _; _ }
-    | T.Shape_var ({ base = T.BGlob _; _ }, _) -> true
-    | _ -> false
-  in
   effect_any_orig orig_is_bglob eff
   || (match eff with
       | Effect.ToLval { lval; _ } ->
           (match lval.T.base with T.BGlob _ -> true | _ -> false)
       | _ -> false)
+
+(* The effect without its taints of a global variable (a BGlob base): a
+   [ToReturn] whose shape does not depend on a global keeps its other taints;
+   any other effect that depends on a global is dropped. [None] when nothing
+   of the effect is left. *)
+let effect_without_bglob (eff : Effect.t) : Effect.t option =
+  match eff with
+  | Effect.ToReturn ({ data_taints; data_shape; control_taints; _ } as ttr)
+    when not (shape_any_orig orig_is_bglob data_shape) ->
+      let not_bglob (gt : T.guarded_taint) : bool =
+        not (orig_is_bglob gt.taint.T.orig)
+      in
+      let kept_data : Taints.t = Taints.filter not_bglob data_taints in
+      let kept_control : Taints.t = Taints.filter not_bglob control_taints in
+      if
+        Taints.is_empty kept_data && Taints.is_empty kept_control
+        && not (Taints.is_empty data_taints && Taints.is_empty control_taints)
+      then None
+      else
+        Some
+          (Effect.ToReturn
+             { ttr with data_taints = kept_data; control_taints = kept_control })
+  | _ -> if effect_has_bglob_dependency eff then None else Some eff
 
 let remap_lval_barg (remap_fn : T.arg -> T.arg) (lval : T.lval) : T.lval =
   match lval.base with
@@ -2933,10 +2956,10 @@ let strip_receiver ~(interface_param_count : int) (params : Signature.params)
 
 (** Merges the dispatch implementation signatures. BArg is normalised to the
     representative's params, else to the first impl's; receivers are
-    stripped; the effects are unioned, except the members' effects that
-    depend on a global variable (a BGlob base). The second argument is the
-    interface signature, returned unchanged when there are no impls. On
-    incompatible params the first signature is returned. *)
+    stripped; the effects are unioned, without the members' taints of a
+    global variable (a BGlob base), see [effect_without_bglob]. The second
+    argument is the interface signature, returned unchanged when there are
+    no impls. On incompatible params the first signature is returned. *)
 let merge_dispatch_signatures ?(representative_sig : Signature.t option)
     (sigs : Signature.t list) (interface_sig : Signature.t) : Signature.t =
   let interface_param_count = List.length interface_sig.Signature.params in
@@ -2948,10 +2971,14 @@ let merge_dispatch_signatures ?(representative_sig : Signature.t option)
             strip_receiver ~interface_param_count sig_.Signature.params })
       sigs
   in
+  (* [Effects.add] fuses the guards of effects that become identity-equal. *)
   let filter_bglob (effects : Effects.t) : Effects.t =
-    Effects.filter
-      (fun (eff : Effect.t) -> not (effect_has_bglob_dependency eff))
-      effects
+    Effects.fold
+      (fun (eff : Effect.t) (acc : Effects.t) ->
+        match effect_without_bglob eff with
+        | Some kept -> Effects.add kept acc
+        | None -> acc)
+      effects Effects.empty
   in
   let union_onto ~(canonical : Signature.params) (init : Effects.t)
       (members : Signature.t list) : Effects.t =
@@ -3310,3 +3337,52 @@ let%test "merge_dispatch: representative's global effect survives, the member's 
     merged.Signature.params Signature.[ P "x" ]
   && Effects.cardinal merged.Signature.effects =|= 1
   && Effects.equal merged.Signature.effects representative.Signature.effects
+
+let glob_taints (glob : string) : Taints.t =
+  match mk_glob_return_effect glob with
+  | Effect.ToReturn { data_taints; _ } -> data_taints
+  | _ -> Taints.empty
+
+let mk_shaped_return_effect (data_taints : Taints.t) (data_shape : shape) :
+    Effect.t =
+  Effect.ToReturn
+    { data_taints;
+      data_shape;
+      control_taints = Taints.empty;
+      return_tok = Tok.unsafe_fake_tok "test";
+      guards = Effect_guard.top }
+
+(* The effects of a merge of one member, with effect [eff], under a
+   representative without effects. *)
+let merged_member_effects (eff : Effect.t) : Effects.t =
+  let representative =
+    { Signature.params = [ P "x" ]; params_il = []; effects = Effects.empty }
+  in
+  let member =
+    { Signature.params = [ P "x" ]; params_il = [];
+      effects = Effects.singleton eff }
+  in
+  (merge_dispatch_signatures ~representative_sig:representative [ member ]
+     representative).Signature.effects
+
+let%test "merge_dispatch: a member's return keeps its argument taint beside a global" =
+  Effects.equal
+    (merged_member_effects
+       (mk_shaped_return_effect
+          (Taints.union (mk_barg_taints "x" 0) (glob_taints "member_glob"))
+          Bot))
+    (Effects.singleton (mk_return_effect "x" 0))
+
+let%test "merge_dispatch: a member's return without taints is kept" =
+  let eff = mk_shaped_return_effect Taints.empty Bot in
+  Effects.equal (merged_member_effects eff) (Effects.singleton eff)
+
+let%test "merge_dispatch: a member's return whose shape holds a global is dropped" =
+  let shape : shape =
+    Obj
+      (Fields.singleton (T.Oint 0)
+         (Cell (`Tainted (glob_taints "member_glob"), Bot)))
+  in
+  Effects.is_empty
+    (merged_member_effects
+       (mk_shaped_return_effect (mk_barg_taints "x" 0) shape))
