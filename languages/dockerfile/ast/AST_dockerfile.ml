@@ -142,13 +142,6 @@ type array_elt =
 
 type string_array = array_elt list bracket
 
-(* A fragment of a shell instruction. If all fragments of a shell instruction
-   are constants, we stitch them together and parse them with our
-   Bash parser (if the current shell is Sh or Bash), avoiding this type. *)
-type shell_fragment =
-  | Constant_shell_fragment of string wrap
-  | Heredoc_template of heredoc_template
-
 (*
    The default shell depends on the platform on which docker runs (Unix or
    Windows). For now, we assume the shell is the Bourne shell which we
@@ -162,18 +155,21 @@ type shell_fragment =
 
    old name: argv_or_shell
 *)
+(* The shell program of an instruction: its source, its statements that
+   parse and the regions of the instruction that did not parse *)
+type shell_program = {
+  source : Bash_source.t;
+  program : AST_bash.file;
+  errors : Parsing_error.skipped list;
+}
+
 type command =
   | Argv of loc * (* [ "cmd", "arg1", "arg2$X" ] *) string_array
   (* !!! This is where we embed Bash constructs (Bash lists) !!! *)
-  | Sh_command of loc * AST_bash.blist
+  | Sh_command of loc * shell_program
   | Other_shell_command of shell_compatibility * string wrap
   | Command_semgrep_ellipsis of tok
   | Command_semgrep_named_ellipsis of string wrap
-  (* If the instruction contains at least one heredoc template, we don't
-     know the shell command statically and we produce such a template.
-     Only the RUN instruction supports heredocs in commands, not CMD,
-     not HEALTHCHECK. *)
-  | Shell_command_template of loc * shell_fragment list
 
 type param =
   loc * (tok (* -- *) * string wrap (* name *) * tok (* = *) * string wrap)
@@ -240,7 +236,7 @@ type instruction =
   | From of
       loc
       * string wrap
-      * param option
+      * param list
       * image_spec
       * (tok (* as *) * docker_string) option
   | Run of cmd_instr

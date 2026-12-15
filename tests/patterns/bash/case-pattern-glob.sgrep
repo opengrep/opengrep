@@ -1,0 +1,3 @@
+case $X in
+  a*) echo star ;;
+esac

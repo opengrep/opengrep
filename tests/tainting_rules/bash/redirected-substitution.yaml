@@ -1,0 +1,11 @@
+rules:
+  - id: redirected-substitution
+    message: eval runs the output of a command that reads evil
+    languages:
+      - bash
+    severity: ERROR
+    mode: taint
+    pattern-sources:
+      - pattern: $(evil)
+    pattern-sinks:
+      - pattern: eval ...

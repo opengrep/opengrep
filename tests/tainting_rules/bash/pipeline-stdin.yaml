@@ -1,0 +1,13 @@
+rules:
+  - id: pipeline-stdin
+    message: a sink reads the output of source_cmd
+    languages: [bash]
+    severity: ERROR
+    mode: taint
+    pattern-sources:
+      - pattern: source_cmd ...
+    pattern-sanitizers:
+      - pattern: sanitize ...
+    pattern-sinks:
+      - pattern: sink ...
+      - pattern: sink_arg ...

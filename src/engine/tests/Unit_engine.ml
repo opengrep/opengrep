@@ -675,9 +675,11 @@ let lang_tainting_tests () =
     [
       (* lang, dir, ext *)
       (Lang.Apex, "apex", ".trigger"); (* TODO: Use Lang.* functions to derive .2, .3 *)
+      (Lang.Bash, "bash", ".bash");
       (Lang.Clojure, "clojure", ".clj");
       (Lang.Csharp, "csharp", ".cs");
       (Lang.Dart, "dart", ".dart");
+      (Lang.Dockerfile, "dockerfile", ".dockerfile");
       (Lang.Elixir, "elixir", ".ex");
       (Lang.Go, "go", ".go");
       (Lang.Java, "java", ".java");
@@ -685,6 +687,7 @@ let lang_tainting_tests () =
       (Lang.Kotlin, "kotlin", ".kt");
       (Lang.Php, "php", ".php");
       (Lang.Python, "python", ".py");
+      (Lang.R, "r", ".r");
       (Lang.Ruby, "ruby", ".rb");
       (Lang.Ruby, "rust", ".rs");
       (Lang.Scala, "scala", ".scala");

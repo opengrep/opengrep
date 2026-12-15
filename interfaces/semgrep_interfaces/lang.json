@@ -196,7 +196,7 @@
     "tags": []
   },
   {
-    "comment": "'Dockerfile' is the only standard name for Dockerfiles.\nThe extension '.Dockerfile' is cited in the official documentation as\na popular extension. Whatever naming scheme is used in practice and is\nnot ambiguous is welcome here.\n",
+    "comment": "'Dockerfile' is the only standard name for Dockerfiles.\nThe extension '.Dockerfile' is cited in the official documentation as\na popular extension. 'Containerfile' is the name that Podman and Buildah\nread, in the same format. Whatever naming scheme is used in practice and\nis not ambiguous is welcome here.\n",
     "id": "dockerfile",
     "name": "Dockerfile",
     "keys": [
@@ -208,7 +208,11 @@
       ".dockerfile",
       ".Dockerfile",
       "Dockerfile",
-      "dockerfile"
+      "dockerfile",
+      ".containerfile",
+      ".Containerfile",
+      "Containerfile",
+      "containerfile"
     ],
     "example_ext": ".dockerfile",
     "excluded_exts": [],

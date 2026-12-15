@@ -884,16 +884,6 @@ and m_expr ?(is_root = false) ?(arguments_have_changed = true) a b =
   (* alias: match on the expr inside *)
   | G.Alias (_alias, a1), _ -> m_expr a1 b
   | _, B.Alias (_alias, b1) -> m_expr a b1
-  (* equivalence: an expansion with an operator, as Bash's '${x:-d}', reads
-   * its variable, which a pattern without an operator matches *)
-  | _, B.OtherExpr ((kind, _), [ B.E b1 ])
-    when String.equal kind H.shell_expansion_with_operator
-         &&
-         match a.G.e with
-         | G.OtherExpr ((pattern_kind, _), _) ->
-             not (String.equal pattern_kind H.shell_expansion_with_operator)
-         | _ -> true ->
-      m_expr a b1
   (* equivalence: user-defined equivalence! *)
   | G.DisjExpr (a1, a2), _b -> m_expr a1 b >||> m_expr a2 b
   | G.LocalImportAll (a0, a1, a2), B.LocalImportAll (b0, b1, b2) ->
@@ -1061,6 +1051,13 @@ and m_expr ?(is_root = false) ?(arguments_have_changed = true) a b =
   (* metavar: typed! *)
   | G.TypedMetavar ((str, tok), _, t), _b when Mvar.is_metavar_name str ->
       with_lang (fun lang -> m_compatible_type lang (str, tok) t b)
+  (* equivalence: a pattern without redirections matches the command that
+   * the redirections of a shell command wrap, as in m_stmt;
+   * after the disjunctions, which are tried alternative by alternative
+   * on the wrapper, and the metavariables, which bind the wrapper *)
+  | _, B.StmtExpr { s = B.OtherStmtWithStmt (B.OSWS_Redirection, _, b1); _ }
+    when not (H.is_redirection_expr a) ->
+      m_expr a (G.stmt_to_expr b1)
   (* dots: should be patterned-match before in arguments, or statements,
    * but this is useful for keyword parameters, as in f(..., foo=..., ...)
    *)
@@ -1075,6 +1072,14 @@ and m_expr ?(is_root = false) ?(arguments_have_changed = true) a b =
       B.Call ({ e = B.IdSpecial (B.Op B.Minus, _); _ }, (_, [ B.Arg argb ], _))
     ) ->
       m_expr (G.L (G.Int (Parsed_int.neg int_lit)) |> G.e) argb
+  (* equivalence: a string pattern matches the shell word of its text that
+   * is a pattern of filename expansion, as "a?b=1" matches a?b=1: a pattern
+   * that matches no file is that word, when nullglob is off; a glob pattern
+   * matches only such a word. A '~' that starts a word is always expanded:
+   * a string does not match it. *)
+  | G.L (G.String _), B.OtherExpr ((kind, _), [ B.E b1 ])
+    when String.equal kind H.shell_glob_kind ->
+      m_expr a b1
   (* must be before constant propagation case below *)
   | G.L a1, B.L b1 -> m_literal a1 b1
   (* equivalence: constant propagation and evaluation!
@@ -1937,6 +1942,29 @@ and m_list__m_argument (xsa : G.argument list) (xsb : G.argument list) =
       else fail ()
   | _ :: _, _ -> fail ()
 
+(* The redirections of a shell command, keyword arguments whose key is the
+ * operator, which a command may repeat: a redirection of the pattern
+ * matches any redirection of the target with its key, where
+ * m_list__m_argument tries only the first. *)
+and m_shell_redirections (xsa : G.argument list) (xsb : G.argument list) =
+  match xsa with
+  | (G.ArgKwd (((s, _) as ida), ea) | G.ArgKwdOptional (((s, _) as ida), ea))
+    :: xsa
+    when not (Mvar.is_metavar_name s) ->
+      let rec candidates (before : G.argument list) (after : G.argument list) =
+        match after with
+        | [] -> fail ()
+        | ((G.ArgKwd (idb, eb) | G.ArgKwdOptional (idb, eb)) as b) :: after
+          when String.equal s (fst idb) ->
+            (m_ident ida idb >>= fun () ->
+             m_expr ea eb >>= fun () ->
+             m_shell_redirections xsa (List.rev_append before after))
+            >||> candidates (b :: before) after
+        | b :: after -> candidates (b :: before) after
+      in
+      candidates [] xsb
+  | _ -> m_list__m_argument xsa xsb
+
 (* special case m_arguments when inside a Call(Special(Concat,_), ...)
  * less: factorize with m_list_with_dots? hard because of the special
  * call to Normalize_generic below.
@@ -2758,6 +2786,13 @@ and m_stmt a b =
       | _ -> fail ())
   (* dots: '...' can to match any statememt *)
   | G.ExprStmt ({ e = G.Ellipsis _i; _ }, _), _b -> return ()
+  (* equivalence: a pattern without redirections matches the statement
+   * that the redirections of a shell command wrap; a deep ellipsis
+   * matches in the wrapped statement, as in a statement that the matching
+   * visitor reaches *)
+  | _, B.OtherStmtWithStmt (B.OSWS_Redirection, _, b1)
+    when not (H.is_redirection_stmt a) ->
+      m_stmt a b1
   (* deep ellipsis as a statement should match any exprs in stmt *)
   | G.ExprStmt ({ e = G.DeepEllipsis (_, a, _); _ }, _), b ->
       let no_match _ _ = fail () in
@@ -2890,9 +2925,43 @@ and m_stmt a b =
       m_tok asc bsc
   | G.OtherStmt (a1, a2), B.OtherStmt (b1, b2) ->
       m_other_stmt_operator a1 b1 >>= fun () -> (m_list m_any) a2 b2
-  | G.OtherStmtWithStmt (a1, a2, a3), B.OtherStmtWithStmt (b1, b2, b3) ->
-      m_other_stmt_with_stmt_operator a1 b1 >>= fun () ->
-      m_list m_any a2 b2 >>= fun () -> m_stmt a3 b3
+  | G.OtherStmtWithStmt (a1, a2, a3), B.OtherStmtWithStmt (b1, b2, b3) -> (
+      match (a1, a3.s, b1, b3.s) with
+      (* a subshell of one command, as '$(cmd)', matches a subshell of one
+       * command, possibly redirected, at the root of the command:
+       * '$(curl $U)' is not '$(curl x | sh)' *)
+      | ( G.OSWS_Subshell,
+          G.Block (_, [ { s = G.ExprStmt (a_cmd, _); _ } ], _),
+          B.OSWS_Subshell,
+          B.Block
+            ( _,
+              [
+                ( { s = B.ExprStmt (b_cmd, _); _ }
+                | {
+                    s =
+                      B.OtherStmtWithStmt
+                        (B.OSWS_Redirection, _, { s = B.ExprStmt (b_cmd, _); _ });
+                    _;
+                  } );
+              ],
+              _ ) ) ->
+          m_expr_root a_cmd b_cmd
+      (* the redirections of a shell command, whose keys repeat, as
+       * '<<A <<B': see m_shell_redirections *)
+      | ( G.OSWS_Redirection,
+          _,
+          B.OSWS_Redirection,
+          _ ) -> (
+          match (a2, b2) with
+          | ( [ G.E { e = G.Call (a_callee, (_, a_args, _)); _ } ],
+              [ B.E { e = B.Call (b_callee, (_, b_args, _)); _ } ] ) ->
+              m_expr a_callee b_callee >>= fun () ->
+              m_shell_redirections a_args b_args >>= fun () -> m_stmt a3 b3
+          | _ ->
+              m_list m_any a2 b2 >>= fun () -> m_stmt a3 b3)
+      | _ ->
+          m_other_stmt_with_stmt_operator a1 b1 >>= fun () ->
+          m_list m_any a2 b2 >>= fun () -> m_stmt a3 b3)
   | G.RawStmt a, B.RawStmt b -> m_raw_tree a b
   | G.WithUsingResource (a1, a2, a3), B.WithUsingResource (b1, b2, b3) ->
       m_tok a1 b1 >>= fun () ->
@@ -2980,6 +3049,10 @@ and m_multi_for_each a b =
 
 and m_block a b =
   match (a.s, b.s) with
+  (* see the equivalence for OSWS_Redirection in m_stmt *)
+  | _, B.OtherStmtWithStmt (B.OSWS_Redirection, _, b1)
+    when not (H.is_redirection_stmt a) ->
+      m_block a b1
   | G.Block _, B.Block _ -> m_stmt a b
   | G.Block (_, [ a_stmt ], _), _ -> m_stmt a_stmt b
   | _, B.Block (_, [ b_stmt ], _) -> m_stmt a b_stmt
@@ -3196,6 +3269,9 @@ and m_other_stmt_with_stmt_operator a b =
   | G.OSWS_Else_in_try, G.OSWS_Else_in_try
   | G.OSWS_Iterator, G.OSWS_Iterator
   | G.OSWS_SEH, G.OSWS_SEH
+  | G.OSWS_Redirection, G.OSWS_Redirection
+  | G.OSWS_Subshell, G.OSWS_Subshell
+  | G.OSWS_Shell_program, G.OSWS_Shell_program
   | G.OSWS_Todo, G.OSWS_Todo ->
       return ()
   | G.OSWS_Block a, G.OSWS_Block b -> m_todo_kind a b
@@ -3204,6 +3280,9 @@ and m_other_stmt_with_stmt_operator a b =
   | G.OSWS_Else_in_try, _
   | G.OSWS_Iterator, _
   | G.OSWS_SEH, _
+  | G.OSWS_Redirection, _
+  | G.OSWS_Subshell, _
+  | G.OSWS_Shell_program, _
   | G.OSWS_Todo, _ ->
       fail ()
 

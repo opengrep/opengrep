@@ -16,4 +16,4 @@ ENTRYPOINT ["\uZZZZ"]
 ENTRYPOINT ["\x41"]
 
 # An unescaped quote closes the string, so the rest isn't valid JSON.
-ENTRYPOINT ["a"b"]
+ENTRYPOINT ["a"b"c"]

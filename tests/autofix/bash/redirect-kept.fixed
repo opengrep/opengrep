@@ -1,0 +1,2 @@
+printf '%s\n' secret > /tmp/out
+printf '%s\n' plain

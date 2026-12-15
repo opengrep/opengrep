@@ -48,6 +48,13 @@ val strip_wrapping_char : char -> string -> string
  * [drop] holds, as Python's str.lstrip does with a set of characters. *)
 val lstrip_while : (char -> bool) -> string -> string
 
+(* [s] without the leading tabs of the lines that follow its newlines, and
+ * of its first line when [first_line], as a shell here-document '<<-'. *)
+val lstrip_tabs_of_lines : first_line:bool -> string -> string
+
+(* Whether the character is a space, a tab, a CR or a LF. *)
+val is_space : char -> bool
+
 (* Remove the trailing whitespace (spaces, tabs, CR, LF), as Python's
  * str.rstrip does; the leading whitespace is kept, unlike String.trim. *)
 val rstrip : string -> string

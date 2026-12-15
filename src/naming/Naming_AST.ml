@@ -2014,7 +2014,125 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
                  List.iter (fun stmt -> self#visit_stmt venv stmt) stmts) *)
       | _else_ -> super#visit_stmt venv x
   end
-  
+
+(* A shell: a function definition binds its name, when it runs, in the one
+   namespace of functions of the shell, wherever the definition is, and the
+   shell looks the first word of a command up among the functions before
+   the builtins and the programs, when the command runs, unless the word
+   contains a slash. A command in the body of a function refers to a
+   function that a definition anywhere in the shell binds, as the function
+   may run after the definition. The other statements run in the order of
+   the source, a zsh anonymous function at once, so a command outside the
+   bodies of functions refers to a function whose definition precedes it in
+   the source; a loop that runs a definition before a command of an earlier
+   iteration is not followed. Such a command takes, on its hidden callee, a
+   global name with the identity of the first definition of the name in its
+   shell. A subshell starts with the functions of the shell that runs it,
+   those [inherited] by that shell and those it binds at that point, and
+   its own definitions do not reach that shell. The shell program of a
+   Dockerfile instruction runs in a shell of its own. *)
+let rec resolve_shell_functions (inherited : resolved_name SMap.t)
+    (shell_program : any) : unit =
+  let definitions : (string * id_info) list ref = ref [] in
+  let defined : SSet.t ref = ref SSet.empty in
+  let in_function : bool ref = ref false in
+  (* the commands, with whether a definition of the shell can bind their
+     word when they run *)
+  let commands : (string * id_info * bool) list ref = ref [] in
+  (* the subshells, with whether a function of the shell that a definition
+     binds is defined when they run *)
+  let subshells : (stmt * (string -> bool)) list ref = ref [] in
+  let visitor =
+    object (self)
+      inherit [_] AST_generic.iter_no_id_info as super
+
+      method! visit_definition (venv : unit) (definition : definition) =
+        (match definition with
+        | { name = EN (Id ((name, _), id_info)); _ }, FuncDef _ ->
+            definitions := (name, id_info) :: !definitions;
+            defined := SSet.add name !defined
+        | _ -> ());
+        super#visit_definition venv definition
+
+      method! visit_function_definition (venv : unit)
+          (fdef : function_definition) =
+        Common.save_excursion_unsafe in_function true (fun () ->
+            super#visit_function_definition venv fdef)
+
+      method! visit_stmt (venv : unit) (x : stmt) =
+        match x.s with
+        | OtherStmtWithStmt (OSWS_Shell_program, _, program) ->
+            resolve_shell_functions SMap.empty (S program)
+        | OtherStmtWithStmt (OSWS_Subshell, _, subshell) ->
+            let visible : string -> bool =
+              if !in_function then fun (_ : string) -> true
+              else
+                let defined = !defined in
+                fun (name : string) -> SSet.mem name defined
+            in
+            subshells := (subshell, visible) :: !subshells
+        | _ -> super#visit_stmt venv x
+
+      method! visit_expr (venv : unit) (x : expr) =
+        match x.e with
+        | Call ({ e = Lambda fdef; _ }, args) ->
+            super#visit_function_definition venv fdef;
+            self#visit_arguments venv args
+        | Call (callee, (_, args, _)) ->
+            (match H.call_of_shell_command callee args with
+            | Some ({ e = N (Id ((name, _), marker_info)); _ }, _)
+              when not (String.contains name '/') ->
+                commands :=
+                  (name, marker_info, !in_function || SSet.mem name !defined)
+                  :: !commands
+            | Some _
+            | None ->
+                ());
+            super#visit_expr venv x
+        | _ -> super#visit_expr venv x
+    end
+  in
+  visitor#visit_any () shell_program;
+  let functions : resolved_name SMap.t =
+    List.fold_left
+      (fun (functions : resolved_name SMap.t)
+           ((name, id_info) : string * id_info) ->
+        match !(id_info.id_resolved) with
+        | Some (_, sid) when not (SMap.mem name functions) ->
+            SMap.add name (Global, sid) functions
+        | Some _
+        | None ->
+            functions)
+      SMap.empty (List.rev !definitions)
+  in
+  List.iter
+    (fun ((name, marker_info, bound) : string * id_info * bool) ->
+      let resolved =
+        match SMap.find_opt name functions with
+        | Some resolved when bound -> Some resolved
+        | Some _
+        | None ->
+            SMap.find_opt name inherited
+      in
+      Option.iter
+        (fun (resolved : resolved_name) ->
+          marker_info.id_resolved := Some resolved)
+        resolved)
+    !commands;
+  List.iter
+    (fun ((subshell, visible) : stmt * (string -> bool)) ->
+      let functions =
+        SMap.union
+          (fun (_ : string) (own : resolved_name) (_ : resolved_name) ->
+            Some own)
+          (SMap.filter
+             (fun (name : string) (_ : resolved_name) -> visible name)
+             functions)
+          inherited
+      in
+      resolve_shell_functions functions (S subshell))
+    !subshells
+
 let namespaces_of_lang (lang : Lang.t) : (module Lang_namespaces.NAMESPACES) =
   match lang with
   | Lang.Java -> (module Namespaces_java)
@@ -2046,5 +2164,9 @@ let resolve (lang : Lang.t) (prog : program) : unit =
   let visitor = new resolve_visitor env lang
   in
   visitor#visit_program () prog;
-  ()
+  match lang with
+  | Lang.Bash
+  | Lang.Dockerfile ->
+      resolve_shell_functions SMap.empty (Pr prog)
+  | _ -> ()
 [@@profiling]
