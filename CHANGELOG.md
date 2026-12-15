@@ -1,5 +1,35 @@
 # Changelog
 
+## [2.2.0](https://github.com/opengrep/opengrep/releases/tag/v2.2.0) - 15-12-2026
+
+### New features
+
+* Interfile: taint analysis for Solidity, Dart, Bash and the other parsed languages by @corneliuhoffman in #951
+
+### Language support
+
+* Python: PEP 695 type parameters, and metavariables on type parameters match their uses in every language by @maciejpirog in #943
+* PHP: taint flows through array appends and named arguments by @corneliuhoffman in #937
+* Typescript: an import type parses inside parentheses and among the type arguments of a call by @maciejpirog in #965
+* Rust, Ruby, Python, Go: patterns and taint follow the rules of each language more closely, including Rust generic names through imports, Ruby symbol keys and the bindings of `match` and `case` by @dimitris-m in #972
+
+### Engine
+
+* Taint: faster analysis, as joins share the environments of their operands and dead temporaries are dropped by @maciejpirog in #971
+* Interfile: faster scans, as each function is analysed once and the prefilter skips more files by @corneliuhoffman in #976
+* Interfile: large PHP applications no longer slow down on uncalled interfaces and field reads by @corneliuhoffman in #955
+* Matching: a metavariable in a qualifier resolved through an import binds the source name by @corneliuhoffman in #969
+
+### Improvements
+
+* Output: faster output for files with many findings by @maciejpirog in #967
+* Rules: rule files accept extra top-level keys and YAML aliases, as in 1.x by @dimitris-m in #959
+* Networking: the user and password of the proxy URL are sent to the proxy for https destinations by @dimitris-m in #964
+* Targeting: ignore files that are symbolic links are not read, and `:include` reads only files in the directory of the including file by @dimitris-m in #977
+
+**Full Changelog**: https://github.com/opengrep/opengrep/compare/v2.1.0...v2.2.0
+
+
 ## [2.1.0](https://github.com/opengrep/opengrep/releases/tag/v2.1.0) - 25-11-2026
 
 ### Language support
