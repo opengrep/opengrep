@@ -546,6 +546,8 @@ and map_arithmetic_operator = function
   | NotMatch -> `NotMatch
   | Range -> `Range
   | RangeInclusive -> `RangeInclusive
+  | RangeTo -> `RangeTo
+  | RangeToInclusive -> `RangeToInclusive
   | NotNullPostfix -> `NotNullPostfix
   | Length -> `Length
   | Elvis -> `Elvis

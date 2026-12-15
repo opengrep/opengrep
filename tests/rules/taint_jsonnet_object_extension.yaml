@@ -1,0 +1,11 @@
+rules:
+  - id: taint-jsonnet-object-extension
+    message: Taint flows through an object extended with new fields
+    languages:
+      - jsonnet
+    severity: WARNING
+    mode: taint
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

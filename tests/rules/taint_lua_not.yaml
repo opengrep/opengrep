@@ -1,0 +1,11 @@
+rules:
+  - id: taint_lua_not
+    message: Lua not negates its operand
+    languages:
+      - lua
+    severity: ERROR
+    mode: taint
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

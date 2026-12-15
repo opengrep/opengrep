@@ -1,0 +1,11 @@
+rules:
+  - id: taint-hcl-object-key
+    message: Taint flows through an object whose key is not an identifier
+    languages:
+      - hcl
+    severity: WARNING
+    mode: taint
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

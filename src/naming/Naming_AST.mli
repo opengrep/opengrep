@@ -3,3 +3,6 @@
  * specific to a language.
  *)
 val resolve : Lang.t -> AST_generic.program -> unit
+
+(* The namespaces of a language and its rules of name resolution. *)
+val namespaces_of_lang : Lang.t -> (module Lang_namespaces.NAMESPACES)

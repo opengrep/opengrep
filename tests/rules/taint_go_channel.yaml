@@ -1,0 +1,11 @@
+rules:
+  - id: taint-go-channel
+    message: Taint flows from a send on a channel to a receive on it
+    languages:
+      - go
+    severity: WARNING
+    mode: taint
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

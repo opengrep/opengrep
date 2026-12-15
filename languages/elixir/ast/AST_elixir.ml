@@ -224,6 +224,8 @@ and expr =
   | Call of call
   | UnaryOp of operator wrap * expr
   | BinaryOp of expr * operator wrap * expr
+  (* `a..b` and `a..b//s`, from `a` to `b` by steps of `s` *)
+  | Range of expr * tok (* .. *) * expr * (tok (* // *) * expr) option
   (* coming from Erlang (coming itself from Prolog) *)
   | OpArity of
       operator wrap
@@ -316,6 +318,9 @@ and stmt =
   | Throw of tok (* 'throw' *) * expr
   (* https://hexdocs.pm/elixir/Kernel.SpecialForms.html#case/2 *)
   | Case of tok (* 'case' *) * expr * clauses bracket (* do/end *)
+  (* https://hexdocs.pm/elixir/Kernel.SpecialForms.html#cond/1
+   * each clause has one condition *)
+  | Cond of tok (* 'cond' *) * clauses bracket (* do/end *)
   (* https://hexdocs.pm/elixir/Kernel.SpecialForms.html#for/1 *)
   | For of tok (* 'for' *) * for_clause list * stmts bracket (* do body *)
   | D of definition

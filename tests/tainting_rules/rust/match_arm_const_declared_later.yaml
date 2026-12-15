@@ -1,0 +1,10 @@
+rules:
+- id: taint
+  mode: taint
+  languages: [rust]
+  message: "tainted data flows to sink and an item in a match arm is compared, not bound"
+  severity: INFO
+  pattern-sources:
+    - pattern: source()
+  pattern-sinks:
+    - pattern: sink(...)

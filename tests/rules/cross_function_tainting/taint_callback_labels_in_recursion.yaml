@@ -1,0 +1,23 @@
+rules:
+  - id: taint-callback-labels-in-recursion
+    message: Taints that reach a callback in different calls are not required together
+    languages:
+      - python
+    severity: WARNING
+    mode: taint
+    options:
+      taint_intrafile: true
+    pattern-sources:
+      - pattern: source_a()
+        label: A
+      - pattern: source_b()
+        label: B
+    pattern-sinks:
+      - pattern: sink_ab(...)
+        requires: A and B
+      - pattern: sink_a_not_b(...)
+        requires: A and not B
+      - pattern: sink_a(...)
+        requires: A
+      - pattern: sink_b(...)
+        requires: B

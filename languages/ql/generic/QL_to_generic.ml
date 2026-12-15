@@ -242,7 +242,7 @@ and expr (x : expr) =
             vardecls_arg :: other_args
       in
       G.Call (quantifier quant, (l, body, r)) |> G.e
-  | Range (e1, tk, e2) -> G.opcall (Range, tk) [ expr e1; expr e2 ]
+  | Range (e1, tk, e2) -> G.opcall (RangeInclusive, tk) [ expr e1; expr e2 ]
   | Set v1 ->
       let v1 = bracket (list expr) v1 in
       G.Container (G.Set, v1) |> G.e

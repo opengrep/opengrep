@@ -79,9 +79,8 @@ let scan_both (caps : caps) ~(baseline : string) : unit =
 
 let head (caps : caps) : string = String.trim (git caps [ "rev-parse"; "HEAD" ])
 
-(* The paths a baseline scan of [root] reports, sorted, from its JSON.
-   [unknown_extensions] passes '--scan-unknown-extensions', which makes a
-   root named on the command line scanned whatever its extension. *)
+(* The paths a baseline scan of [root] reports, sorted;
+   [unknown_extensions] adds '--scan-unknown-extensions'. *)
 let baseline_paths ?(unknown_extensions : bool = false) (caps : caps)
     ~(baseline : string) (root : string) : string list =
   json_matches
@@ -412,12 +411,8 @@ let test_worktree_dirty_from_eol_normalization (caps : caps) =
       let (_ : string) = commit_all caps "add the sentinel" in
       scan ~baseline caps |> Exit_code.Check.ok)
 
-(* A scanning root given as an absolute path selects the same changed files
-   as the equivalent relative one, and reports them under the name it was
-   given, as a scan without a baseline does. Git_wrapper.status gives the
-   changed paths relative to the current directory, so without relativising
-   the targets to match them an absolute root intersects with nothing and
-   the scan reports no finding and no error. *)
+(* An absolute scanning root selects the same changed files as the relative
+   one, reported as given. *)
 let test_absolute_root_with_baseline (caps : caps) =
   in_repo
     [
@@ -449,10 +444,7 @@ let test_absolute_root_with_baseline (caps : caps) =
         (paths (Filename.concat cwd "sub")))
 
 (* A scanning root above the current directory selects the changed files
-   under it, the ones outside the current directory included: the diff
-   covers the whole repository, and Git_wrapper.status gives its paths
-   relative to the current directory. The findings are reported under the
-   '../' names the scan was given, as they are without a baseline. *)
+   under it, reported with their '../' paths. *)
 let test_root_above_cwd_with_baseline (caps : caps) =
   in_repo
     [
@@ -473,11 +465,8 @@ let test_root_above_cwd_with_baseline (caps : caps) =
             "a sibling directory of the current one" [ "../other/b.py" ]
             (baseline_paths caps ~baseline "../other")))
 
-(* A scanning root given through a symlinked ancestor selects the same
-   changed files as the real one. The current directory the targets are
-   relativised against is free of symbolic links, so without resolving the
-   root the two forms never meet and the scan reports no finding.
-   '/tmp' is such a symlink on macOS. *)
+(* A scanning root through a symlinked ancestor ('/tmp' on macOS) selects
+   the same changed files as the real one. *)
 let test_root_through_symlinked_ancestor (caps : caps) =
   in_repo
     [ F.Dir ("sub", [ F.File ("a.py", "x = 1\n") ]) ]
@@ -495,13 +484,7 @@ let test_root_through_symlinked_ancestor (caps : caps) =
             (baseline_paths caps ~baseline
                (Fpath.to_string Fpath.(link / "sub")))))
 
-(* '--scan-unknown-extensions' scans a target named on the command line
-   whatever its extension. A target is recognised by the name it was given,
-   so a baseline scan must look it up under a name the target list agrees
-   with: otherwise language detection rejects the '.dat' file and the scan
-   reports no finding. That holds of the head scan, which keeps the name as
-   given, and of the baseline scan, which makes it relative to the current
-   directory. *)
+(* '--scan-unknown-extensions' applies to the baseline scan too. *)
 let test_explicit_target_with_baseline (caps : caps) =
   in_repo
     [
@@ -540,9 +523,7 @@ let test_explicit_target_with_baseline (caps : caps) =
             "the target from another directory" [ "../data/foo.dat" ]
             (paths "../data/foo.dat")))
 
-(* The current directory need not exist at the baseline commit. There is
-   nothing of it to scan there, so the scan reports the findings of the head
-   rather than dying on the checkout of the baseline. *)
+(* The current directory need not exist at the baseline commit. *)
 let test_cwd_absent_from_baseline (caps : caps) =
   in_repo [ F.File ("old.py", "x = 1\n") ] (fun () ->
       let baseline = head caps in

@@ -551,21 +551,27 @@ and Effect : sig
 
   val compare : t -> t -> int
   (** Guard-excluding: two effects equal up to their [guards] compare as 0,
-      so an [Effects] set holds one element per guard-less effect identity
-      and fuses guards on insertion (see [fuse_guards]). *)
+      and so do two [ToLval] effects on one l-value, whatever their taints,
+      and two [ToSinkInCall] effects on one call whose arguments differ only
+      in sources of one same label. An [Effects] set holds one element per
+      such identity; on insertion it fuses guards and joins those taints (see
+      [fuse_guards]). *)
 
   val fuse_guards : t -> t -> t
   (** [fuse_guards e1 e2], where [compare e1 e2 = 0], is [e1] with every
       guard-bearing payload fused disjunctively: the effect-level guard, the
       per-item [ToSink] guards, and the bundle guards inside the [Taints.t]
-      payloads. The fused effect applies iff either of the two would. Where
+      payloads. The fused effect applies iff either of the two would. The
+      taints of two [ToLval] effects, and of the arguments of two
+      [ToSinkInCall] effects, are joined. Where
       [e2] has the shorter trace, it takes [e2]'s [ToSink] item, its
       [ToReturn] taint and [return_tok], or its [ToLval] taint. *)
 
   val guards_equal : t -> t -> bool
   (** Whether two identity-equal effects carry the same guards in every
-      guard-bearing payload. Insertion no-op checks and fixpoint stability
-      tests must use this; effect identity ([compare]) is guard-blind. *)
+      guard-bearing payload and, for [ToLval] and [ToSinkInCall], the same
+      taints. Insertion no-op checks and fixpoint stability tests must use
+      this; effect identity ([compare]) is blind to both. *)
 
   val shorter_trace : t -> t -> bool
   (** Whether the first of two identity-equal [ToSink], [ToReturn] or [ToLval]
@@ -659,9 +665,12 @@ end = struct
       { taint = taint2; sink_trace = _; guard = _ } =
     T.compare_taint taint1 taint2
 
-  (* The [compare_*] below ignore [guards]: an effect's identity is its
-   * guard-less content, and [Effects] fuses the guards of same-identity
-   * effects on insertion (see [fuse_guards]). *)
+  (* The [compare_*] below ignore [guards]. The identity of a [ToSink] or a
+   * [ToReturn] is its guard-less content; that of a [ToLval] is its l-value,
+   * and that of a [ToSinkInCall] its call and its arguments, without the
+   * taints that [compare_arg_taints] leaves out. [Effects] fuses the guards,
+   * and joins those taints, of same-identity effects on insertion (see
+   * [fuse_guards]). *)
   let compare_taints_to_sink
       {
         taints_with_precondition = ttsis1, pre1;
@@ -707,16 +716,51 @@ end = struct
         | other -> other)
     | other -> other
 
+  (* The taints are not part of the identity of a [ToLval]: [fuse_guards]
+   * joins the taints that two effects give to the same l-value. *)
   let compare_taints_to_lval
-      { taints = ts1; lval = lv1; guards = _ }
-      { taints = ts2; lval = lv2; guards = _ } =
-    match Taints.compare ts1 ts2 with
-    | 0 -> T.compare_lval lv1 lv2
-    | other -> other
+      { taints = _; lval = lv1; guards = _ }
+      { taints = _; lval = lv2; guards = _ } =
+    T.compare_lval lv1 lv2
+
+  (* The labels of the sources of an argument. *)
+  type source_labels = No_source | One_label of string | Other_sources
+
+  let source_labels (taints : Taints.t) : source_labels =
+    Taints.fold
+      (fun (bundle : T.guarded_taint) (labels : source_labels) ->
+        match (labels, bundle.taint.orig) with
+        | _, (T.Var _ | T.Shape_var _ | T.Control) -> labels
+        | No_source, T.Src { label; precondition = None; _ } -> One_label label
+        | One_label label', T.Src { label; precondition = None; _ }
+          when String.equal label' label ->
+            labels
+        | (No_source | One_label _ | Other_sources), T.Src _ -> Other_sources)
+      taints No_source
+
+  (* The sources of an argument of a [ToSinkInCall] are outside its identity
+   * when they all have one label and no precondition. A [requires] formula
+   * reads the labels of the taints that reach a sink
+   * ([Taint.solve_precondition]); two sets that differ only in such sources
+   * have the same labels, and so has their join, whatever their other taints
+   * become at a call. [fuse_guards] joins them. Any other set of taints is
+   * part of the identity. *)
+  let compare_arg_taints (taints1 : Taints.t) (taints2 : Taints.t) : int =
+    if phys_equal taints1 taints2 then 0
+    else
+      match (source_labels taints1, source_labels taints2) with
+      | One_label label1, One_label label2 -> (
+          match String.compare label1 label2 with
+          | 0 -> Taints.compare_non_sources taints1 taints2
+          | other -> other)
+      | One_label _, (No_source | Other_sources) -> -1
+      | (No_source | Other_sources), One_label _ -> 1
+      | (No_source | Other_sources), (No_source | Other_sources) ->
+          Taints.compare taints1 taints2
 
   let compare_arg (arg1 : _ IL.argument) (arg2 : _ IL.argument) =
     let compare_taints_and_shape (taints1, shape1) (taints2, shape2) =
-      match Taints.compare taints1 taints2 with
+      match compare_arg_taints taints1 taints2 with
       | 0 -> Shape.compare_shape shape1 shape2
       | other -> other
     in
@@ -971,7 +1015,10 @@ end = struct
   (* Whether two identity-equal effects ([compare] = 0) carry the same
    * guards, including every guard-bearing payload: [ToSink] item guards
    * and the bundle guards inside the [Taints.t] payloads (effect
-   * identity compares those guard-blind). The [Effects] insertion no-op
+   * identity compares those guard-blind). The taints of a [ToLval], and
+   * those of the arguments of a [ToSinkInCall] that [compare_arg_taints]
+   * leaves out of the identity, are compared here too. The [Effects]
+   * insertion no-op
    * check and the fixpoint stability tests must use this: comparing
    * [guards_of] alone misses payload-guard refinement, so a fused
    * [A or B] guard would be discarded for the narrower [A] — a lost
@@ -1026,7 +1073,8 @@ and Effects : sig
       plain [equal] treats a pass that only refines an effect's guard (fusing
       in a new disjunct) as unchanged; a fixpoint stability check using it
       would stop with the narrower guard and drop effects the refined guard
-      keeps. Use this for stability checks. *)
+      keeps. The same holds for a pass that only adds taints to a [ToLval]
+      or a [ToSinkInCall]. Use this for stability checks. *)
 
   val show : ?truncate_guards:bool -> t -> string
   val add_list : Effect.t list -> t -> t
@@ -1038,9 +1086,10 @@ end = struct
     let compare effect1 effect2 = Effect.compare effect1 effect2
   end)
 
-  (* [Effect.compare] ignores guards, so the set holds one element per
-   * guard-less effect identity. Every inserting operation below fuses the
-   * guards of colliding elements via [Effect.fuse_guards]. Letting [Set]
+  (* [Effect.compare] ignores guards, and the taints of a [ToLval] and of the
+   * arguments of a [ToSinkInCall], so the set holds one element per effect
+   * identity. Every inserting operation below fuses the guards, and joins
+   * those taints, of colliding elements via [Effect.fuse_guards]. Letting [Set]
    * keep one variant and discard the other's guard would be unsound: at
    * instantiation an effect whose guard folds to false is dropped, so at a
    * call site where the kept variant's guard folds to false the effect

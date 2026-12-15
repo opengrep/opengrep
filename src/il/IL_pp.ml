@@ -72,6 +72,8 @@ let pp_operator op =
   | G.NotMatch -> "!~"
   | G.Range -> ".."
   | G.RangeInclusive -> "..="
+  | G.RangeTo -> ".."
+  | G.RangeToInclusive -> "..="
   | G.NotNullPostfix -> "!"
   | G.Length -> "#"
   | G.Elvis -> "?:"

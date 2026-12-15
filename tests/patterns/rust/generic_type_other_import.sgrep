@@ -1,0 +1,1 @@
+($C : mongodb::Collection<$T>).find($X)

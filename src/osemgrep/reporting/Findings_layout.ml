@@ -513,13 +513,13 @@ let pp_wrapped_code_line ?(number_indent = line_number_indent_size)
     let columns = Utf8.length text in
     String.make (max 0 (number_width - columns)) ' ' ^ text
   in
-  let typed = prefix ^ line in
+  let numbered_line = prefix ^ line in
   let shift = String.length prefix in
   (* the tabs are expanded from the start of the line, its number
      included, so the highlighted range moves with the text *)
-  let text, offset_of = munge_whitespace_with_offsets typed in
+  let text, offset_of = munge_whitespace_with_offsets numbered_line in
   let moved (i : int) : int =
-    offset_of.(max 0 (min (String.length typed) (i + shift)))
+    offset_of.(max 0 (min (String.length numbered_line) (i + shift)))
   in
   let code_start = moved 0
   and highlight_start = moved highlight_start

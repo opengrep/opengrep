@@ -62,7 +62,7 @@ val record_or_dict_like_obj :
   lang:Lang.t ->
   [< `Entry of IL.exp * Taint.taints * shape
   | `Field of IL.name * Taint.taints * shape
-  | `Spread of shape ]
+  | `Spread of Taint.taints * shape ]
   list
   (** see 'IL.field_or_entry' *) ->
   shape

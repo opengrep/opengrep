@@ -1,0 +1,4 @@
+Select Case $X
+    Case $A To $B
+        ...
+End Select

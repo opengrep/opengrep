@@ -607,6 +607,8 @@ and vof_arithmetic_operator = function
   | Nullish -> OCaml.VSum ("Nullish", [])
   | Range -> OCaml.VSum ("Range", [])
   | RangeInclusive -> OCaml.VSum ("RangeInclusive", [])
+  | RangeTo -> OCaml.VSum ("RangeTo", [])
+  | RangeToInclusive -> OCaml.VSum ("RangeToInclusive", [])
   | RegexpMatch -> OCaml.VSum ("RegexpMatch", [])
   | NotMatch -> OCaml.VSum ("NotMatch", [])
   | Concat -> OCaml.VSum ("Concat", [])

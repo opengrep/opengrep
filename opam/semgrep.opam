@@ -62,11 +62,11 @@ depends: [
   "uuidm" {>= "0.9.9"}
   "cohttp" {= "6.3.0"}
   "cohttp-lwt-unix"
-  "tls-lwt"
+  "tls-lwt" {= "2.1.3"}
   "emile"
   "digestif" {>= "1.0.0"}
   "tls-mirage"
-  "lwt"
+  "lwt" {= "6.1.2"}
   "lwt_ppx"
   "conf-libev" {os != "win32"}
   "memprof-limits" {= "dev"}

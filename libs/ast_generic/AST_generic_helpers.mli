@@ -47,6 +47,12 @@ val is_closed_map_pattern : AST_generic.pattern -> bool
 val map_pattern_entries :
   AST_generic.pattern -> AST_generic.pattern list AST_generic.bracket option
 
+(* The rest entry of a map pattern, which binds its pattern to the map. *)
+val map_pattern_rest :
+  AST_generic.tok -> AST_generic.pattern -> AST_generic.pattern
+
+val map_pattern_rest_of : AST_generic.pattern -> AST_generic.pattern option
+
 val expr_to_pattern : AST_generic.expr -> AST_generic.pattern
 
 (* This executes some simplifications, such as not producing

@@ -133,6 +133,21 @@ let rec expr e =
       let e1 = expr e1 in
       let e2 = expr e2 in
       binary op e1 e2
+  | Range (start, (op, t), end_) ->
+      (* `..` includes the end, `...` does not; a missing bound is nil, as
+         `42..` is `42..nil` *)
+      let op =
+        match op with
+        | B Op_DOT2 -> G.RangeInclusive
+        | _ -> G.Range
+      in
+      let bound = function
+        | Some e -> expr e
+        | None -> G.L (G.Null t) |> G.e
+      in
+      G.Call
+        ( G.IdSpecial (G.Op op, t) |> G.e,
+          fb [ G.Arg (bound start); G.Arg (bound end_) ] )
   | Ternary (e1, _t1, e2, _t2, e3) ->
       let e1 = expr e1 in
       let e2 = expr e2 in
@@ -266,7 +281,10 @@ let rec expr e =
 and argument arg : G.argument =
   match arg with
   (* sgrep: equivalence between different keyword argument syntax *)
-  | Arg (Binop (Atom (_tk, AtomSimple id), (Op_ASSOC, _v2), v3)) ->
+  | Arg (Binop (Atom (_tk, AtomSimple id), (Op_ASSOC, _v2), v3))
+  | Arg
+      (Binop (Atom (_tk, AtomFromString (_, [ StrChars id ], _)), (Op_ASSOC, _v2), v3))
+    ->
       let e3 = expr v3 in
       G.ArgKwd (id, e3)
   | Arg e -> G.Arg (expr e)
@@ -478,7 +496,8 @@ and binary_msg = function
   | Op_GT -> G.Gt
   | Op_MATCH -> G.RegexpMatch
   | Op_NMATCH -> G.NotMatch
-  | Op_DOT2 -> G.Range
+  (* never in Binop: a range is a [Range] *)
+  | Op_DOT2
   (* never in Binop, only in DotAccess or MethodDef *)
   | Op_AREF
   | Op_ASET ->
@@ -507,9 +526,8 @@ and binary (op, t) e1 e2 =
       in
       G.AssignOp (e1, (op, t), e2)
   | Op_ASSOC -> (G.keyval e1 t e2).e
-  | Op_DOT3 ->
-      (* coupling: make sure to check for the string in generic_vs_generic *)
-      G.Call (G.IdSpecial (G.Op G.Range, t) |> G.e, fb [ G.Arg e1; G.Arg e2 ])
+  (* never in Binop: a range is a [Range] *)
+  | Op_DOT3 -> raise Impossible
 
 and unary (op, t) e =
   match op with
@@ -750,7 +768,11 @@ and pattern pat =
   | PatDisj (p1, p2) -> G.PatDisj (pattern p1, pattern p2)
   | PatExpr e -> promote (expr e).G.e
   | PatTuple (l, ps, r) -> G.PatTuple (l, List_.map pattern ps, r)
-  | PatConstructor (qual, ps) ->
+  (* `Const(...)`, `Const[...]`: the value is an instance of the constant
+   * (`Const === value`), and its `deconstruct` or `deconstruct_keys` matches
+   * the array or hash pattern. For an array or a struct these give the
+   * elements and the members of the value, so it is a typed pattern. *)
+  | PatConstructor (qual, ps) -> (
       let name =
         match List.rev (qualified qual) with
         | [] ->
@@ -768,7 +790,9 @@ and pattern pat =
                 name_info = G.empty_id_info ();
               }
       in
-      G.PatConstructor (name, List_.map pattern ps)
+      match ps with
+      | [ p ] -> G.PatTyped (pattern p, G.TyN name |> G.t)
+      | _ -> G.PatConstructor (name, List_.map pattern ps))
   | PatList (l, ps, r) -> G.PatList (l, List_.map patlist_arg ps, r)
   (* A hash pattern matches a hash with other keys too, unless it is empty
    * or has `**nil`. *)
@@ -781,11 +805,10 @@ and pattern pat =
                | _ -> false)
              ps
       in
-      H.map_pattern ~closed (l, List_.map patlist_arg ps, r)
+      H.map_pattern ~closed (l, List_.map hash_pattern_arg ps, r)
   | PatWhen (pat, exp) -> G.PatWhen (pattern pat, expr exp)
   | PatAs (pat, id) -> G.PatAs (pattern pat, (ident id, G.empty_id_info ()))
-  | PatPin (_tk, exp) ->
-      OtherPat (("PatPin", G.fake "PatPin"), [ G.E (expr exp) ])
+  | PatPin (tk, exp) -> OtherPat (("PatPin", tk), [ G.E (expr exp) ])
 
 and patlist_arg = function
   | PArgSplat (tk, idopt) ->
@@ -797,17 +820,25 @@ and patlist_arg = function
       let exp =
         G.E (G.Call (G.IdSpecial (G.Spread, tk) |> G.e, arg |> fb) |> G.e)
       in
-      G.OtherPat (("PArgSplat", G.fake "PArgSplat"), [ exp ])
+      G.OtherPat (("PArgSplat", tk), [ exp ])
   | PArgKeyVal (p1, tk, p2) ->
       let p2 =
-        match p2 with
-        | Some p2 -> pattern p2
-        | None -> PatWildcard tk
+        match (p2, p1) with
+        | Some p2, _ -> pattern p2
+        (* `in {a:}` binds `a` *)
+        | None, PatAtom (_, AtomSimple id) -> G.PatId (id, G.empty_id_info ())
+        | None, _ -> PatWildcard tk
       in
       G.PatKeyVal (pattern p1, p2)
   | PArgPat p -> pattern p
   | PArgSplatNil (tk1, tk2) -> G.OtherPat (("PArgSplatNil", tk1), [ G.Tk tk2 ])
   | PArgEllipsis tok -> PatEllipsis tok
+
+and hash_pattern_arg = function
+  | PArgSplat (tk, Some x) ->
+      H.map_pattern_rest tk (G.PatId (ident x, G.empty_id_info ()))
+  | PArgSplat (tk, None) -> H.map_pattern_rest tk (PatWildcard tk)
+  | arg -> patlist_arg arg
 
 and type_ e =
   let e = expr e in

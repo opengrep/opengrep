@@ -67,6 +67,16 @@ module type NAMESPACES = sig
      in the scope of the type parameters of the definition. *)
   val attribute_in_type_parameter_scope :
     definition_kind -> AST_generic.attribute -> bool
+
+  (* The generic arguments of the last segment of a name are not used to
+     resolve it: the name resolves as it does without them. Otherwise a name
+     with generic arguments is not resolved. *)
+  val resolved_without_generic_arguments : bool
+
+  (* A definition of a module hides a wildcard import of the same identifier
+     wherever the two are written. Otherwise a wildcard import written after
+     the definition hides it. *)
+  val item_hides_wildcard_import : bool
 end
 
 (* A single namespace for every definition. *)
@@ -82,6 +92,9 @@ module Single : NAMESPACES = struct
   let attribute_in_type_parameter_scope (_ : definition_kind)
       (_ : AST_generic.attribute) : bool =
     true
+
+  let resolved_without_generic_arguments = false
+  let item_hides_wildcard_import = false
 end
 
 (* A single namespace, in which classes, types and type parameters bind

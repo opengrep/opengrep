@@ -363,11 +363,30 @@ let add_this_field_to_lval_env env lval_env offset taints =
       Lval_env.add env.taint_inst.lang field rest taints lval_env
   | _ -> lval_env
 
-(* Own formal parameters are bound in the sig being computed; anything
-   else is free. [effects_from_arg_updates_at_exit] handles own params
-   on the [BArg] side. *)
+(* Own formal parameters are bound in the sig being computed.
+   [effects_from_arg_updates_at_exit] handles own params on the [BArg]
+   side. *)
 let is_own_param (env : env) (var : IL.name) : bool =
   List.exists (G.SId.equal var.IL.sid) env.func.param_sids
+
+(* A variable that a callee writes is free in the function being analysed
+   unless it is bound in it: a temporary, a local variable or a parameter of
+   a named function is bound in its body. A lambda takes its variables from
+   the function that encloses it. A global, an imported name and a name with
+   no resolution are bound outside every function. *)
+let is_free_var (env : env) (var : IL.name) : bool =
+  (not (is_own_param env var))
+  && (Option.is_some env.in_lambda
+     || (not (G.SId.is_temp var.IL.sid))
+        &&
+        match !(var.IL.id_info.G.id_resolved) with
+        | Some ((G.LocalVar | G.Parameter), _) -> false
+        | Some
+            ( ( G.Global | G.GlobalName _ | G.EnclosedVar | G.ImportedEntity _
+              | G.ImportedModule _ | G.TypeName | G.Macro | G.EnumConstant ),
+              _ )
+        | None ->
+            true)
 
 let mk_param_sids (params : IL.param list) : G.SId.t list =
   List.filter_map
@@ -1908,6 +1927,8 @@ and check_tainted_expr ?(arity = 0) env exp : Taints.t * S.shape * Lval_env.t =
           | G.Append
           | G.Range
           | G.RangeInclusive
+          | G.RangeTo
+          | G.RangeToInclusive
           | G.NotNullPostfix
           | G.Length
           | G.Elvis
@@ -1942,11 +1963,26 @@ and check_tainted_expr ?(arity = 0) env exp : Taints.t * S.shape * Lval_env.t =
                      let e_taints, e_shape, lval_env =
                        check { env with lval_env } e
                      in
-                     let taints_acc =
-                       taints_acc |> Taints.union e_taints
-                       |> add_taints_from_shape e_shape
+                     let taints_acc, unknown_key_taints =
+                       match e_shape with
+                       (* A later field of the record overrides the field of
+                          [e] at its key. The fields of [e] that the record
+                          keeps are in [record_shape], whose taints are added
+                          below. The taints of [e] that none of its fields
+                          carries are those of its unknown keys. *)
+                       | S.Obj _ ->
+                           ( taints_acc |> Taints.union e_taints,
+                             Taints.diff e_taints
+                               (Shape.gather_all_taints_in_shape e_shape) )
+                       | S.Bot
+                       | S.Arg _
+                       | S.Fun _ ->
+                           ( taints_acc |> Taints.union e_taints
+                             |> add_taints_from_shape e_shape,
+                             e_taints )
                      in
-                     ((lval_env, taints_acc), `Spread e_shape)
+                     ( (lval_env, taints_acc),
+                       `Spread (unknown_key_taints, e_shape) )
                  | Entry (ke, ve) ->
                      let ke_taints, ke_shape, lval_env =
                        check { env with lval_env } ke
@@ -1970,6 +2006,19 @@ and check_tainted_expr ?(arity = 0) env exp : Taints.t * S.shape * Lval_env.t =
         let record_shape =
           Shape.record_or_dict_like_obj ~lang:env.taint_inst.lang
             taints_and_shapes
+        in
+        let taints =
+          if
+            List.exists
+              (function
+                | `Spread (_, S.Obj _) -> true
+                | `Spread _
+                | `Field _
+                | `Entry _ ->
+                    false)
+              taints_and_shapes
+          then add_taints_from_shape record_shape taints
+          else taints
         in
         (taints, record_shape, lval_env)
     | Cast (_, e) -> check env e
@@ -2182,7 +2231,7 @@ let resolve_preserved_to_sink_in_call env ~callee ~arg ~arg_offset
                 Shape.unify_shape ~lang:env.taint_inst.lang shape shape_acc,
                 Lval_env.add_control_taints lval_env control_taints )
           | ToLval { taints; var; offset; guards } ->
-              if not (is_own_param env var) then
+              if is_free_var env var then
                 record_effects env
                   [ Effect.ToLval
                       { taints;
@@ -2442,7 +2491,7 @@ let check_function_call env fun_exp args
                      shape,
                      Lval_env.add_control_taints lval_env control_taints )
                | ToLval { taints; var; offset; guards } ->
-                   if not (is_own_param env var) then
+                   if is_free_var env var then
                      record_effects env
                        [ Effect.ToLval
                            { taints;

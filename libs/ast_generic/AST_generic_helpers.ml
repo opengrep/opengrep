@@ -297,6 +297,16 @@ let map_pattern_entries (p : pattern) : pattern list bracket option =
       Option.map (fun (es, r) -> (l, es, r)) (entries [] anys)
   | _ -> None
 
+(* The rest entry of a map pattern (Ruby and Python `**rest`): it binds
+ * [rest] to the map. *)
+let map_pattern_rest (tok : tok) (rest : pattern) : pattern =
+  OtherPat (("MapPatternRest", tok), [ P rest ])
+
+let map_pattern_rest_of (p : pattern) : pattern option =
+  match p with
+  | OtherPat (("MapPatternRest", _), [ P rest ]) -> Some rest
+  | _ -> None
+
 (* In Go/Swift a pattern can be a complex expressions. It is just
  * matched for equality with the thing it's matched against, so in that
  * case it should be a pattern like | _ when expr = x.
@@ -382,9 +392,6 @@ let rec expr_to_pattern e =
   | OtherExpr (tag, [ E e ]) -> OtherPat (tag, [ P (expr_to_pattern e) ])
   | Cast (ty, _tok, expr) -> PatTyped (expr_to_pattern expr, ty)
   | LetPattern (p, {e = N (Id (i, info)); _} ) -> PatAs (p, (i, info))
-  (* coupling: emitted by Python_to_generic for `case ... if guard:`. *)
-  | OtherExpr (("CasePatWhen", _), [ E inner; E guard ]) ->
-      PatWhen (expr_to_pattern inner, guard)
   | _ -> OtherPat (("ExprToPattern", fake ""), [ E e ])
 
 exception NotAnExpr
@@ -473,7 +480,7 @@ let is_boolean_operator = function
   | LSL | LSR | ASR (* L = logic, A = Arithmetic, SL = shift left *)
   | BitOr | BitXor | BitAnd | BitNot | BitClear (* unary *)
   | Range | Nullish | NotNullPostfix | Elvis | Length
-  | RangeInclusive
+  | RangeInclusive | RangeTo | RangeToInclusive
     -> false
   | And | Or | Xor | Not
   | Eq     | NotEq

@@ -421,11 +421,12 @@ let map_equality_operator (env : env) (x : CST.equality_operator) =
   | `Eq_eq tok -> (G.Eq, (* eq_eq_custom *) str env tok)
   | `EQEQEQ tok -> (G.PhysEq, (* "===" *) str env tok)
 
-let map_range_operator (env : env) (x : CST.range_operator) =
+(* Whether the range includes its end: `...` does, `..<` does not. *)
+let map_range_operator (env : env) (x : CST.range_operator) : bool * Tok.t =
   match x with
   | `Open_ended_range_op tok ->
-      (* open_ended_range_operator_custom *) token env tok
-  | `Three_dot_op tok -> (* three_dot_operator_custom *) token env tok
+      (* open_ended_range_operator_custom *) (false, token env tok)
+  | `Three_dot_op tok -> (* three_dot_operator_custom *) (true, token env tok)
 
 let map_str_escaped_char (env : env) (x : CST.str_escaped_char) =
   match x with
@@ -1034,9 +1035,9 @@ and map_binary_expression (env : env) (x : CST.binary_expression) =
       opcall v2 [ v1; v3 ]
   | `Range_exp (v1, v2, v3) ->
       let v1 = map_expression env v1 in
-      let v2 = map_range_operator env v2 in
+      let inclusive, tok = map_range_operator env v2 in
       let v3 = map_expr_hack_at_ternary_binary_suffix env v3 in
-      G.opcall (G.Range, v2) [ v1; v3 ]
+      G.opcall ((if inclusive then G.RangeInclusive else G.Range), tok) [ v1; v3 ]
   | `Infix_exp (v1, v2, v3) ->
       let v1 = map_expression env v1 in
       let v2 = map_custom_operator env v2 in
@@ -1055,7 +1056,7 @@ and map_binary_expression (env : env) (x : CST.binary_expression) =
       let tis = (* "is" *) token env v2 in
       let ty = map_type_ env v3 in
       G.Call
-        ( G.IdSpecial (G.Instanceof, tis) |> G.e,
+        ( G.IdSpecial (G.Op G.Is, tis) |> G.e,
           Tok.unsafe_fake_bracket [ G.Arg e; G.ArgType ty ] )
       |> G.e
   | `Equa_exp (v1, v2, v3) ->
@@ -2517,8 +2518,7 @@ and map_primary_expression (env : env) (x : CST.primary_expression) : G.expr =
       let tok = (* three_dot_operator_custom *) token env tok in
       if in_pattern env then G.Ellipsis tok |> G.e
       else
-        let op = (G.Range, tok) in
-        G.opcall op [ G.L (G.Null tok) |> G.e; G.L (G.Null tok) |> G.e ]
+        G.opcall (G.Range, tok) []
 
 and map_self_expression (env : env) tok =
   G.IdSpecial (G.Self, (* "self" *) token env tok) |> G.e
@@ -3160,17 +3160,13 @@ and map_unary_expression (env : env) (x : CST.unary_expression) : G.expr =
       in
       G.OtherExpr (v1, [ G.E (map_expression env v4 |> add_label) ]) |> G.e
   | `Open_start_range_exp (v1, v2) ->
-      let v1 = map_range_operator env v1 in
+      let inclusive, tok = map_range_operator env v1 in
       let v2 = map_expression env v2 in
-      let op = (G.Range, v1) in
-      (* TODO differentiate between different range operators? Ruby currently
-       * does not. *)
-      G.opcall op [ G.L (G.Null v1) |> G.e; v2 ]
+      G.opcall ((if inclusive then G.RangeToInclusive else G.RangeTo), tok) [ v2 ]
   | `Open_end_range_exp (v1, v2) ->
       let v1 = map_expression env v1 in
       let v2 = (* three_dot_operator_custom *) token env v2 in
-      let op = (G.Range, v2) in
-      G.opcall op [ v1; G.L (G.Null v2) |> G.e ]
+      G.opcall (G.Range, v2) [ v1 ]
 
 and name_of_user_type (env : env) ((v1, v2) : CST.user_type) : G.name =
   let v1 = map_simple_user_type env v1 in

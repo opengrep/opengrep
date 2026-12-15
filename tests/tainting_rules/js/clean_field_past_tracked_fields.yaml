@@ -1,0 +1,10 @@
+rules:
+- id: taint
+  mode: taint
+  languages: [javascript]
+  message: "a clean write to one field keeps the taint of another"
+  severity: INFO
+  pattern-sources:
+    - pattern: source()
+  pattern-sinks:
+    - pattern: sink(...)

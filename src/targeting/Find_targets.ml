@@ -447,20 +447,13 @@ let filter_paths
   scanning_roots
   |> List.iter (fun (root : Fppath.t) ->
          Hashtbl.replace roots (root_ppath root) ());
-  (* The files under an ignored directory are dropped without being tested
-     and the directory is reported once, as pysemgrep did.
-
-     The fpath of a file is a prefix, the scanning root as given or as git
-     reports it, followed by its segments below the root, the same as in
-     its ppath. Dropping segments below the root from the fpath gives the
-     fpath of an ancestor. Nothing is known of the prefix, which may go
-     through a symlink, so an ignored ancestor above the root is not
-     reported here: the file is, by the filter below, as pysemgrep did.
-
-     The files under a directory below a scanning root that is not a real
-     directory, such as a symlink, are dropped too: git lists what its index
-     holds, and a repository can come with a symlink where its index has a
-     directory. *)
+  (* The files under an ignored directory are dropped untested and the
+     directory is reported once, as pysemgrep did; an ignored ancestor
+     above the scanning root is left to the filter below, since the path to
+     the root may go through a symlink. The files under a directory below a
+     scanning root that is not a real directory are dropped too: git lists
+     what its index holds, which can be a directory where the checkout has
+     a symlink. *)
   let under_dropped_dir (fppath : Fppath.t) : bool =
     (* the ancestors from the project root down; [below] is the number of
        segments of the file under the ancestor being looked at *)
