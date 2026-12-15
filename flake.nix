@@ -175,7 +175,7 @@
 # ## Some issues with our current usage of Dune and Opam
 #
 # Right now our usage of dune is a little incorrect. In every language opengrep
-# tree-sitter dune file (i.e. bash/tree-sitter/semgrep-bash), we don't pass the
+# tree-sitter dune file (i.e. python/tree-sitter/semgrep-python), we don't pass the
 # standard c/c++ flags to compile the C files. This means that the compiler
 # provided by nix doesn't know if a c++ file is a c++ file, and fails to include
 # the standard c++ library. There's an ongoing PR to fix this logic for nix, but
