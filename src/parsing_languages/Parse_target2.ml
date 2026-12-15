@@ -44,41 +44,36 @@ let aspnet_handler_text (file : Fpath.t) : string option =
     Some (Aspnet_directive.blank_header (UFile.read_file file))
   else None
 
-(* The errors of the shell parser in a parsing result: each is an error and
-   a skipped region with its text, in the order of the input, and the lines
-   of the errors that start no other skipped region count as lines with an
-   error. *)
-let add_shell_errors (file : Fpath.t) (errors : Parse_bash.error list)
-    (res : Parsing_result2.t) : Parsing_result2.t =
-  match errors with
-  | [] -> res
-  | _ :: _ ->
-      let locs = List_.map (fun (err : Parse_bash.error) -> err.loc) errors in
-      let line (loc : Tok.location) : int = loc.pos.line in
-      let counted = List_.map line res.skipped_tokens in
-      res.stat.error_line_count <-
-        res.stat.error_line_count
-        + (List_.map line locs
-          |> List.filter (fun (l : int) ->
-                 not (List.exists (Int.equal l) counted))
-          |> List.sort_uniq Int.compare |> List.length);
-      {
-        res with
-        errors =
-          res.errors
-          @ List.filter_map
-              (fun (err : Parse_bash.error) ->
-                Option.map
-                  (fun (msg : string) ->
-                    Parsing_result2.Other_error (file, msg, err.loc.pos))
-                  err.message)
-              errors;
-        skipped_tokens =
-          List.stable_sort
-            (fun (a : Tok.location) (b : Tok.location) ->
-              Int.compare a.pos.bytepos b.pos.bytepos)
-            (res.skipped_tokens @ locs);
-      }
+(* The parsing result of the program [ast] of the shell parser or of the
+   Dockerfile parser with the errors of the parser: each error is a skipped
+   region, in the order of the input, and an error when it has a message;
+   each line where an error starts counts as a line with an error. *)
+let shell_parsing_result (file : Fpath.t) (ast : AST_generic.program)
+    (errors : Parsing_error.skipped list) : Parsing_result2.t =
+  let locs =
+    List_.map (fun (err : Parsing_error.skipped) -> err.loc) errors
+    |> List.stable_sort (fun (a : Tok.location) (b : Tok.location) ->
+           Int.compare a.pos.bytepos b.pos.bytepos)
+  in
+  let stat = Parsing_stat.correct_stat !!file in
+  stat.error_line_count <-
+    List_.map (fun (loc : Tok.location) -> loc.pos.line) locs
+    |> List.sort_uniq Int.compare |> List.length;
+  {
+    ast;
+    errors =
+      List.filter_map
+        (fun (err : Parsing_error.skipped) ->
+          Option.map
+            (fun (msg : string) ->
+              Parsing_result2.Other_error (file, msg, err.loc.pos))
+            err.message)
+        errors;
+    skipped_tokens = locs;
+    inserted_tokens = [];
+    tolerated_errors = [];
+    stat;
+  }
 
 (*****************************************************************************)
 (* Entry point *)
@@ -96,15 +91,10 @@ let just_parse_with_lang lang file : Parsing_result2.t =
      locations are reported as skipped tokens like those of tree-sitter. *)
   | Lang.Bash ->
       let src, program, errors = Parse_bash.parse file in
-      add_shell_errors file errors
-        {
-          ast = Bash_to_generic.program src program;
-          errors = [];
-          skipped_tokens = [];
-          inserted_tokens = [];
-          tolerated_errors = [];
-          stat = Parsing_stat.correct_stat !!file;
-        }
+      shell_parsing_result file (Bash_to_generic.program src program) errors
+  | Lang.Dockerfile ->
+      let program, errors = Parse_dockerfile.parse file in
+      shell_parsing_result file (Dockerfile_to_generic.program program) errors
   | Lang.Yaml ->
       {
         ast =
@@ -204,17 +194,6 @@ let just_parse_with_lang lang file : Parsing_result2.t =
         ]
         Python_to_generic.program
   (* Tree-sitter only *)
-  (* The shell programs of the instructions are parsed during the
-     conversion of the tree-sitter syntax tree, and their errors are
-     added to those of tree-sitter. *)
-  | Lang.Dockerfile ->
-      let parsed, shell_errors = Parse_dockerfile_tree_sitter.parse file in
-      let res =
-        run file
-          [ TreeSitter (fun (_ : Fpath.t) -> parsed) ]
-          Dockerfile_to_generic.program
-      in
-      add_shell_errors file shell_errors res
   | Lang.Jsonnet ->
       run file
         [ TreeSitter Parse_jsonnet_tree_sitter.parse ]
