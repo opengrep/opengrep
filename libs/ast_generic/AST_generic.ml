@@ -1519,8 +1519,34 @@ and other_stmt_with_stmt_operator =
   | OSWS_Iterator
   (* Microsoft-specific C/C++ extension for Structured Exception Handling *)
   | OSWS_SEH
+  (* Bash: the redirections of a command, which the shell performs before
+   * it runs the command. The any list is the expression of the
+   * redirections. A pattern without redirections matches the statement
+   * (see Generic_vs_generic.m_stmt). *)
+  | OSWS_Redirection
+  (* Bash: a statement that runs in a subshell, a copy of the shell whose
+   * assignments do not reach the shell that runs it: '(...)', '$(...)'.
+   * The any list is empty. *)
+  | OSWS_Subshell
+  (* Bash, Dockerfile: a shell program that a shell of its own runs: the
+   * program of a Dockerfile instruction, whose any list is the token of the
+   * instruction, or the script of 'sh <<EOF', whose any list holds the
+   * variables that the script reads and that the new shell does not
+   * inherit, empty there. *)
+  | OSWS_Shell_program of shell_program_source
   (* e.g., Case/Default outside of switch in C/C++, StmtTodo in C++ *)
   | OSWS_Todo
+
+(* Where a shell program comes from *)
+and shell_program_source =
+  (* a here-document with an unquoted delimiter, which the shell of the file
+   * expands before the shell of the program reads it *)
+  | Heredoc_expanded
+  (* a here-document with a quoted delimiter, which the shell of the
+   * program reads as written *)
+  | Heredoc_literal
+  (* a Dockerfile instruction *)
+  | Instruction
 
 and other_stmt_operator =
   (* Python, C++ *)
@@ -1543,6 +1569,9 @@ and other_stmt_operator =
   | OS_Go
   | OS_Defer
   | OS_Fallthrough (* only in Switch *)
+  (* Bash ';;&' and mksh ';|' at the end of a case clause: the patterns of
+   * the next clauses are tested *)
+  | OS_CaseResume
   (* PHP *)
   | OS_GlobalComplex (* e.g., global $$x, argh *)
   (* Ruby *)

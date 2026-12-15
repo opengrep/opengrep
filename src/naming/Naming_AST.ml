@@ -2267,7 +2267,208 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
                  List.iter (fun stmt -> self#visit_stmt venv stmt) stmts) *)
       | _else_ -> super#visit_stmt venv x
   end
-  
+
+(* What the traversal of a shell finds, in the order of the source, with
+   whether it is in the body of a function *)
+type shell_event =
+  | Function_definition of string * id_info
+  | Shell_command of string * id_info * bool
+  | Subshell of stmt * bool
+  | Shell_program of stmt * bool
+  | Exported_functions of string list
+
+(* The functions that the arguments of a command export: 'export -f' and
+   'declare -fx' or 'typeset -fx' *)
+let exported_functions (args : argument list) : string list =
+  let words = H.shell_arguments_of_call args in
+  let options () : string list =
+    List.filter_map
+      (fun (w : expr) ->
+        match H.shell_literal w with
+        | Some opt when String.starts_with ~prefix:"-" opt -> Some opt
+        | Some _
+        | None ->
+            None)
+      words
+  in
+  let has (options : string list) (c : char) : bool =
+    List.exists (fun (opt : string) -> String.contains opt c) options
+  in
+  let names () : string list =
+    List.filter_map
+      (fun (w : expr) ->
+        match w.e with
+        | N (Id ((name, _), _)) -> Some name
+        | _ -> None)
+      words
+  in
+  (* 'export -fn f' removes the export attribute *)
+  match List_.map H.shell_literal (List.take 1 words) with
+  | [ Some "export" ] ->
+      let options = options () in
+      if has options 'f' && not (has options 'n') then names () else []
+  | [ Some ("declare" | "typeset") ] ->
+      let options = options () in
+      if has options 'f' && has options 'x' then names () else []
+  | _ -> []
+
+(* A shell: a function definition binds its name, when it runs, in the one
+   namespace of functions of the shell, wherever the definition is, and the
+   shell looks the first word of a command up among the functions before
+   the builtins and the programs, when the command runs, unless the word
+   contains a slash. A command in the body of a function refers to a
+   function that a definition anywhere in the shell binds, as the function
+   may run after the definition. The other statements run in the order of
+   the source, a zsh anonymous function at once, so a command outside the
+   bodies of functions refers to a function whose definition precedes it in
+   the source; a loop that runs a definition before a command of an earlier
+   iteration is not followed. Such a command takes, on its hidden callee, a
+   global name with the identity of the first definition of the name in its
+   shell. A subshell starts with the functions of the shell that runs it,
+   those [inherited] by that shell and those it binds at that point, and
+   its own definitions do not reach that shell. A shell program run by a
+   shell of its own, as the program of a Dockerfile instruction or the
+   script of 'sh <<EOF', starts with the functions that the shell that runs
+   it exports, 'export -f f' anywhere in that shell or in the shells that
+   run it ([inherited_exports]), and defines at that point. *)
+let rec resolve_shell_functions (inherited : resolved_name SMap.t)
+    (inherited_exports : SSet.t) (shell_program : any) : unit =
+  let events : shell_event list ref = ref [] in
+  let visitor =
+    object (self)
+      (* the environment: whether the node is in the body of a function *)
+      inherit [_] AST_generic.iter_no_id_info as super
+
+      method! visit_definition (in_function : bool) (definition : definition) =
+        (match definition with
+        | { name = EN (Id ((name, _), id_info)); _ }, FuncDef _ ->
+            events := Function_definition (name, id_info) :: !events
+        | _ -> ());
+        super#visit_definition in_function definition
+
+      method! visit_function_definition (_in_function : bool)
+          (fdef : function_definition) =
+        super#visit_function_definition true fdef
+
+      method! visit_stmt (in_function : bool) (x : stmt) =
+        match x.s with
+        | OtherStmtWithStmt (OSWS_Shell_program _, _, program) ->
+            events := Shell_program (program, in_function) :: !events
+        | OtherStmtWithStmt (OSWS_Subshell, _, subshell) ->
+            events := Subshell (subshell, in_function) :: !events
+        | _ -> super#visit_stmt in_function x
+
+      method! visit_expr (in_function : bool) (x : expr) =
+        match x.e with
+        | Call ({ e = Lambda fdef; _ }, args) ->
+            super#visit_function_definition in_function fdef;
+            self#visit_arguments in_function args
+        | Call (callee, (_, args, _)) ->
+            (match H.call_of_shell_command callee args with
+            | Some ({ e = N (Id ((name, _), marker_info)); _ }, _)
+              when not (String.contains name '/') ->
+                events :=
+                  Exported_functions (exported_functions args)
+                  :: Shell_command (name, marker_info, in_function)
+                  :: !events
+            | Some _
+            | None ->
+                ());
+            super#visit_expr in_function x
+        | _ -> super#visit_expr in_function x
+    end
+  in
+  visitor#visit_any false shell_program;
+  let events = List.rev !events in
+  (* the first definition of each function whose identifier has a
+     resolution *)
+  let functions : resolved_name SMap.t =
+    List.fold_left
+      (fun (functions : resolved_name SMap.t) (event : shell_event) ->
+        match event with
+        | Function_definition (name, id_info) -> (
+            match !(id_info.id_resolved) with
+            | Some (_, sid) when not (SMap.mem name functions) ->
+                SMap.add name (Global, sid) functions
+            | Some _
+            | None ->
+                functions)
+        | Shell_command _
+        | Subshell _
+        | Shell_program _
+        | Exported_functions _ ->
+            functions)
+      SMap.empty events
+  in
+  let exported : SSet.t =
+    List.fold_left
+      (fun (exported : SSet.t) (event : shell_event) ->
+        match event with
+        | Exported_functions names ->
+            List.fold_left (Fun.flip SSet.add) exported names
+        | Function_definition _
+        | Shell_command _
+        | Subshell _
+        | Shell_program _ ->
+            exported)
+      inherited_exports events
+  in
+  (* the functions that a definition of the shell can bind when the node
+     runs: all of them in the body of a function, else those whose
+     definitions precede it *)
+  let visible (defined : SSet.t) (in_function : bool) (name : string) : bool =
+    in_function || SSet.mem name defined
+  in
+  let resolve (defined : SSet.t) (event : shell_event) : SSet.t =
+    match event with
+    | Function_definition (name, _) -> SSet.add name defined
+    | Shell_command (name, marker_info, in_function) ->
+        let resolved =
+          match SMap.find_opt name functions with
+          | Some resolved when visible defined in_function name ->
+              Some resolved
+          | Some _
+          | None ->
+              SMap.find_opt name inherited
+        in
+        Option.iter
+          (fun (resolved : resolved_name) ->
+            marker_info.id_resolved := Some resolved)
+          resolved;
+        defined
+    | Subshell (subshell, in_function) ->
+        let functions =
+          SMap.union
+            (fun (_ : string) (own : resolved_name) (_ : resolved_name) ->
+              Some own)
+            (SMap.filter
+               (fun (name : string) (_ : resolved_name) ->
+                 visible defined in_function name)
+               functions)
+            inherited
+        in
+        resolve_shell_functions functions exported (S subshell);
+        defined
+    | Shell_program (program, in_function) ->
+        let functions =
+          SMap.union
+            (fun (_ : string) (own : resolved_name) (_ : resolved_name) ->
+              Some own)
+            (SMap.filter
+               (fun (name : string) (_ : resolved_name) ->
+                 SSet.mem name exported && visible defined in_function name)
+               functions)
+            (SMap.filter
+               (fun (name : string) (_ : resolved_name) ->
+                 SSet.mem name exported)
+               inherited)
+        in
+        resolve_shell_functions functions exported (S program);
+        defined
+    | Exported_functions _ -> defined
+  in
+  ignore (List.fold_left resolve SSet.empty events : SSet.t)
+
 let namespaces_of_lang (lang : Lang.t) : (module Lang_namespaces.NAMESPACES) =
   match lang with
   | Lang.Java -> (module Namespaces_java)
@@ -2300,5 +2501,9 @@ let resolve (lang : Lang.t) (prog : program) : unit =
   let visitor = new resolve_visitor env lang
   in
   visitor#visit_program () prog;
-  ()
+  match lang with
+  | Lang.Bash
+  | Lang.Dockerfile ->
+      resolve_shell_functions SMap.empty SSet.empty (Pr prog)
+  | _ -> ()
 [@@profiling]

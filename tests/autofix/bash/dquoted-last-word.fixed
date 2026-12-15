@@ -1,0 +1,2 @@
+curl -O
+curl -O && echo done

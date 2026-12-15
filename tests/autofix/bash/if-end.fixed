@@ -1,0 +1,7 @@
+case "$1" in
+  start)
+    run
+    ;;
+esac
+run_if
+run_if

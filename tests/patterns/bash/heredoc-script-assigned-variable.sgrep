@@ -1,0 +1,3 @@
+sh <<'EOF'
+sink "$secret"
+EOF

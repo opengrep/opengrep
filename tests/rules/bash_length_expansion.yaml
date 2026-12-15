@@ -1,0 +1,10 @@
+rules:
+  - id: bash-length-expansion
+    languages: [bash]
+    severity: INFO
+    message: an expansion of a variable
+    patterns:
+      - pattern: echo ${$VAR}
+      - metavariable-regex:
+          metavariable: $VAR
+          regex: "[A-Za-z].*"

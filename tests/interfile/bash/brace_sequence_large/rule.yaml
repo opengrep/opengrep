@@ -1,0 +1,12 @@
+rules:
+  - id: test-bash-brace-sequence-large
+    languages: [bash]
+    message: Tainted data reaches eval through the positional parameters after a large brace sequence
+    severity: ERROR
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: $(get_input)
+    pattern-sinks:
+      - pattern: eval ...

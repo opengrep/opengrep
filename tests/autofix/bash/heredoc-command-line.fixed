@@ -1,0 +1,12 @@
+cat -v <<EOT | sh
+hello
+EOT
+cat -v <<EOT && echo done
+hello
+EOT
+cat -v <<EOT; echo x
+hello
+EOT
+cat <<EOT | sh
+other
+EOT

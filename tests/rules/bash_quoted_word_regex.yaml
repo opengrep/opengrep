@@ -1,0 +1,10 @@
+rules:
+  - id: bash-quoted-word-regex
+    languages: [bash]
+    severity: INFO
+    message: a download from $URL
+    patterns:
+      - pattern: wget ... $URL
+      - metavariable-regex:
+          metavariable: $URL
+          regex: "https://"

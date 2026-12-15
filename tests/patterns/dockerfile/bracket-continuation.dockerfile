@@ -21,8 +21,8 @@ RUN [ -f /x ] \
     && echo [f]
 
 # Brackets on both sides of the continuation, and a continuation inside a
-# bracketed word. These parse; the reinjected continuation splits the word
-# into separate shell arguments, which is pre-existing behaviour unrelated
-# to brackets ('echo ab\<newline>cd' behaves the same way).
+# bracketed word. Docker removes the continuation, so '[g' and ']' form the
+# single word '[g]'.
+# MATCH:
 RUN echo [g\
 ]

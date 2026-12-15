@@ -7,7 +7,8 @@
    lib_parsing
    parser_dockerfile.ast
    tree-sitter-lang.dockerfile
-   parser_bash.ast_generic
+   parser_bash.parser
+   parser_bash.parser_generic
    ast_generic
  )
  (preprocess (pps ppx_deriving.show))

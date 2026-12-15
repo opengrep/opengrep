@@ -1,0 +1,10 @@
+rules:
+  - id: heredoc-script-variables
+    message: a sink in a script that another shell runs reads source_cmd
+    languages: [bash]
+    severity: ERROR
+    mode: taint
+    pattern-sources:
+      - pattern: $(source_cmd)
+    pattern-sinks:
+      - pattern: sink ...

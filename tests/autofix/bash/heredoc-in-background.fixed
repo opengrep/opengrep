@@ -1,0 +1,6 @@
+cat -v <<EOT &
+hello
+EOT
+cat <<EOT &
+other
+EOT

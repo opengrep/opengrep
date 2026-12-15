@@ -1,0 +1,9 @@
+rules:
+  - id: bash-positional
+    pattern: |
+      for x; do
+        foo
+      done
+    languages: [bash]
+    message: a loop over the positional parameters
+    severity: INFO

@@ -1,0 +1,10 @@
+paste <<A <<B
+c
+A
+d
+B
+paste <<A <<B
+x
+A
+b
+B

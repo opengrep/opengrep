@@ -1,0 +1,6 @@
+cat <<EOF; true
+$(printf ok)
+EOF
+cat <<EOF
+$(printf ok)
+EOF

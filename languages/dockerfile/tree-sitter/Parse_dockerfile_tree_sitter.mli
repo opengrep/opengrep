@@ -1,12 +1,16 @@
 (*
    Map tree-sitter-dockerfile CST to an AST.
 
-   Note that this relies on Parse_bash_tree_sitter.ml to parse
+   Note that this relies on Bash_parser to parse
    the bash constructs inside the Dockerfile.
 *)
 
+(* The program and the errors of its shell programs, in the order of the
+   input. *)
 val parse :
-  Fpath.t -> (AST_dockerfile.program, unit) Tree_sitter_run.Parsing_result.t
+  Fpath.t ->
+  (AST_dockerfile.program, unit) Tree_sitter_run.Parsing_result.t
+  * Parse_bash.error list
 
 val parse_pattern :
   string -> (AST_dockerfile.program, unit) Tree_sitter_run.Parsing_result.t

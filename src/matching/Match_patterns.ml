@@ -325,6 +325,24 @@ class ['self] check_visitor range_filter m_env has_as_metavariable
                       then Some (ref [] : Enclosure.delimiter_info Stack_.t)
                       else None
 
+    (* The patterns tried on a shell command with its redirections, the
+       alternatives with redirections: the command that the redirections wrap
+       is visited on its own, and the other patterns match it there, so that
+       a match is reported once. *)
+    val redirection_expr_rules =
+      List.filter_map
+        (fun ((pattern : AST_generic.expr), rule) ->
+          AST_generic_helpers.redirection_expr_alternatives pattern
+          |> Option.map (fun (pattern : AST_generic.expr) -> (pattern, rule)))
+        expr_rules
+
+    val redirection_stmt_rules =
+      List.filter_map
+        (fun ((pattern : AST_generic.stmt), rule) ->
+          AST_generic_helpers.redirection_alternatives pattern
+          |> Option.map (fun (pattern : AST_generic.stmt) -> (pattern, rule)))
+        stmt_rules
+
     val expr_rules = expr_rules
     val stmt_rules = stmt_rules
     val stmts_rules = stmts_rules
@@ -344,7 +362,8 @@ class ['self] check_visitor range_filter m_env has_as_metavariable
       (* this could be quite slow ... we match many sgrep patterns
        * against an expression recursively
        *)
-      expr_rules
+      (if AST_generic_helpers.is_redirection_expr x then redirection_expr_rules
+       else expr_rules)
       |> List.iter (fun (pattern, rule) ->
              (* XXX: This code could be commuted partially outside of the iteration, no? *)
              match AST_generic_helpers.range_of_any_opt (E x) with (* [e_range] *)
@@ -411,7 +430,8 @@ class ['self] check_visitor range_filter m_env has_as_metavariable
 
     (* mostly copy paste of expr code but with the _st functions *)
     method! visit_stmt env x =
-      stmt_rules
+      (if AST_generic_helpers.is_redirection_stmt x then redirection_stmt_rules
+       else stmt_rules)
       |> List.iter (fun (pattern, rule) ->
              let matches_with_env = match_st_st rule pattern x m_env in
              matches_with_env
