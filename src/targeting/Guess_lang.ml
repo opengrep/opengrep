@@ -262,7 +262,10 @@ let inspect_file_p (lang : Lang.t) path =
         Or (matches_lang lang, is_aspnet_handler_in lang)
     | Dockerfile ->
         (* TODO: add support for exact file name to lang.json *)
-        Or (is_named [ "Dockerfile"; "dockerfile" ], has_lang_extension lang)
+        Or
+          ( is_named
+              [ "Dockerfile"; "dockerfile"; "Containerfile"; "containerfile" ],
+            has_lang_extension lang )
     | Apex
     | Bash
     | C
