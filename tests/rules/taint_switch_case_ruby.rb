@@ -296,3 +296,25 @@ def hash_pattern_rest_keeps_the_other_keys(h)
     sink(rest)
   end
 end
+
+def constant_pattern_binds_the_elements(p)
+  p[0] = taint_source()
+  case p
+  in Point(a, b)
+    # ruleid: taint-switch-case-ruby
+    sink(a)
+    # ok: taint-switch-case-ruby
+    sink(b)
+  end
+end
+
+def constant_pattern_binds_the_keys(p)
+  p[:x] = taint_source()
+  case p
+  in Point(x:, y: c)
+    # ruleid: taint-switch-case-ruby
+    sink(x)
+    # ok: taint-switch-case-ruby
+    sink(c)
+  end
+end

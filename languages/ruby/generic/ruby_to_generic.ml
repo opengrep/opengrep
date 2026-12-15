@@ -768,7 +768,11 @@ and pattern pat =
   | PatDisj (p1, p2) -> G.PatDisj (pattern p1, pattern p2)
   | PatExpr e -> promote (expr e).G.e
   | PatTuple (l, ps, r) -> G.PatTuple (l, List_.map pattern ps, r)
-  | PatConstructor (qual, ps) ->
+  (* `Const(...)`, `Const[...]`: the value is an instance of the constant
+   * (`Const === value`), and its `deconstruct` or `deconstruct_keys` matches
+   * the array or hash pattern. For an array or a struct these give the
+   * elements and the members of the value, so it is a typed pattern. *)
+  | PatConstructor (qual, ps) -> (
       let name =
         match List.rev (qualified qual) with
         | [] ->
@@ -786,7 +790,9 @@ and pattern pat =
                 name_info = G.empty_id_info ();
               }
       in
-      G.PatConstructor (name, List_.map pattern ps)
+      match ps with
+      | [ p ] -> G.PatTyped (pattern p, G.TyN name |> G.t)
+      | _ -> G.PatConstructor (name, List_.map pattern ps))
   | PatList (l, ps, r) -> G.PatList (l, List_.map patlist_arg ps, r)
   (* A hash pattern matches a hash with other keys too, unless it is empty
    * or has `**nil`. *)
