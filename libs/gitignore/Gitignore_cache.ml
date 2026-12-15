@@ -44,7 +44,7 @@ let read_ignore_file_opt (t : gitignores_cache) (path : Fpath.t) :
     None
   in
   if not (Sys.file_exists (Fpath.to_string path)) then None
-  else if not (UFile.is_reg ~follow_symlinks:true path) then
+  else if not (UFile.is_reg ~follow_symlinks:false path) then
     warn "not a regular file"
   else
     match Parse_gitignore.ignore_file_contents path with

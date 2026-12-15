@@ -208,6 +208,33 @@ let tests =
              ("/subdir/a", false);
              ("/subdir/b", true);
            ]);
+      t "legacy semgrepignore with :include of a file in the parent folder"
+        (test_filter
+           [
+             File ("extra.ignore", "a.js\n");
+             dir "dir"
+               [ File (".semgrepignore", ":include ../extra.ignore\n") ];
+           ]
+           [ ("/dir/a.js", true) ]);
+      t "legacy semgrepignore with :include of a symbolic link"
+        (test_filter
+           [
+             File (".semgrepignore", ":include link\n");
+             File ("extra.ignore", "a.js\n");
+             symlink "link" "extra.ignore";
+           ]
+           [ ("/a.js", true) ]);
+      t "legacy semgrepignore with :include through a symbolic link to a folder"
+        (test_filter
+           [
+             File ("extra.ignore", "a.js\n");
+             dir "dir"
+               [
+                 File (".semgrepignore", ":include linkdir/extra.ignore\n");
+                 symlink "linkdir" "..";
+               ];
+           ]
+           [ ("/dir/a.js", true) ]);
       (* A path that is not valid UTF-8 cannot be created on every file
          system, so the warning of the directive shows that the line is
          read as one. *)
