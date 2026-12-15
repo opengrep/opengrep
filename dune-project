@@ -23,7 +23,7 @@
 (opam_file_location inside_opam_directory)
 
 ;; set here so the semgrep package below can use it and we can easily bump it
-(version 2.1.0)
+(version 2.2.0)
 
 ;; Default attributes of opam packages
 (source (github opengrep/opengrep))
