@@ -214,9 +214,7 @@ let collect_stamps (asts : G.program list) : (G.SId.t * G.expr) list =
       observations []
   end
 
-(* Returns whether the AST carries a [Sym] svalue after stamping: such a
-   file may match formulas its raw text cannot (the value's name is not in
-   the file), so content-based prefilters must not skip it. *)
+(* Returns whether the AST carries a [Sym] svalue after stamping. *)
 let apply_stamps (stamps : (G.SId.t * G.expr) list) (ast : G.program) : bool =
   let by_sid : (G.SId.t, G.expr) Hashtbl.t =
     Hashtbl.create (List.length stamps)

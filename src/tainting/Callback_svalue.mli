@@ -13,9 +13,7 @@
 val collect_stamps :
   AST_generic.program list -> (AST_generic.SId.t * AST_generic.expr) list
 
-(* Returns whether the AST carries a [Sym] svalue after stamping: such a
-   file may match formulas its raw text cannot, so content-based
-   prefilters must not skip it. *)
+(* Returns whether the AST carries a [Sym] svalue after stamping. *)
 val apply_stamps :
   (AST_generic.SId.t * AST_generic.expr) list -> AST_generic.program -> bool
 

@@ -289,6 +289,16 @@ let id_mvars_of_formula f =
                |> MvarSet.union acc 
          | __else__ -> acc) f MvarSet.empty(* simple for now, don't do any conversion *)
 
+let string_mvars_of_formula (f : R.formula) : MvarSet.t =
+  Visit_rule.visit_xpatterns
+    (fun (xp : XP.t) ~inside:_ (acc : MvarSet.t) ->
+      match xp with
+      | { pat = XP.Sem (pat, _lang); _ } ->
+          Analyze_pattern.extract_mvars_in_string_position pat
+          |> MvarSet.union acc
+      | __else__ -> acc)
+    f MvarSet.empty
+
 (*
 let rec (and_step1: Rule.formula -> cnf_step1) = fun f ->
   match f with
@@ -316,30 +326,48 @@ and leaf_step1 f =
       metavarcond_step1 x
 *)
 
-let rec (and_step1 : is_id_mvar:is_id_mvar -> cnf_step0 -> cnf_step1) =
- fun ~is_id_mvar cnf ->
+let rec (and_step1 :
+          is_id_mvar:is_id_mvar ->
+          with_strings_of_require:bool ->
+          cnf_step0 ->
+          cnf_step1) =
+ fun ~is_id_mvar ~with_strings_of_require cnf ->
   match cnf with
-  | And xs -> And (xs |> List_.filter_map (or_step1 ~is_id_mvar))
+  | And xs ->
+      And
+        (xs
+        |> List_.filter_map (or_step1 ~is_id_mvar ~with_strings_of_require))
 
-and or_step1 ~is_id_mvar cnf =
+and or_step1 ~is_id_mvar ~(with_strings_of_require : bool) cnf =
   match cnf with
   | Or xs ->
       (* old: We had `List_.filter_map` here before, but that gives the wrong
        * semantics. See NOTE "AND vs OR and filter_map". *)
-      let* ys = option_map (leaf_step1 ~is_id_mvar) xs in
+      let* ys =
+        option_map (leaf_step1 ~is_id_mvar ~with_strings_of_require) xs
+      in
       if List_.null ys then None else Some (Or ys)
 
-and leaf_step1 ~is_id_mvar f =
+and leaf_step1 ~is_id_mvar ~(with_strings_of_require : bool) f =
   match f with
   (* old: we can't filter now; too late, see comment above on step0 *)
   (*  | Not _ -> None *)
-  | LPat pat -> xpat_step1 pat
+  | LPat pat -> xpat_step1 ~with_strings_of_require pat
   | LCond x -> metavarcond_step1 ~is_id_mvar x
 
-and xpat_step1 pat =
+and xpat_step1 ~(with_strings_of_require : bool) pat =
   match pat.XP.pat with
   | XP.Sem (pat, lang) ->
-      let ids, mvars = Analyze_pattern.extract_strings_and_mvars ~lang pat in
+      let words, mvars = Analyze_pattern.extract_strings_and_mvars ~lang pat in
+      let ids =
+        List_.filter_map
+          (fun (word : Analyze_pattern.word) ->
+            match word with
+            | Text str -> Some str
+            | String_of_require str ->
+                if with_strings_of_require then Some str else None)
+          words
+      in
       Some (StringsAndMvars (ids, mvars))
   (* less: could also extract ids and mvars, but maybe no need to
    * prefilter for spacegrep; it is probably fast enough already
@@ -411,6 +439,8 @@ type step2 =
   | Idents of string list
   (* a And *)
   | Regexp2_search of Xpattern.compiled_regexp
+  | Mvar_regexp2_search of Xpattern.compiled_regexp
+  (* the regexp of a metavariable-regex *)
 [@@deriving show]
 
 type cnf_step2 = step2 cnf [@@deriving show]
@@ -427,7 +457,10 @@ let or_step2 ~caseless (Or xs) =
       | StringsAndMvars ([], _) -> raise GeneralPattern
       | StringsAndMvars (xs, _) -> Idents xs
       | Regexp re_str -> Regexp2_search (compile re_str)
-      | MvarRegexp (_mvar, re_str, _const_prop) ->
+      (* With constant propagation the regexp applies to a string that the
+         matcher computes, which no text need contain. *)
+      | MvarRegexp (_mvar, _re_str, true) -> raise GeneralPattern
+      | MvarRegexp (_mvar, re_str, false) ->
           (* The original regexp is meant to apply on a substring.
               We rewrite them to remove end-of-string anchors if possible. *)
           let re =
@@ -438,7 +471,7 @@ let or_step2 ~caseless (Or xs) =
             | None -> raise GeneralPattern
             | Some re -> re
           in
-          Regexp2_search re)
+          Mvar_regexp2_search re)
   in
   (* Remove or cases where any of the possibilities is a general pattern *)
   (* We need to do this because later, in the final regex generation,
@@ -459,7 +492,8 @@ let prefilter_formula_of_cnf_step2 (And xs) : Semgrep_prefilter_t.formula =
              ys
              |> List_.map (function
                   | Idents xs -> `Pred (`Idents xs)
-                  | Regexp2_search re ->
+                  | Regexp2_search re
+                  | Mvar_regexp2_search re ->
                       let re_str = Pcre2_.show re in
                       `Pred (`Regexp re_str))
            in
@@ -553,12 +587,15 @@ let eval_and p (And xs) =
                  m "exception while dumping: %s" (Printexc.to_string e)));
          v)
 
-let run_cnf_step2 ?(caseless=false) cnf big_str =
+(* A pattern-regex is looked for in the text of the file. An identifier and
+   a metavariable-regex are also looked for in [value_texts]. *)
+let run_cnf_step2 ?(caseless : bool = false) ~(value_texts : string)
+    (cnf : cnf_step2) (big_str : string) : bool =
   cnf
   |> eval_and (function
        | Idents xs ->
            xs
-           |> List.for_all (fun id ->
+           |> List.for_all (fun (id : string) ->
                   Log.debug (fun m -> m "check for the presence of %S" id);
                   (* TODO: matching_exact_word does not work, why??
                      because string literals and metavariables are put under
@@ -571,12 +608,19 @@ let run_cnf_step2 ?(caseless=false) cnf big_str =
                   in
                   (* Note that in case of a PCRE error, we want to assume
                      that the rule is relevant, hence ~on_error:true! *)
-                  let res = Pcre2_.unanchored_match ~on_error:true re big_str in
+                  let res =
+                    Pcre2_.unanchored_match ~on_error:true re big_str
+                    || Pcre2_.unanchored_match ~on_error:true re value_texts
+                  in
                   Log.debug (fun m -> m "result: %B" res);
                   res)
        | Regexp2_search re ->
            Log.debug (fun m -> m "check for the presence of %S" (Pcre2_.show re));
-           Pcre2_.unanchored_match re big_str)
+           Pcre2_.unanchored_match re big_str
+       | Mvar_regexp2_search re ->
+           Log.debug (fun m -> m "check for the presence of %S" (Pcre2_.show re));
+           Pcre2_.unanchored_match re big_str
+           || Pcre2_.unanchored_match re value_texts)
 [@@profiling]
 
 (*****************************************************************************)
@@ -586,7 +630,8 @@ let run_cnf_step2 ?(caseless=false) cnf big_str =
 (* see mli for more information
  * TODO: use a record.
  *)
-type prefilter = Semgrep_prefilter_t.formula * (string -> bool)
+type prefilter =
+  Semgrep_prefilter_t.formula * (value_texts:string -> string -> bool)
 
 (* see mli *)
 type prefilter_cache = (Rule_ID.t, prefilter option) Hashtbl.t Domain.DLS.key
@@ -596,12 +641,13 @@ let prefilter_formula_of_prefilter (pre : prefilter) :
   let x, _f = pre in
   x
 
-let compute_final_cnf ~caseless ~(is_id_mvar : is_id_mvar) f =
+let compute_final_cnf ~caseless ~(is_id_mvar : is_id_mvar)
+    ~(with_strings_of_require : bool) f =
   let* f = remove_not_final f in
   let cnf = cnf f in
   Log.debug (fun m -> m "cnf0 = %s" (show_cnf_step0 cnf));
   (* let cnf = and_step1 f in *)
-  let cnf : cnf_step1 = and_step1 ~is_id_mvar cnf in
+  let cnf : cnf_step1 = and_step1 ~is_id_mvar ~with_strings_of_require cnf in
   Log.debug (fun m -> m "cnf1 = %s" (show_cnf_step1 cnf));
   (* TODO: regression on vertx-sqli.yaml
      let cnf = and_step1bis_filter_general cnf in
@@ -612,7 +658,8 @@ let compute_final_cnf ~caseless ~(is_id_mvar : is_id_mvar) f =
   Some cnf
 [@@profiling]
 
-let regexp_prefilter_of_formula ~xlang f : prefilter option =
+let regexp_prefilter_of_formula ~xlang ~(with_strings_of_require : bool) f :
+    prefilter option =
   let is_id_mvar =
     match (xlang : Xlang.t) with
     | LRegex
@@ -621,17 +668,21 @@ let regexp_prefilter_of_formula ~xlang f : prefilter option =
         Fun.const true
     | L _ ->
         let id_mvars = id_mvars_of_formula f in
-        fun mvar -> MvarSet.mem mvar id_mvars
+        let string_mvars = string_mvars_of_formula f in
+        fun mvar ->
+          MvarSet.mem mvar id_mvars && not (MvarSet.mem mvar string_mvars)
   in
   let caseless = Xlang.is_caseless xlang in
   let caseless_idents = Xlang.has_caseless_identifiers xlang in
   try
-    let* final = compute_final_cnf ~caseless ~is_id_mvar f in
+    let* final =
+      compute_final_cnf ~caseless ~is_id_mvar ~with_strings_of_require f
+    in
     Some
       ( prefilter_formula_of_cnf_step2 final,
-        fun big_str ->
+        fun ~(value_texts : string) (big_str : string) ->
           try
-            run_cnf_step2 ~caseless:caseless_idents final big_str
+            run_cnf_step2 ~caseless:caseless_idents ~value_texts final big_str
             (* run_cnf_step2 (And [Or [Idents ["jsonwebtoken"]]]) big_str *)
           with
           (* can happen in spacegrep rules as we don't extract anything from t *)
@@ -660,7 +711,7 @@ let regexp_prefilter_of_taint_rule ~xlang (_rule_id, rule_tok) taint_spec =
         [ R.f (R.Or (rule_tok, sources)); R.f (R.Or (rule_tok, sinks)) ] )
     |> R.f
   in
-  regexp_prefilter_of_formula ~xlang f
+  regexp_prefilter_of_formula ~xlang ~with_strings_of_require:true f
 
 (* Interfile taint analysis seeds its call-graph subgraph from files
    containing a source OR a sink — unlike intrafile matching, the two
@@ -681,7 +732,13 @@ let regexp_prefilter_of_interfile_taint_rule ?(cache = None) (r : R.rule)
         |> List_.map (fun (sink : R.taint_sink) -> sink.sink_formula)
       in
       let f = R.f (R.Or (rule_tok, sources @ sinks)) in
-      try regexp_prefilter_of_formula ~xlang:r.target_analyzer f with
+      (* The matcher compares the string of a `require` with the constant
+         value of the argument, which the content need not contain, so the
+         string is not a word of this prefilter. *)
+      try
+        regexp_prefilter_of_formula ~xlang:r.target_analyzer
+          ~with_strings_of_require:false f
+      with
       | CNF_exploded ->
           Log.warn (fun m ->
               m "CNF size exploded on interfile prefilter for rule id %s"
@@ -716,7 +773,8 @@ let regexp_prefilter_of_rule ~cache (r : R.rule) =
       match r.mode with
       | `Search f
       | `Extract { formula = f; _ } ->
-          regexp_prefilter_of_formula ~xlang:r.target_analyzer f
+          regexp_prefilter_of_formula ~xlang:r.target_analyzer
+            ~with_strings_of_require:true f
       | `Taint spec ->
           regexp_prefilter_of_taint_rule ~xlang:r.target_analyzer r.R.id spec
       | `Steps _ -> (* TODO *) None

@@ -1,0 +1,17 @@
+rules:
+  - id: regex-on-computed-callee
+    languages: [php]
+    severity: ERROR
+    message: Tainted data reaches a callee whose computed text matches the regex.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - patterns:
+          - pattern: $F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^system$
+              constant-propagation: true

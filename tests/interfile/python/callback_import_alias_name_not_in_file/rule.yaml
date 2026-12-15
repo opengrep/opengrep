@@ -1,0 +1,13 @@
+rules:
+  - id: callback-alias-reaches-pattern
+    languages: [python]
+    severity: ERROR
+    message: An imported alias of the sink passed as a callback is called on tainted data.
+    mode: taint
+    options:
+      taint_interfile: true
+      symbolic_propagation: true
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)

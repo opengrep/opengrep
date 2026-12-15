@@ -1,0 +1,13 @@
+rules:
+  - id: alias-chain-call-reaches-pattern
+    languages: [python]
+    severity: ERROR
+    message: An imported alias of an alias of the sink is called on tainted data.
+    mode: taint
+    options:
+      taint_interfile: true
+      symbolic_propagation: true
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)

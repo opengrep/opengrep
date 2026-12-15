@@ -571,7 +571,7 @@ let test_irrelevant_rule rule_file target_file =
          | Some (f, func) ->
              let content = UFile.read_file target_file in
              let s = Semgrep_prefilter_j.string_of_formula f in
-             if func content then
+             if func ~value_texts:"" content then
                Alcotest.fail
                  (spf "Rule %s considered relevant by regex prefilter: %s"
                     (Rule_ID.to_string (fst rule.id))
@@ -632,7 +632,7 @@ let test_relevant_rule rule_file target_file =
          | Some (f, func) ->
              let content = UFile.read_file target_file in
              let s = Semgrep_prefilter_j.string_of_formula f in
-             if not (func content) then
+             if not (func ~value_texts:"" content) then
                Alcotest.fail
                  (spf
                     "Rule %s considered irrelevant by regex prefilter, so it \

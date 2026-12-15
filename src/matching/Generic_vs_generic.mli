@@ -1,3 +1,6 @@
+(* The maximum number of [Sym] values that one match follows in a row. *)
+val max_NESTED_SYMBOLIC_PROPAGATION : int
+
 (* entry points, used in the sgrep_generic visitors *)
 val m_expr_root : AST_generic.expr Matching_generic.matcher
 val m_stmt : AST_generic.stmt Matching_generic.matcher

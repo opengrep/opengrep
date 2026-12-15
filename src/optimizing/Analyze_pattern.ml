@@ -39,6 +39,14 @@ module MvarSet = Common2.StringSet
 
 type mvars = MvarSet.t
 
+type word = Text of string | String_of_require of string
+
+let string_of_word (word : word) : string =
+  match word with
+  | Text str
+  | String_of_require str ->
+      str
+
 (*****************************************************************************)
 (* Entry points *)
 (*****************************************************************************)
@@ -51,7 +59,7 @@ class ['self] extract_strings_and_mvars_visitor =
         match () with
         | _ when Mvar.is_metavar_name str -> Stack_.push str mvars
         | _ when not (Pattern.is_special_identifier ?lang str) ->
-            Stack_.push str strings
+            Stack_.push (Text str) strings
         | _ -> ()
 
       method! visit_name env x =
@@ -100,7 +108,7 @@ class ['self] extract_strings_and_mvars_visitor =
              * overapproximate taking the sub-strings, see
              * Generic_vs_generic.m_module_name_prefix. *)
             String_.split ~sep:{|/\|\\|} str
-            |> List.iter (fun s -> Stack_.push s strings);
+            |> List.iter (fun s -> Stack_.push (Text s) strings);
             super#visit_directive env x
         | _ -> super#visit_directive env x
 
@@ -121,10 +129,10 @@ class ['self] extract_strings_and_mvars_visitor =
             ( { e = IdSpecial (Require, _); _ },
               (_, [ Arg { e = L (String (_, (str, _tok), _)); _ } ], _) ) ->
             if not (Pattern.is_special_string_literal str) then
-              Stack_.push str strings
+              Stack_.push (String_of_require str) strings
         | IdSpecial (Eval, t) ->
             if Tok.is_origintok t then
-              Stack_.push (Tok.content_of_tok t) strings
+              Stack_.push (Text (Tok.content_of_tok t)) strings
         | TypedMetavar (_, _, type_) -> (
             match type_ with
             | { t = TyN (IdQualified _ as name); _ } ->
@@ -158,7 +166,7 @@ let extract_strings_and_mvars ?lang any =
   !strings, !mvars
 
 let extract_specific_strings ?lang any =
-  extract_strings_and_mvars ?lang any |> fst
+  extract_strings_and_mvars ?lang any |> fst |> List_.map string_of_word
 
 (* In general, if we encounter a `metavariable-regex` operator, we cannot
  * simply use the `regex` for pre-filtering, because the metavariable may
@@ -208,4 +216,23 @@ let extract_mvars_in_id_position_visitor_instance = new extract_mvars_in_id_posi
 let extract_mvars_in_id_position ?lang:_ any =
   let env_mvars = ref MvarSet.empty in
   extract_mvars_in_id_position_visitor_instance#visit_any env_mvars any;
+  !env_mvars
+
+class ['self] extract_mvars_in_string_position_visitor =
+    object (_self : 'self)
+      inherit [_] AST_generic.iter_no_id_info as super
+
+      method! visit_expr (mvars : MvarSet.t ref) (x : expr) =
+        match x.e with
+        | L (String (_, (str, _tok), _)) when Mvar.is_metavar_name str ->
+            mvars := MvarSet.add str !mvars
+        | _ -> super#visit_expr mvars x
+    end
+
+let extract_mvars_in_string_position_visitor_instance =
+  new extract_mvars_in_string_position_visitor
+
+let extract_mvars_in_string_position (any : Pattern.t) : mvars =
+  let env_mvars = ref MvarSet.empty in
+  extract_mvars_in_string_position_visitor_instance#visit_any env_mvars any;
   !env_mvars

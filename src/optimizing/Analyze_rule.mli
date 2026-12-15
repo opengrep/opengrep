@@ -4,8 +4,12 @@
  * skip the file (or more accurately, it means we can skip this rule
  * for this file, and if there are no more rules left for this target file,
  * we will entirely skip the file because we now parse files lazily).
+ * [value_texts] holds the texts in which the matcher finds an identifier of
+ * a pattern and that the content need not contain: an identifier and a
+ * metavariable-regex are also looked for there.
  *)
-type prefilter = Semgrep_prefilter_t.formula * (string -> bool)
+type prefilter =
+  Semgrep_prefilter_t.formula * (value_texts:string -> string -> bool)
 
 (* Computing the `regex_prefilter_of_rule` can be pretty heavy in
    Previously, we created hmemo at the toplevel of this file. This caused
@@ -47,9 +51,14 @@ val regexp_prefilter_of_rule :
  * looking for a string matching a certain regex, that regex may not match the
  * source file, but there could be a string expression that would match it at
  * runtime, and that can be known to Semgrep statically via constant folding.
+ * The string of a `require` is a word of the prefilter when
+ * [with_strings_of_require] holds.
  * *)
 val regexp_prefilter_of_formula :
-  xlang:Xlang.t -> Rule.formula -> prefilter option
+  xlang:Xlang.t ->
+  with_strings_of_require:bool ->
+  Rule.formula ->
+  prefilter option
 
 (* Prefilter for interfile taint spec extraction: a file is relevant
  * when it can match some source OR some sink.  Unlike
