@@ -841,6 +841,31 @@ and pattern env pat : stmts * lval * stmts =
        * pattern, not as a tuple. *)
       let (_s, tok), _id_info = H.id_of_name name in
       pattern env (G.PatList (G.fake "[", pats, tok))
+  (* A Python class pattern [C(p, k=q)] (PEP 634): [q] is bound to the
+   * attribute [k] of the value, and [p] to the attribute that
+   * `__match_args__` gives for its position. That attribute is not known
+   * here: it is read as a field that no code writes, which has the taint of
+   * the value as a whole. *)
+  | G.PatConstructor (name, pats) when Lang.is_python env.lang ->
+      let (_s, tok), _id_info = H.id_of_name name in
+      let tmp = fresh_var env tok in
+      let positional_stmts (position : int) (pat : G.pattern) : stmt list =
+        let eorig = Related (G.P pat) in
+        let attribute =
+          dot_offset (Printf.sprintf "__match_args__[%d]" position, tok)
+        in
+        let lval = { base = Var tmp; rev_offset = [ attribute ] } in
+        pattern_assign_statements env (mk_e (Fetch lval) eorig) ~eorig pat
+      in
+      let _positions, ss =
+        List.fold_left
+          (fun ((position : int), (ss : stmt list)) (pat : G.pattern) ->
+            if H.is_map_pair_pattern pat then
+              (position, ss @ map_pair_assign_stmts env tmp pat)
+            else (position + 1, ss @ positional_stmts position pat))
+          (0, []) pats
+      in
+      ([], lval_of_base (Var tmp), ss)
   (* The constructor may be qualified or have generic arguments, as
    * [Message::Text(t)] and [Wrapper::<String>(w)] in Rust. *)
   | G.PatConstructor (name, pats) ->

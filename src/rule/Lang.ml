@@ -99,6 +99,11 @@ let is_c_cpp lang =
   | C | Cpp -> true
   |_ -> false
 
+let is_python (lang : t) : bool =
+  match lang with
+  | Python | Python2 | Python3 -> true
+  | _ -> false
+
 let is_caseless lang =
   match lang with
   | Vb -> true
