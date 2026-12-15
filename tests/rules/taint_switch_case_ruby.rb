@@ -274,3 +274,25 @@ def splat_with_a_matching_element
     sink(taint_source())
   end
 end
+
+def hash_pattern_rest_excludes_a_matched_key(h)
+  h[:a] = taint_source()
+  case h
+  in {a: x, **rest}
+    # ruleid: taint-switch-case-ruby
+    sink(x)
+    # ok: taint-switch-case-ruby
+    sink(rest)
+  end
+end
+
+def hash_pattern_rest_keeps_the_other_keys(h)
+  h[:b] = taint_source()
+  case h
+  in {a: x, **rest}
+    # ok: taint-switch-case-ruby
+    sink(x)
+    # ruleid: taint-switch-case-ruby
+    sink(rest)
+  end
+end

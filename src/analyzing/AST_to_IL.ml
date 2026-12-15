@@ -413,6 +413,14 @@ let case_test_operator (lang : Lang.t) : G.operator =
       G.PhysEq
   | _ -> G.Eq
 
+(* The index of an element access. The Ruby front end gives the arguments of
+ * `a[i]` as an array, since `[]` takes several (`a[start, length]`); with one
+ * argument the index is that argument. *)
+let index_of_element_access (lang : Lang.t) (index : G.expr) : G.expr =
+  match (lang, index.G.e) with
+  | Lang.Ruby, G.Container (G.Array, (_, [ argument ], _)) -> argument
+  | _ -> index
+
 (* The test of a case value against the scrutinee; the value is the receiver
  * of Ruby's and Crystal's `===`. *)
 let case_value_test (lang : Lang.t) (tok : Tok.t) ~(eorig : orig)
@@ -596,7 +604,7 @@ let rec lval env eorig : stmts * lval =
   | G.ArrayAccess (e1orig, (_, e2orig, _)) ->
       let tok = G.fake "[]" in
       let ss_lv, lv1 = nested_lval env tok e1orig in
-      let ss_e2, e2 = expr env e2orig in
+      let ss_e2, e2 = expr env (index_of_element_access env.lang e2orig) in
       let offset' = { o = Index e2; oorig = SameAs eorig } in
       (ss_lv @ ss_e2, { lv1 with rev_offset = offset' :: lv1.rev_offset })
   (* PHP's array-append shorthand '$x[] = e', treated as an assignment to the
