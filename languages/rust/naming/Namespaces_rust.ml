@@ -59,3 +59,7 @@ let attribute_in_type_parameter_scope (_ : Lang_namespaces.definition_kind)
   false
 
 let resolved_without_generic_arguments = true
+
+(* an item shadows a name that a glob import brings into its scope (Rust
+   Reference, Use declarations) *)
+let item_hides_wildcard_import = true

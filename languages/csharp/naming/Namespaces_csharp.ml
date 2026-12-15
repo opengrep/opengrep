@@ -70,3 +70,4 @@ let attribute_in_type_parameter_scope
       false
 
 let resolved_without_generic_arguments = false
+let item_hides_wildcard_import = false

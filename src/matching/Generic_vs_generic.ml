@@ -638,7 +638,11 @@ let rec m_name_inner a b =
 and binding_hides_wildcard_import (lang : Lang.t) (kind : G.resolved_name_kind)
     : bool =
   match kind with
-  | G.Global -> Lang.equal lang Lang.Rust
+  | G.Global ->
+      let (module Namespaces : Lang_namespaces.NAMESPACES) =
+        Naming_AST.namespaces_of_lang lang
+      in
+      Namespaces.item_hides_wildcard_import
   | G.LocalVar
   | G.Parameter
   | G.EnclosedVar

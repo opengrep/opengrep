@@ -72,6 +72,11 @@ module type NAMESPACES = sig
      resolve it: the name resolves as it does without them. Otherwise a name
      with generic arguments is not resolved. *)
   val resolved_without_generic_arguments : bool
+
+  (* A definition of a module hides a wildcard import of the same identifier
+     wherever the two are written. Otherwise a wildcard import written after
+     the definition hides it. *)
+  val item_hides_wildcard_import : bool
 end
 
 (* A single namespace for every definition. *)
@@ -89,6 +94,7 @@ module Single : NAMESPACES = struct
     true
 
   let resolved_without_generic_arguments = false
+  let item_hides_wildcard_import = false
 end
 
 (* A single namespace, in which classes, types and type parameters bind
