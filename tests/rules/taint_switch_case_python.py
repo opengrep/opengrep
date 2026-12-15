@@ -83,3 +83,34 @@ def mapping_other_key():
         case {"j": w}:
             # ok: taint-switch-case-python
             sink(w)
+
+
+def mapping_rest_excludes_a_matched_key(v):
+    v["a"] = taint_source()
+    match v:
+        case {"a": x, **rest}:
+            # ruleid: taint-switch-case-python
+            sink(x)
+            # ok: taint-switch-case-python
+            sink(rest)
+
+
+def mapping_rest_keeps_the_other_keys(v):
+    v["b"] = taint_source()
+    match v:
+        case {"a": x, **rest}:
+            # ok: taint-switch-case-python
+            sink(x)
+            # ruleid: taint-switch-case-python
+            sink(rest)
+
+
+def mapping_key_of_a_map_built_by_writes(v):
+    v["k"] = taint_source()
+    match v:
+        case {"j": w}:
+            # ok: taint-switch-case-python
+            sink(w)
+        case {"k": z}:
+            # ruleid: taint-switch-case-python
+            sink(z)

@@ -169,3 +169,25 @@ fn field_of_a_struct_pattern_binds_nothing() {
         _ => {}
     }
 }
+
+fn tuple_scrutinee_keeps_the_fields_apart(mut p: P, q: P) {
+    p.x = taint_source();
+    match (p, q) {
+        (a, b) => {
+            // ruleid: taint-switch-case-rust
+            sink(a.x);
+            // ok: taint-switch-case-rust
+            sink(a.y);
+        }
+    }
+}
+
+fn tuple_assignment_swaps() {
+    let mut a = taint_source();
+    let mut b = 0;
+    (a, b) = (b, a);
+    // ok: taint-switch-case-rust
+    sink(a);
+    // ruleid: taint-switch-case-rust
+    sink(b);
+}

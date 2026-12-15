@@ -899,7 +899,9 @@ and pattern env pat : stmts * lval * stmts =
    * identifier binds nothing. *)
   | G.OtherPat (("Subpattern", _), [ G.I _; G.P inner ]) -> pattern env inner
   (* A pattern built by [H.map_pattern] binds what its key-value entries
-   * bind, and its rest entry binds the whole map. *)
+   * bind, and its rest entry binds the map without the keys of those
+   * entries: a copy of the map in which each of them that is a constant is
+   * cleared. *)
   | G.OtherPat ((("MapPattern" | "ClosedMapPattern"), _), _) -> (
       match H.map_pattern_entries pat with
       | Some (l, entries, r) ->
@@ -908,19 +910,47 @@ and pattern env pat : stmts * lval * stmts =
               CLJ_ME1.map_binding_entries entries
             else entries
           in
-          let pre_ss, lval, ss =
-            pattern env
-              (G.PatList (l, List.filter H.is_map_pair_pattern entries, r))
-          in
+          let pairs = List.filter H.is_map_pair_pattern entries in
+          let pre_ss, lval, ss = pattern env (G.PatList (l, pairs, r)) in
           let rest_ss =
             entries
             |> List.concat_map (fun (entry : G.pattern) ->
                    match H.map_pattern_rest_of entry with
                    | Some rest ->
-                       pattern_assign_statements env
-                         ~eorig:(Related (G.P rest))
-                         (mk_e (Fetch lval) (Related (G.P rest)))
-                         rest
+                       let eorig = Related (G.P rest) in
+                       let rest_map = fresh_var env r in
+                       let assign (lval : lval) (e : exp) : stmt =
+                         mk_s (Instr (mk_i (Assign (lval, e)) eorig))
+                       in
+                       let copy =
+                         assign (lval_of_base (Var rest_map))
+                           (mk_e (Fetch lval) eorig)
+                       in
+                       let clears =
+                         pairs
+                         |> List.concat_map (fun (pair : G.pattern) ->
+                                match map_pair_key_lval env rest_map pair with
+                                (* Only a key that is a constant is cleared:
+                                 * which key another expression gives is not
+                                 * known here. *)
+                                | Some
+                                    ( key_ss,
+                                      ({ rev_offset = [ key ]; _ } as key_lval),
+                                      _value )
+                                  when IL_helpers.offset_is_resolvable key ->
+                                    key_ss
+                                    @ [
+                                        assign key_lval
+                                          (mk_e (Literal (G.Null r)) NoOrig);
+                                      ]
+                                | Some _
+                                | None ->
+                                    [])
+                       in
+                       (copy :: clears)
+                       @ pattern_assign_statements env ~eorig
+                           (mk_e (Fetch (lval_of_base (Var rest_map))) eorig)
+                           rest
                    | None -> [])
           in
           (pre_ss, lval, ss @ rest_ss)
@@ -996,28 +1026,33 @@ and pattern env pat : stmts * lval * stmts =
  * after unwrapping, emit a [fixme_stmt] so the gap is visible in the IL
  * rather than silently dropping the binding. *)
 and map_pair_assign_stmts env tmp (pat : G.pattern) : stmt list =
+  match map_pair_key_lval env tmp pat with
+  | Some (key_ss, lval_i, val_pat) ->
+      let eorig = Related (G.P pat) in
+      key_ss
+      @ pattern_assign_statements env (mk_e (Fetch lval_i) eorig) ~eorig val_pat
+  | None -> fixme_stmt ToDo (G.P pat)
+
+(* The l-value of the key of a map pair in [tmp], after the statements that
+ * evaluate the key, and the pattern of the value of the pair. *)
+and map_pair_key_lval env (tmp : name) (pat : G.pattern) :
+    (stmt list * lval * G.pattern) option =
   match H.unwrap_map_pair_pattern pat with
   | G.PatKeyVal (key_pat, val_pat) -> (
       match key_offset_of_pattern key_pat with
       | Some offset_i ->
-          let eorig = Related (G.P pat) in
-          let lval_i = { base = Var tmp; rev_offset = [ offset_i ] } in
-          let exp = mk_e (Fetch lval_i) eorig in
-          pattern_assign_statements env exp ~eorig val_pat
+          Some ([], { base = Var tmp; rev_offset = [ offset_i ] }, val_pat)
       | None -> (
           (* a key that is a value with no static offset (Python `1`,
              `Color.RED`): the value is [tmp[key]] *)
           match key_expr_of_pattern key_pat with
           | Some key_e ->
-              let eorig = Related (G.P pat) in
               let key_ss, key = expr env key_e in
               let offset_i = { o = Index key; oorig = NoOrig } in
-              let lval_i = { base = Var tmp; rev_offset = [ offset_i ] } in
-              key_ss
-              @ pattern_assign_statements env (mk_e (Fetch lval_i) eorig) ~eorig
-                  val_pat
-          | None -> fixme_stmt ToDo (G.P pat)))
-  | _ -> fixme_stmt ToDo (G.P pat)
+              Some
+                (key_ss, { base = Var tmp; rev_offset = [ offset_i ] }, val_pat)
+          | None -> None))
+  | _ -> None
 
 and _catch_exn env exn : stmts * lval * stmts =
   match exn with
@@ -1063,11 +1098,45 @@ and expand_rest_marker_by_arity env (exp : exp) (pat : G.pattern) : G.pattern =
     | G.PatList (l, pats, r) -> expand (fun x -> G.PatList x) pats l r
     | __else__ -> pat
 
+(* The elements of a sequence literal, each with the sub-pattern that
+ * destructures it, when the pattern has one sub-pattern per element and no
+ * rest ([pm_split_rest]); with the closing token of the pattern. *)
+and destructured_elements (env : env) (exp : exp) (pat : G.pattern) :
+    (Tok.t * (exp * G.pattern) list) option =
+  match (exp.e, pat) with
+  | ( Composite ((CTuple | CArray | CList), (_, elements, _)),
+      (G.PatTuple (_, pats, tok) | G.PatList (_, pats, tok)) )
+    when not (H.is_map_pair_list pats) -> (
+      match pm_split_rest env pats with
+      | fixed, None when Int.equal (List.compare_lengths fixed elements) 0 ->
+          Some (tok, List.combine elements pats)
+      | _ -> None)
+  | _ -> None
+
 and pattern_assign_statements env ?(eorig = NoOrig) exp pat : stmt list =
   try
     let pat = expand_rest_marker_by_arity env exp pat in
-    let pre_ss, lval, post_ss = pattern env pat in
-    pre_ss @ [ mk_s (Instr (mk_i (Assign (lval, exp)) eorig)) ] @ post_ss
+    match destructured_elements env exp pat with
+    (* Each sub-pattern is bound to its element, as [pm_slot_of] reads it for
+     * the test, and the sequence is not built. Every element is copied
+     * before a sub-pattern is bound: a sub-pattern may assign a variable
+     * that a later element reads, as in [(a, b) = (b, a)]. *)
+    | Some (tok, elements) ->
+        let copies, bindings =
+          elements
+          |> List_.map (fun ((element : exp), (sub_pattern : G.pattern)) ->
+                 let copy = fresh_lval env tok in
+                 let sub_eorig = Related (G.P sub_pattern) in
+                 ( mk_s (Instr (mk_i (Assign (copy, element)) eorig)),
+                   pattern_assign_statements env ~eorig:sub_eorig
+                     (mk_e (Fetch copy) sub_eorig)
+                     sub_pattern ))
+          |> List.split
+        in
+        copies @ List.concat bindings
+    | None ->
+        let pre_ss, lval, post_ss = pattern env pat in
+        pre_ss @ [ mk_s (Instr (mk_i (Assign (lval, exp)) eorig)) ] @ post_ss
   with
   | Fixme (kind, any_generic) ->
       fixme_stmt kind any_generic
