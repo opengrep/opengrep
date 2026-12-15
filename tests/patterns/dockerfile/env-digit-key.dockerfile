@@ -1,0 +1,4 @@
+FROM x
+# MATCH:
+ENV 1E=5
+ENV E=5

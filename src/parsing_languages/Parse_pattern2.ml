@@ -45,6 +45,7 @@ let parse_pattern options lang str =
   | Lang.Bash ->
       let src, pattern = Parse_bash.parse_pattern str in
       Bash_to_generic.any src pattern
+  | Lang.Dockerfile -> Parse_dockerfile.parse_docker_or_bash_pattern str
   (* Use menhir and tree-sitter *)
   | Lang.Go ->
       let any = Parse_go.any_of_string str in
@@ -152,9 +153,6 @@ let parse_pattern options lang str =
       extract_pattern_from_tree_sitter_result res
   | Lang.Dart ->
       let res = Parse_dart_tree_sitter.parse_pattern str in
-      extract_pattern_from_tree_sitter_result res
-  | Lang.Dockerfile ->
-      let res = Parse_dockerfile_tree_sitter.parse_docker_or_bash_pattern str in
       extract_pattern_from_tree_sitter_result res
   | Lang.Hack ->
       let res = Parse_hack_tree_sitter.parse_pattern str in

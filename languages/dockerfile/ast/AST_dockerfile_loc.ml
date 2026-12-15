@@ -113,7 +113,9 @@ let cmd_instr_loc ((loc, _, _, _) : cmd_instr) = loc
 let healthcheck_loc = function
   | Healthcheck_semgrep_metavar (_, tok) -> (tok, tok)
   | Healthcheck_ellipsis tok -> (tok, tok)
-  | Healthcheck_none tok -> (tok, tok)
+  | Healthcheck_none tok
+  | Healthcheck_other_type tok ->
+      (tok, tok)
   | Healthcheck_cmd (loc, _, _) -> loc
 
 let expose_port_loc = function

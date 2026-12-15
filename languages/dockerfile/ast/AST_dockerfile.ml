@@ -220,6 +220,9 @@ type cmd_instr = loc * string wrap * run_param list * command
 
 type healthcheck =
   | Healthcheck_none of tok
+  (* a type other than NONE and CMD, without a command, which docker build
+     rejects *)
+  | Healthcheck_other_type of tok
   | Healthcheck_ellipsis of tok
   | Healthcheck_cmd of loc * param_or_ellipsis list * cmd_instr
   | Healthcheck_semgrep_metavar of string wrap
@@ -236,7 +239,7 @@ type instruction =
   | From of
       loc
       * string wrap
-      * param option
+      * param list
       * image_spec
       * (tok (* as *) * docker_string) option
   | Run of cmd_instr

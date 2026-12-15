@@ -186,6 +186,13 @@ bash-parser-test:
 	dune build @languages/bash/parser/all @languages/bash/generic/all
 	dune runtest -f --no-buffer languages/bash/parser languages/bash/generic
 
+# Builds the Dockerfile parser in languages/dockerfile/parser and runs its
+# tests.
+.PHONY: dockerfile-parser-test
+dockerfile-parser-test:
+	dune build @languages/dockerfile/parser/all
+	dune runtest -f --no-buffer languages/dockerfile/parser
+
 ###############################################################################
 # External dependencies installation targets
 ###############################################################################

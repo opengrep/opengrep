@@ -252,10 +252,6 @@ let dump_tree_sitter_cst (lang : Lang.t) (file : Fpath.t) : unit =
       Tree_sitter_python.Parse.file !!file
       |> dump_and_print_errors Tree_sitter_python.Boilerplate.dump_tree
            Tree_sitter_python.Boilerplate.dump_extras
-  | Lang.Dockerfile ->
-      Tree_sitter_dockerfile.Parse.file !!file
-      |> dump_and_print_errors Tree_sitter_dockerfile.Boilerplate.dump_tree
-           Tree_sitter_dockerfile.Boilerplate.dump_extras
   | _ -> failwith "lang not supported by ocaml-tree-sitter"
 
 let test_parse_tree_sitter lang root_paths =

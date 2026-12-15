@@ -369,7 +369,8 @@ let healthcheck env loc name (x : healthcheck) =
   match x with
   | Healthcheck_semgrep_metavar id -> call_exprs name loc [ metavar_expr id ]
   | Healthcheck_ellipsis tok -> G.Ellipsis tok |> G.e
-  | Healthcheck_none tok ->
+  | Healthcheck_none tok
+  | Healthcheck_other_type tok ->
       call_exprs name loc [ unquoted_string_expr (Tok.content_of_tok tok, tok) ]
   | Healthcheck_cmd (_cmd_loc, params, cmd) ->
       let args = healthcheck_cmd_args env params cmd in
@@ -377,8 +378,8 @@ let healthcheck env loc name (x : healthcheck) =
 
 let rec instruction_exprs env (x : instruction) : G.expr list =
   match x with
-  | From (loc, name, opt_param, image_spec, opt_alias) ->
-      let args = from (Option.to_list opt_param) image_spec opt_alias in
+  | From (loc, name, params, image_spec, opt_alias) ->
+      let args = from params image_spec opt_alias in
       [ call name loc args ]
   | Run (loc, name, params, x) -> [ cmd_instr_expr env loc name params x ]
   | Cmd (loc, name, params, x) -> [ cmd_instr_expr env loc name params x ]
