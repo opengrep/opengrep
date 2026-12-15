@@ -1,0 +1,12 @@
+rules:
+  - id: regex-anchor-at-file-end-with-resolved-name
+    languages: [python]
+    severity: ERROR
+    message: Tainted data reaches the call that ends the file.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern-regex: danger\(y\)\Z

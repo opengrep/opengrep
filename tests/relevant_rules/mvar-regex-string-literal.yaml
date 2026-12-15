@@ -1,0 +1,17 @@
+# Targets filter_irrelevant_rules.
+#
+# A metavariable that is the content of a string literal can be bound to a
+# string that the matcher computes, so the prefilter must not look for the
+# regex of its metavariable-regex in the source.
+rules:
+  - id: mvar-regex-string-literal
+    patterns:
+      - pattern-either:
+          - pattern: $X(...)
+          - pattern: sink("$X")
+      - metavariable-regex:
+          metavariable: $X
+          regex: ^abc$
+    message: the computed string matches the regex
+    languages: [python]
+    severity: WARNING

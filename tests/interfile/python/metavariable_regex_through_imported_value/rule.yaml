@@ -1,0 +1,17 @@
+rules:
+  - id: regex-on-bound-callee
+    languages: [python]
+    severity: ERROR
+    message: Tainted data reaches a callee whose value matches the regex.
+    mode: taint
+    options:
+      taint_interfile: true
+      symbolic_propagation: true
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - patterns:
+          - pattern: $F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^os\.system$

@@ -228,12 +228,80 @@ type rule_specs = {
          so the matches hold for dispatch. *)
 }
 
+(* The names that the matcher tries for an identifier besides its text. *)
+let resolved_names (info : G.id_info) : string list list =
+  match !(info.G.id_resolved) with
+  | Some ((G.ImportedEntity canonical | G.ImportedModule canonical), _) ->
+      [ canonical ]
+  | Some (G.GlobalName (canonical, alternates), _) -> canonical :: alternates
+  | _ -> []
+
+exception Value_text_unavailable
+
+(* The texts in which the matcher finds an identifier of a pattern and that
+   the text of [file] need not contain: a resolved name, and the text of a
+   [Sym] value that lies in another file, followed as far as
+   [Generic_vs_generic.m_with_symbolic_propagation] follows it. A [Sym]
+   value that lies in [file] is a node of [ast]. One text per line. [None]
+   when a [Sym] value has no range or [text_at] has no text for it. *)
+let value_texts
+    ~(text_at : Fpath.t -> Range.t -> string option)
+    (file : Fpath.t)
+    (ast : G.program) : string option =
+  let texts : (string, unit) Hashtbl.t = Hashtbl.create 16 in
+  let entered : (Fpath.t * int * int, unit) Hashtbl.t = Hashtbl.create 16 in
+  let visitor =
+    object (self)
+      inherit [_] G.iter_no_id_info as super
+
+      method! visit_id_info (_depth : int) (info : G.id_info) =
+        List.iter
+          (fun (name : string list) ->
+            Hashtbl.replace texts (String.concat "." name) ())
+          (resolved_names info)
+
+      method! visit_expr (depth : int) (e : G.expr) =
+        (match e.G.e with
+        | G.N (G.Id (_, { G.id_svalue = { contents = Some (G.Sym value) }; _ }))
+          when depth < Generic_vs_generic.max_NESTED_SYMBOLIC_PROPAGATION -> (
+            match AST_generic_helpers.range_of_any_opt (G.E value) with
+            | None -> raise Value_text_unavailable
+            | Some ((first : Tok.location), (last : Tok.location)) ->
+                let key =
+                  (first.pos.file, first.pos.bytepos, last.pos.bytepos)
+                in
+                if
+                  (not (Fpath.equal first.pos.file file))
+                  && not (Hashtbl.mem entered key)
+                then (
+                  Hashtbl.replace entered key ();
+                  (match
+                     text_at first.pos.file
+                       (Range.range_of_token_locations first last)
+                   with
+                  | Some text -> Hashtbl.replace texts text ()
+                  | None -> raise Value_text_unavailable);
+                  self#visit_expr (depth + 1) value))
+        | _ -> ());
+        super#visit_expr depth e
+    end
+  in
+  match visitor#visit_program 0 ast with
+  | () ->
+      Some
+        (Hashtbl.fold
+           (fun (text : string) () (acc : string list) -> text :: acc)
+           texts []
+        |> String.concat "\n")
+  | exception Value_text_unavailable -> None
+
 (* Formula cache is per-file to avoid byte-position collisions. *)
 let extract_specs_for_rule
     ~(lang : Lang.t)
     ~(xconf : Match_env.xconfig)
     ~prefilter
     ~(contents : (Fpath.t, string) Hashtbl.t)
+    ~(value_texts : (Fpath.t, string) Hashtbl.t)
     ~(stamped_files : (Fpath.t, unit) Hashtbl.t)
     ~(ast_table : (Fpath.t, G.program) Hashtbl.t)
     ~(matching_targets : interfile_target list)
@@ -248,18 +316,17 @@ let extract_specs_for_rule
      same-file AND), so a source-only file still seeds the subgraph;
      compiled once per rule and [contents] read once per file, both
      shared across every (rule, chunk) item. A file with no cached
-     content is kept (conservative). *)
+     content is kept (conservative), and so is a file with no entry in
+     [value_texts]. *)
   let file_is_relevant (path : Fpath.t) : bool =
-    (* A stamped file can match through a [Sym] value whose name its raw
-       text never mentions, so the content prefilter cannot rule it out. *)
-    Hashtbl.mem stamped_files path
-    ||
     match prefilter with
     | None -> true
     | Some (_formula, func) -> (
-        match Hashtbl.find_opt contents path with
-        | Some content -> func content
-        | None -> true)
+        match
+          (Hashtbl.find_opt contents path, Hashtbl.find_opt value_texts path)
+        with
+        | Some content, Some value_texts -> func ~value_texts content
+        | _ -> true)
   in
   let spec_matches_by_file :
       (Fpath.t, Match_taint_spec.source_sink_matches) Hashtbl.t =
@@ -1033,15 +1100,6 @@ let function_findings (sigs : rule_signatures) (fid : Function_id.t)
            nothing. *)
         if Option.is_none (file_of_fid fid) then []
         else
-          (* The re-extraction against [converged_db] is NOT redundant:
-             [check_fundef_with_cfg] depends on the immediately preceding
-             extraction against a db that already holds this function's own
-             converged signature (and its lambda/nested sub-signatures).
-             Checking against [converged_db] without re-extracting collapses
-             some sink ranges onto the taint origin, and skipping the
-             phase-1 summary for no-successor nodes loses source-variant
-             findings.  Both were observed on gitlab; don't optimise this
-             away without an A/B on a large corpus. *)
           let _db, findings =
             extract_and_check_function rs fid info ~detect_findings:true
               sigs.converged_db
@@ -2067,9 +2125,7 @@ let build_rule_states
      match inside the callee body (seeding the subgraph), and dispatch's
      [is_sink] agrees on the range. Stamps are inert for rules without
      [symbolic_propagation]. *)
-  (* Files whose AST carries a [Sym] svalue: their raw text need not
-     contain the value's name, so the content prefilter in
-     [extract_specs_for_rule] must not skip them. *)
+  (* Files whose AST carries a [Sym] svalue. *)
   let stamped_files : (Fpath.t, unit) Hashtbl.t = Hashtbl.create 4 in
   (* This loop runs on the coordinator, outside the parmap wrapper that
      contains a failure to its item elsewhere in this function, so a file
@@ -2161,14 +2217,19 @@ let build_rule_states
           (rule :> R.rule))
       spec_pairs
   in
-  let target_contents : (Fpath.t, string) Hashtbl.t =
-    Hashtbl.create
-      (List.fold_left
-         (fun acc (lc : lang_context) ->
-            acc + List.length lc.lc_matching_targets)
-         0 lang_contexts)
+  let n_targets : int =
+    List.fold_left
+      (fun acc (lc : lang_context) ->
+         acc + List.length lc.lc_matching_targets)
+      0 lang_contexts
   in
-  if Array.exists Option.is_some rule_prefilters then
+  let target_contents : (Fpath.t, string) Hashtbl.t =
+    Hashtbl.create n_targets
+  in
+  let target_value_texts : (Fpath.t, string) Hashtbl.t =
+    Hashtbl.create n_targets
+  in
+  if Array.exists Option.is_some rule_prefilters then (
     List.iter (fun (lc : lang_context) ->
         List.iter (fun (target : interfile_target) ->
             if not (Hashtbl.mem target_contents target.abs_path) then
@@ -2177,6 +2238,38 @@ let build_rule_states
               | exception _ -> ())
           lc.lc_matching_targets)
       lang_contexts;
+    (* The text of a value is a slice of the content of its file. A file
+       that is not a target is read through [Range.content_at_range]. *)
+    let text_at (file : Fpath.t) (range : Range.t) : string option =
+      match Hashtbl.find_opt target_contents file with
+      | Some content ->
+          if 0 <= range.start && range.start <= range.end_
+             && range.end_ < String.length content
+          then Some (String.sub content range.start (range.end_ - range.start + 1))
+          else None
+      | None -> (
+          match Range.content_at_range file range with
+          | text -> Some text
+          | exception (Unix.Unix_error _ | Sys_error _ | Invalid_argument _)
+            -> None)
+    in
+    List.iter (fun (lc : lang_context) ->
+        let asts = ast_table_for_lang target_ast_lookup lc.lc_lang in
+        List.iter (fun (target : interfile_target) ->
+            if not (Hashtbl.mem target_value_texts target.abs_path) then
+              match Hashtbl.find_opt asts target.abs_path with
+              | None -> Hashtbl.replace target_value_texts target.abs_path ""
+              | Some ast -> (
+                  match value_texts ~text_at target.abs_path ast with
+                  | Some texts ->
+                      Hashtbl.replace target_value_texts target.abs_path texts
+                  | None ->
+                      Log.info (fun m ->
+                          m "interfile prefilter: no text for a value of %s, \
+                             the file is kept"
+                            (Fpath.to_string target.abs_path))))
+          lc.lc_matching_targets)
+      lang_contexts);
   (* A failed chunk leaves the rule's seeds incomplete for this context;
      dispatching a partial seeding would find an unpredictable subset.
      Treat the rule as failed for the whole context — like a failed
@@ -2219,7 +2312,8 @@ let build_rule_states
         @@ fun () ->
         extract_specs_for_rule ~lang:lc.lc_lang ~xconf
           ~prefilter:rule_prefilters.(i)
-          ~contents:target_contents ~stamped_files
+          ~contents:target_contents ~value_texts:target_value_texts
+          ~stamped_files
           ~ast_table:(ast_table_for_lang target_ast_lookup lc.lc_lang)
           ~matching_targets:chunk rule)
       spec_chunks

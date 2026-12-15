@@ -515,20 +515,21 @@ let extract_and_check
     ~(detect_findings : bool)
     (info : fun_info)
     : Shape_and_sig.signature_database * PM.t list =
-  let updated_db, _fresh_sigs =
-    extract_signatures ?builtin_signature_db ?call_graph ~lang ~db
-      ~taint_inst ~ast info
-  in
-  (* The function keeps its converged entry: the re-extraction is not added
-     next to it, which would leave two signatures of one arity. *)
+  (* The function keeps its converged entry: an extraction writes only that
+     entry of the database, so a function that has one is not extracted
+     again. *)
   let updated_db =
-    let fid = Function_id.of_il_name info.name in
-    match Shape_and_sig.FunctionMap.find_opt fid db.Shape_and_sig.signatures with
-    | Some (converged : Shape_and_sig.SignatureSet.t) ->
-        { Shape_and_sig.signatures =
-            Shape_and_sig.FunctionMap.add fid converged
-              updated_db.Shape_and_sig.signatures }
-    | None -> updated_db
+    if
+      Shape_and_sig.FunctionMap.mem
+        (Function_id.of_il_name info.name)
+        db.Shape_and_sig.signatures
+    then db
+    else
+      let updated_db, _fresh_sigs =
+        extract_signatures ?builtin_signature_db ?call_graph ~lang ~db
+          ~taint_inst ~ast info
+      in
+      updated_db
   in
   (* For lambda assignments, keep only ToSink effects with a concrete Src match; parameterized (BArg) taint rides the signature instead. *)
   let keep_src_toSink_only (eff : Effect.t) : Effect.t option =
@@ -863,13 +864,6 @@ let check_rule per_file_formula_cache (rule : R.taint_rule) match_hook
                 match Shape_and_sig.FunctionMap.find_opt node info_map with
                 | None -> ms
                 | Some info ->
-                  (* The re-extraction against the converged db is NOT
-                     redundant: [check_fundef_with_cfg] depends on the
-                     immediately preceding extraction against a db that
-                     already holds this function's own converged signature.
-                     Skipping it collapses some sink ranges onto the taint
-                     origin (observed on gitlab); see the matching comment in
-                     [Interfile_dispatch.topo_fold]. *)
                   let _db, findings =
                     extract_and_check ?builtin_signature_db
                       ~call_graph:relevant_graph ~glob_env ~lang

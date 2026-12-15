@@ -161,7 +161,7 @@ let is_relevant_rule_for_xtarget r xconf xtarget =
             Log.info (fun m ->
                 let s = Semgrep_prefilter_j.string_of_formula prefilter_formula in
                 m "looking for %s in %s" s !!internal_path_to_content);
-            func content)
+            func ~value_texts:"" content)
   in
   if not is_relevant then
     Log.info (fun m ->

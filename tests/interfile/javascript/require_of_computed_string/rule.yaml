@@ -1,0 +1,12 @@
+rules:
+  - id: require-of-computed-string
+    languages: [javascript]
+    severity: ERROR
+    message: Tainted data reaches exec of a module required by a computed string.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: require("child_process").exec(...)

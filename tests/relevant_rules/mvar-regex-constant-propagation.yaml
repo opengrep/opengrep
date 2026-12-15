@@ -1,0 +1,15 @@
+# Targets filter_irrelevant_rules.
+#
+# A metavariable-regex with constant propagation applies to a string that the
+# matcher computes, so the prefilter must not look for its regex in the source.
+rules:
+  - id: mvar-regex-constant-propagation
+    patterns:
+      - pattern: $F(...)
+      - metavariable-regex:
+          metavariable: $F
+          regex: ^system$
+          constant-propagation: true
+    message: the computed text of a callee matches the regex
+    languages: [php]
+    severity: WARNING

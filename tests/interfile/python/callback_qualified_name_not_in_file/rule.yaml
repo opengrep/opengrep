@@ -1,0 +1,13 @@
+rules:
+  - id: callback-resolved-call-reaches-pattern
+    languages: [python]
+    severity: ERROR
+    message: An imported function passed as a callback is called on tainted data.
+    mode: taint
+    options:
+      taint_interfile: true
+      symbolic_propagation: true
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: pkg.danger(...)
