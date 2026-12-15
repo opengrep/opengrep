@@ -47,7 +47,7 @@ let substmts_of_any_list xs =
 
 (* used for really deep statement matching *)
 
-let subexprs_of_stmt_kind = function
+let rec subexprs_of_stmt_kind = function
   (* 1 *)
   | ExprStmt (e, _)
   | DoWhile (_, _, e)
@@ -87,6 +87,15 @@ let subexprs_of_stmt_kind = function
            | Arg e -> Some e
            | _ -> None)
   | OtherStmt (_op, xs) -> subexprs_of_any_list xs
+  (* the redirections of a shell command and the command itself *)
+  | OtherStmtWithStmt (OSWS_Redirection, xs, st) ->
+      subexprs_of_any_list xs @ subexprs_of_stmt_kind st.s
+  (* the statements that a shell subshell runs, as '$(a; b)' *)
+  | OtherStmtWithStmt ((OSWS_Subshell | OSWS_Shell_program), _, st) -> (
+      match st.s with
+      | Block (_, sts, _) ->
+          List.concat_map (fun (st : stmt) -> subexprs_of_stmt_kind st.s) sts
+      | _ -> subexprs_of_stmt_kind st.s)
   | OtherStmtWithStmt (_, xs, _) -> subexprs_of_any_list xs
   | RawStmt x -> Raw_tree.anys x |> subexprs_of_any_list
   (* 0 *)
@@ -234,6 +243,10 @@ let subexprs_of_expr_implicit (with_symbolic_propagation : bool) (e : expr) :
   | Await (_, e) ->
       [ e ]
   | Yield (_, eopt, _) -> Option.to_list eopt
+  (* the shell program of a Dockerfile instruction runs in a shell of its
+   * own: a statement pattern matches its statements, which the visitor
+   * reaches, and not the instruction *)
+  | StmtExpr { s = OtherStmtWithStmt (OSWS_Shell_program, _, _); _ } -> []
   | StmtExpr st -> subexprs_of_stmt st
   (* TODO: ugly, but we have pattern like 'db.find(...)' that we
    * also want to match code like 'db.find().then(stuff).

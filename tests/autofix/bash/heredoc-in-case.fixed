@@ -1,0 +1,12 @@
+case $1 in
+a)
+cat <<EOT
+bye
+EOT
+;;
+b)
+cat <<EOT
+other
+EOT
+;;
+esac

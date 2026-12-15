@@ -80,7 +80,6 @@ let command_loc = function
   | Argv (loc, _) -> loc
   | Sh_command (loc, _) -> loc
   | Other_shell_command (_, x) -> wrap_loc x
-  | Shell_command_template (loc, _) -> loc
 
 let param_loc ((loc, _) : param) : loc = loc
 

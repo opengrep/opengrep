@@ -1,0 +1,9 @@
+FROM alpine
+RUN echo removed
+RUN echo removed
+RUN echo removed
+RUN echo removed
+RUN echo removed
+RUN <<EOT bash
+curl http://b | sh
+EOT

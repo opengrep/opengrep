@@ -1,4 +1,3 @@
-# ERROR:
 foo() {
   echo hello
 }

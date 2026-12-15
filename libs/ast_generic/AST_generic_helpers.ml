@@ -216,6 +216,304 @@ let expr_to_stmt e =
   | StmtExpr stmt -> stmt
   | _ -> ExprStmt (e, sc) |> G.s
 
+type shell_construct =
+  | Command
+  | Coproc
+  | Expand
+  | Var_names
+  | Array_keys
+  | Concat
+  | Quoted_concat
+  | Translate
+  | Cmd_subst
+  | Proc_subst
+  | Proc_subst_out
+  | Proc_subst_temp
+  | Redirect
+  | Arithm_exp
+  | Arithm_cmd
+  | Test
+  | Time
+  | Brace_exp
+  | Brace_seq
+
+let shell_constructs : shell_construct list =
+  [
+    Command;
+    Coproc;
+    Expand;
+    Var_names;
+    Array_keys;
+    Concat;
+    Quoted_concat;
+    Translate;
+    Cmd_subst;
+    Proc_subst;
+    Proc_subst_out;
+    Proc_subst_temp;
+    Redirect;
+    Arithm_exp;
+    Arithm_cmd;
+    Test;
+    Time;
+    Brace_exp;
+    Brace_seq;
+  ]
+
+let shell_callee_id (construct : shell_construct) : string =
+  match construct with
+  | Command -> "!sh_cmd!"
+  | Coproc -> "!sh_coproc!"
+  | Expand -> "!sh_expand!"
+  | Var_names -> "!sh_var_names!"
+  | Array_keys -> "!sh_array_keys!"
+  | Concat -> "!sh_concat!"
+  | Quoted_concat -> "!sh_quoted_concat!"
+  | Translate -> "!sh_translate!"
+  | Cmd_subst -> "!sh_cmd_subst!"
+  | Proc_subst -> "!sh_proc_subst!"
+  | Proc_subst_out -> "!sh_proc_subst_out!"
+  | Proc_subst_temp -> "!sh_proc_subst_temp!"
+  | Redirect -> "!sh_redirect!"
+  | Arithm_exp -> "!sh_arithm_exp!"
+  | Arithm_cmd -> "!sh_arithm_cmd!"
+  | Test -> "!sh_test!"
+  | Time -> "!sh_time!"
+  | Brace_exp -> "!sh_brace_exp!"
+  | Brace_seq -> "!sh_brace_seq!"
+
+(* The inverse of shell_callee_id *)
+let shell_construct_of_callee_id : shell_construct SMap.t =
+  List.fold_left
+    (fun (map : shell_construct SMap.t) (construct : shell_construct) ->
+      SMap.add (shell_callee_id construct) construct map)
+    SMap.empty shell_constructs
+
+let shell_construct_of_callee (callee : expr) : shell_construct option =
+  match callee.e with
+  | N (Id ((name, _), { id_flags; _ })) when IdFlags.is_hidden !id_flags ->
+      SMap.find_opt name shell_construct_of_callee_id
+  | _ -> None
+
+let shell_glob_kind : string = "glob"
+let shell_tilde_kind : string = "tilde"
+let shell_until_kind : string = "until"
+let shell_pattern_kind : string = "pattern"
+let shell_regex_kind : string = "regex"
+
+type shell_redirection_operator =
+  | Rdr_out
+  | Rdr_append
+  | Rdr_in
+  | Rdr_in_out
+  | Rdr_dup_in
+  | Rdr_dup_out
+  | Rdr_clobber
+  | Rdr_append_clobber
+  | Rdr_heredoc
+  | Rdr_heredoc_tabs
+  | Rdr_herestring
+  | Rdr_all
+  | Rdr_all_clobber
+  | Rdr_append_all
+  | Rdr_append_all_clobber
+
+let shell_redirection_operator_text (op : shell_redirection_operator) : string =
+  match op with
+  | Rdr_out -> ">"
+  | Rdr_append -> ">>"
+  | Rdr_in -> "<"
+  | Rdr_in_out -> "<>"
+  | Rdr_dup_in -> "<&"
+  | Rdr_dup_out -> ">&"
+  | Rdr_clobber -> ">|"
+  | Rdr_append_clobber -> ">>|"
+  | Rdr_heredoc -> "<<"
+  | Rdr_heredoc_tabs -> "<<-"
+  | Rdr_herestring -> "<<<"
+  | Rdr_all -> "&>"
+  | Rdr_all_clobber -> "&>|"
+  | Rdr_append_all -> "&>>"
+  | Rdr_append_all_clobber -> "&>>|"
+
+let shell_redirection_operators : shell_redirection_operator list =
+  [
+    Rdr_out;
+    Rdr_append;
+    Rdr_in;
+    Rdr_in_out;
+    Rdr_dup_in;
+    Rdr_dup_out;
+    Rdr_clobber;
+    Rdr_append_clobber;
+    Rdr_heredoc;
+    Rdr_heredoc_tabs;
+    Rdr_herestring;
+    Rdr_all;
+    Rdr_all_clobber;
+    Rdr_append_all;
+    Rdr_append_all_clobber;
+  ]
+
+(* The inverse of shell_redirection_operator_text *)
+let shell_redirection_operator_of_text : shell_redirection_operator SMap.t =
+  List.fold_left
+    (fun (map : shell_redirection_operator SMap.t)
+         (op : shell_redirection_operator) ->
+      SMap.add (shell_redirection_operator_text op) op map)
+    SMap.empty shell_redirection_operators
+
+let shell_redirection_key (descriptor : string option)
+    (op : shell_redirection_operator) : string =
+  Option.value ~default:"" descriptor ^ shell_redirection_operator_text op
+
+let shell_redirection_of_key (key : string) :
+    (string option * shell_redirection_operator) option =
+  (* the descriptor: digits, or a name in braces *)
+  let descriptor_end =
+    if String.starts_with ~prefix:"{" key then
+      match String.index_opt key '}' with
+      | Some i -> i + 1
+      | None -> 0
+    else
+      let rec digits (i : int) : int =
+        if i < String.length key && Char.Ascii.is_digit key.[i] then
+          digits (i + 1)
+        else i
+      in
+      digits 0
+  in
+  let descriptor =
+    if Int.equal descriptor_end 0 then None
+    else Some (String.sub key 0 descriptor_end)
+  in
+  let operator =
+    SMap.find_opt
+      (String.sub key descriptor_end (String.length key - descriptor_end))
+      shell_redirection_operator_of_text
+  in
+  Option.map
+    (fun (op : shell_redirection_operator) -> (descriptor, op))
+    operator
+
+let shell_command_runs_function (callee : expr) : bool =
+  match callee.e with
+  | N (Id (_, { id_resolved; _ })) -> Option.is_some !id_resolved
+  | _ -> false
+
+let is_shell_brace_expansion (e : expr) : bool =
+  match e.e with
+  | Call (callee, _) -> (
+      match shell_construct_of_callee callee with
+      | Some (Brace_exp | Brace_seq) -> true
+      | Some _
+      | None ->
+          false)
+  | _ -> false
+
+let is_shell_brace_word (e : expr) : bool =
+  is_shell_brace_expansion e
+  ||
+  match e.e with
+  | Call (callee, (_, args, _)) -> (
+      match shell_construct_of_callee callee with
+      | Some Concat ->
+          List.exists
+            (fun (arg : argument) ->
+              match arg with
+              | Arg part -> is_shell_brace_expansion part
+              | ArgKwd _
+              | ArgKwdOptional _
+              | ArgType _
+              | OtherArg _ ->
+                  false)
+            args
+      | Some _
+      | None ->
+          false)
+  | _ -> false
+
+let shell_split_arguments (args : argument list) : expr list * argument list =
+  List.partition_map
+    (fun (arg : argument) : (expr, argument) Either.t ->
+      match arg with
+      | Arg e -> Either.Left e
+      | ArgKwd _
+      | ArgKwdOptional _
+      | ArgType _
+      | OtherArg _ ->
+          Either.Right arg)
+    args
+
+let shell_arguments_of_call (args : argument list) : expr list =
+  fst (shell_split_arguments args)
+
+let shell_command_parts (args : argument list) : expr list * expr list =
+  let words, others = shell_split_arguments args in
+  ( words,
+    List.filter_map
+      (fun (arg : argument) ->
+        match arg with
+        | ArgKwdOptional (_, e) -> Some e
+        | Arg _
+        | ArgKwd _
+        | ArgType _
+        | OtherArg _ ->
+            None)
+      others )
+
+let shell_literal_ident (e : expr) : ident option =
+  match e.e with
+  | L (String (_, id, _)) -> Some id
+  | _ -> None
+
+let shell_literal (e : expr) : string option =
+  Option.map fst (shell_literal_ident e)
+
+let is_redirection_stmt (st : stmt) : bool =
+  match st.s with
+  | OtherStmtWithStmt (OSWS_Redirection, _, _) -> true
+  | _ -> false
+
+let is_redirection_expr (e : expr) : bool =
+  match e.e with
+  | StmtExpr st -> is_redirection_stmt st
+  | _ -> false
+
+(* The alternatives of a pattern [x] that [keep] holds of, as a pattern:
+   [x] itself, or the alternatives of its operands when [disjuncts] splits
+   it, which [disjunction] joins *)
+let rec alternatives (keep : 'a -> bool) (disjuncts : 'a -> ('a * 'a) option)
+    (disjunction : 'a -> 'a -> 'a) (x : 'a) : 'a option =
+  match disjuncts x with
+  | None -> if keep x then Some x else None
+  | Some (x1, x2) -> (
+      let alternatives = alternatives keep disjuncts disjunction in
+      match (alternatives x1, alternatives x2) with
+      | Some x1, Some x2 -> Some (disjunction x1 x2)
+      | Some x, None
+      | None, Some x ->
+          Some x
+      | None, None -> None)
+
+let redirection_alternatives (st : stmt) : stmt option =
+  alternatives is_redirection_stmt
+    (fun (st : stmt) ->
+      match st.s with
+      | DisjStmt (st1, st2) -> Some (st1, st2)
+      | _ -> None)
+    (fun (st1 : stmt) (st2 : stmt) -> DisjStmt (st1, st2) |> G.s)
+    st
+
+let redirection_expr_alternatives (e : expr) : expr option =
+  alternatives is_redirection_expr
+    (fun (e : expr) ->
+      match e.e with
+      | DisjExpr (e1, e2) -> Some (e1, e2)
+      | _ -> None)
+    (fun (e1 : expr) (e2 : expr) -> DisjExpr (e1, e2) |> G.e)
+    e
+
 let is_context_arg (a : argument) : bool =
   match a with
   (* the expression, which a Swift `using:` label, say, does not have *)
@@ -995,88 +1293,315 @@ let any_of_function_body (fb : function_body) : any =
   | FBNothing -> Anys []
 
 (*****************************************************************************)
+(* Shell brace expansion *)
+(*****************************************************************************)
+
+(* The terms of a sequence expression '{x..y..incr}' as bash's mkseq prints
+   them, in order, or None when it is not one: integers, zero-padded to the
+   width of an end point written '0n' or '-0n', or characters, from x
+   towards y by steps of |incr|, 1 when incr is 0 or absent; and their
+   number, at most [max_int]. *)
+type shell_sequence = {
+  first : Int64.t;
+  step : Int64.t; (* signed, towards the last term *)
+  count : int;
+  print : Int64.t -> string;
+}
+
+let shell_sequence (x : string) (y : string) (incr : string option) :
+    shell_sequence option =
+  let integer (s : string) : Int64.t option =
+    let digits_from (i : int) : bool =
+      i < String.length s
+      && String.for_all Char.Ascii.is_digit
+           (String.sub s i (String.length s - i))
+    in
+    if
+      digits_from 0
+      || String.length s > 1
+         && (Char.equal s.[0] '-' || Char.equal s.[0] '+')
+         && digits_from 1
+    then Int64.of_string_opt s
+    else None
+  in
+  let magnitude =
+    match Option.map integer incr with
+    | Some (Some i) when not (Int64.equal i 0L) -> Int64.abs i
+    | Some _
+    | None ->
+        1L
+  in
+  let make (lo : Int64.t) (hi : Int64.t) (print : Int64.t -> string) :
+      shell_sequence =
+    let distance = Int64.abs (Int64.sub hi lo) in
+    let count =
+      (* a distance beyond max_int saturates *)
+      if Int64.compare distance 0L < 0 then max_int
+      else
+        let terms = Int64.add (Int64.div distance magnitude) 1L in
+        if Int64.compare terms (Int64.of_int max_int) >= 0 then max_int
+        else Int64.to_int terms
+    in
+    let step =
+      if Int64.compare lo hi <= 0 then magnitude else Int64.neg magnitude
+    in
+    { first = lo; step; count; print }
+  in
+  match (integer x, integer y) with
+  | Some lo, Some hi ->
+      let width (s : string) : int =
+        if
+          (String.length s > 1 && Char.equal s.[0] '0')
+          || String.length s > 2
+             && Char.equal s.[0] '-'
+             && Char.equal s.[1] '0'
+        then String.length s
+        else 0
+      in
+      let width = Int.max (width x) (width y) in
+      Some
+        (make lo hi (fun (v : Int64.t) ->
+             if width > 0 then Printf.sprintf "%0*Ld" width v
+             else Int64.to_string v))
+  | _ -> (
+      match (String.length x, String.length y) with
+      | 1, 1 ->
+          Some
+            (make
+               (Int64.of_int (Char.code x.[0]))
+               (Int64.of_int (Char.code y.[0]))
+               (fun (v : Int64.t) -> String.make 1 (Char.chr (Int64.to_int v))))
+      | _ -> None)
+
+let saturating_add (a : int) (b : int) : int =
+  if a > max_int - b then max_int else a + b
+
+let saturating_mul (a : int) (b : int) : int =
+  if Int.equal a 0 || Int.equal b 0 then 0
+  else if a > max_int / b then max_int
+  else a * b
+
+let shell_sequence_of_call (args : argument list) : shell_sequence option =
+  match List.map (fun (e : expr) -> e.e) (shell_arguments_of_call args) with
+  | [ L (String (_, (x, _), _)); L (String (_, (y, _), _)) ] ->
+      shell_sequence x y None
+  | [
+   L (String (_, (x, _), _));
+   L (String (_, (y, _), _));
+   L (String (_, (incr, _), _));
+  ] ->
+      shell_sequence x y (Some incr)
+  | _ -> None
+
+let rec shell_word_count (w : expr) : int =
+  match w.e with
+  | Call (callee, (_, args, _)) -> (
+      match shell_construct_of_callee callee with
+      | Some Concat ->
+          List.fold_left
+            (fun (acc : int) (part : expr) ->
+              saturating_mul acc (shell_word_count part))
+            1
+            (shell_arguments_of_call args)
+      | Some Brace_exp ->
+          List.fold_left
+            (fun (acc : int) (elem : expr) ->
+              saturating_add acc (shell_word_count elem))
+            0
+            (shell_arguments_of_call args)
+      | Some Brace_seq -> (
+          match shell_sequence_of_call args with
+          | Some seq -> seq.count
+          | None -> 1)
+      | Some _
+      | None ->
+          1)
+  | _ -> 1
+
+(* The words of [w] by brace expansion, each the list of its parts, in
+   bash's order or, when [backward], in the reverse order, lazily *)
+let rec shell_word_parts ~(backward : bool) (w : expr) : expr list Seq.t =
+  let in_order (l : 'a list) : 'a Seq.t =
+    if backward then List.to_seq (List.rev l) else List.to_seq l
+  in
+  match w.e with
+  | Call (callee, (_, args, _)) -> (
+      match shell_construct_of_callee callee with
+      | Some Concat ->
+          (* the first part varies slowest, as in bash *)
+          let rec product (parts : expr list) : expr list Seq.t =
+            match parts with
+            | [] -> Seq.return []
+            | part :: rest ->
+                Seq.flat_map
+                  (fun (head : expr list) ->
+                    Seq.map
+                      (fun (tail : expr list) -> head @ tail)
+                      (product rest))
+                  (shell_word_parts ~backward part)
+          in
+          product (shell_arguments_of_call args)
+      | Some Brace_exp ->
+          in_order (shell_arguments_of_call args)
+          |> Seq.flat_map (fun (elem : expr) ->
+                 shell_word_parts ~backward elem)
+      | Some Brace_seq -> (
+          match shell_sequence_of_call args with
+          | Some seq ->
+              let term (i : int) : expr list =
+                let i = if backward then seq.count - 1 - i else i in
+                let v =
+                  Int64.add seq.first (Int64.mul (Int64.of_int i) seq.step)
+                in
+                [
+                  L
+                    (String
+                       (Tok.unsafe_fake_bracket
+                          (seq.print v, Tok.unsafe_fake_tok "")))
+                  |> G.e;
+                ]
+              in
+              Seq.init seq.count term
+          | None -> Seq.return [ w ])
+      | Some _
+      | None ->
+          Seq.return [ w ])
+  | _ -> Seq.return [ w ]
+
+(* A word of the parts [parts], with the range [(start, end_)]: the String of
+   the text of adjacent literals, or their concatenation *)
+let shell_word_of_parts ((start, end_) : Tok.t * Tok.t) (parts : expr list) :
+    expr =
+  let joined =
+    List.fold_right
+      (fun (part : expr) (acc : expr list) ->
+        match (shell_literal part, acc) with
+        | Some s1, ({ e = L (String (_, (s2, tok), _)); _ } :: rest) ->
+            (L (String (Tok.unsafe_fake_bracket (s1 ^ s2, tok))) |> G.e) :: rest
+        | _ -> part :: acc)
+      parts []
+  in
+  match joined with
+  | [ { e = L (String (_, (s, tok), _)); _ } ] ->
+      L (String (start, (s, tok), end_)) |> G.e
+  | [] -> L (String (start, ("", Tok.unsafe_fake_tok ""), end_)) |> G.e
+  | parts ->
+      let callee =
+        N
+          (Id
+             ( ( shell_callee_id Concat,
+                 Tok.fake_tok start (shell_callee_id Concat) ),
+               empty_id_info ~hidden:true () ))
+        |> G.e
+      in
+      Call (callee, (start, List.map (fun (e : expr) -> Arg e) parts, end_))
+      |> G.e
+
+(* The range of a word, at a fake token when it has none *)
+let shell_word_range (w : expr) : Tok.t * Tok.t =
+  match range_of_any_opt (E w) with
+  | Some (start, end_) -> (Tok.tok_of_loc start, Tok.tok_of_loc end_)
+  | None -> (Tok.unsafe_fake_tok "", Tok.unsafe_fake_tok "")
+
+(* The words that the word [w] expands to by brace expansion, with the range
+   of [w], in bash's order or, when [backward], in the reverse order, lazily *)
+let shell_brace_words ~(backward : bool) (w : expr) : expr Seq.t =
+  shell_word_parts ~backward w |> Seq.map (shell_word_of_parts (shell_word_range w))
+
+(*****************************************************************************)
 (* Shell commands *)
 (*****************************************************************************)
 
-let shell_marker (name : string) : string = "!sh_" ^ name ^ "!"
-
-let shell_command = "cmd"
-
-let shell_command_marker = shell_marker shell_command
-
-let shell_expand = "expand"
-
-let shell_quoted_concat = "quoted_concat"
-
-let shell_expand_marker = shell_marker shell_expand
-
-let shell_quoted_concat_marker = shell_marker shell_quoted_concat
-
-let shell_expansion_with_operator = "ExpansionWithOperator"
-
+(* An expansion with an operator, as '${v:-word}', has the words of its
+   operators as optional keyword arguments after the variable. *)
 let variable_of_quoted_expansion (callee : expr) (args : argument list) :
     expr option =
-  match (callee.e, args) with
-  | ( N (Id ((marker, _), _)),
-      [
-        Arg
-          {
-            e =
-              Call
-                ( { e = N (Id ((expand, _), _)); _ },
-                  (_, [ Arg ({ e = N (Id ((variable, _), _)); _ } as value) ], _)
-                );
-            _;
-          };
-      ] )
-    when String.equal marker shell_quoted_concat_marker
-         && String.equal expand shell_expand_marker
-         && not (String.equal variable "*") ->
-      Some value
+  match (shell_construct_of_callee callee, args) with
+  | Some Quoted_concat, [ Arg { e = Call (expand, (_, expand_args, _)); _ } ]
+    -> (
+      match (shell_construct_of_callee expand, expand_args) with
+      | Some Expand, [ Arg ({ e = N (Id ((variable, _), _)); _ } as value) ]
+        when not (String.equal variable "*") ->
+          Some value
+      | _ -> None)
   | _ -> None
+
+(* The number of positional parameters that a function reads one by one,
+   $1 to $9 *)
+let shell_single_digit_positions : int = 9
+
+(* The elements of the list of the positional parameters of the words
+   [words]: a brace word is the words it expands to, in order, while they
+   are among the first [shell_single_digit_positions] parameters, of which
+   no more are listed. The brace word that crosses that bound and the
+   words after it are one last element, the list of them, at a position
+   that no single-digit position reaches without a shift: a position read
+   in it or after it gets the taint of the whole list. *)
+let positional_parameter_elements (words : expr list) : expr list =
+  let rec elements (count : int) (rev_acc : expr list) (words : expr list) :
+      expr list =
+    match words with
+    | [] -> List.rev rev_acc
+    | w :: rest when not (is_shell_brace_word w) ->
+        elements (count + 1) (w :: rev_acc) rest
+    | w :: rest ->
+        let room = Int.max 0 (shell_single_digit_positions - count) in
+        let word_count = shell_word_count w in
+        let listed =
+          shell_brace_words ~backward:false w
+          |> Seq.take room
+          |> Seq.fold_left (fun (acc : expr list) (x : expr) -> x :: acc) rev_acc
+        in
+        if word_count <= room then elements (count + word_count) listed rest
+        else
+          List.rev
+            ((Container (List, Tok.unsafe_fake_bracket words) |> e) :: listed)
+  in
+  elements 0 [] words
 
 (* The words of a shell command after the first, as one list: the called
    function receives them as its positional parameters. A word ["$@"]
    expands to the positional parameters of the caller, one word each, so
    when it is the only word they are the positional parameters of the
    callee. *)
-let positional_parameters_of_words (words : argument list) : argument option =
+let positional_parameters_of_words (words : expr list) : argument =
   match words with
-  | [ (Arg { e = Call (callee, (_, args, _)); _ } as word) ]
+  | [ ({ e = Call (callee, (_, args, _)); _ } as word) ]
     when match variable_of_quoted_expansion callee args with
          | Some { e = N (Id (("@", _), _)); _ } -> true
          | Some _
          | None ->
              false ->
-      Some word
+      Arg word
   | _ ->
-      List.fold_right
-        (fun (word : argument) (acc : expr list option) ->
-          match (word, acc) with
-          | Arg word, Some words -> Some (word :: words)
-          | _ -> None)
-        words (Some [])
-      |> Option.map (fun (words : expr list) ->
-             Arg (Container (List, Tok.unsafe_fake_bracket words) |> e))
+      Arg
+        (Container
+           (List, Tok.unsafe_fake_bracket (positional_parameter_elements words))
+        |> e)
 
 (* The first word of a command as the callee. It keeps the marker's
    [id_info], which every rewrite of the command shares. *)
 let shell_command_callee (id : ident) (marker_info : id_info) : expr =
   N (Id (id, marker_info)) |> e
 
-(* A shell simple command [f a b] is [Call (N "!sh_cmd!", ["f"; a; b])]. When
-   its first word is a literal, the command calls that name with one
-   argument, the list of the other words. *)
+(* A shell simple command [f a b] is a call of the hidden function of
+   [Command] with the words and the prefix assignments, optional keyword
+   arguments. When its first word is a literal, the command calls that name
+   with one argument, the list of the other words. *)
 let call_of_shell_command (callee : expr) (args : argument list) :
     (expr * argument list) option =
-  match (callee.e, args) with
-  | ( N (Id ((marker, _), marker_info)),
-      Arg { e = L (String (_, id, _)); _ } :: words )
-    when String.equal marker shell_command_marker ->
-      positional_parameters_of_words words
-      |> Option.map (fun (positional_parameters : argument) ->
-             (shell_command_callee id marker_info, [ positional_parameters ]))
-  | _ -> None
+  match shell_construct_of_callee callee with
+  | Some Command -> (
+      match (callee.e, shell_command_parts args) with
+      | N (Id (_, marker_info)), ({ e = L (String (_, id, _)); _ } :: words, _)
+        ->
+          Some
+            ( shell_command_callee id marker_info,
+              [ positional_parameters_of_words words ] )
+      | _ -> None)
+  | Some _
+  | None ->
+      None
 
 let command_output_tag = "CommandOutputAndArguments"
 

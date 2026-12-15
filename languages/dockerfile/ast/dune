@@ -5,7 +5,7 @@
  (libraries
    commons
    lib_parsing
-   parser_bash.ast
+   parser_bash.parser
  )
  (preprocess (pps ppx_deriving.show))
 )

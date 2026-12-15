@@ -1,0 +1,6 @@
+rules:
+  - id: eval
+    languages: [bash]
+    severity: INFO
+    message: eval
+    pattern: eval ...

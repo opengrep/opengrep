@@ -1,0 +1,9 @@
+start_service "$1"
+if true; then
+  echo a
+fi
+if false; then
+  echo b
+else
+  echo c
+fi

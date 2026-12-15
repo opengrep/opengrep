@@ -1,0 +1,10 @@
+--- begin input files ---
+continued-word.dockerfile
+dockerfile-continued-word.yaml
+--- end input files ---
+Initialized empty Git repository in <TMP>/<MASKED>/.git/
+[main (root-commit) <MASKED>] Add files
+ 2 files changed, 9 insertions(+)
+ create mode 100644 continued-word.dockerfile
+ create mode 100644 dockerfile-continued-word.yaml
+{"version":"<MASKED>","results":[{"check_id":"echo-argument","path":"continued-word.dockerfile","start":{"line":2,"col":1,"offset":12},"end":{"line":3,"col":3,"offset":27},"extra":{"metavars":{"$X":{"start":{"line":2,"col":10,"offset":21},"end":{"line":3,"col":3,"offset":27},"abstract_content":"gh\\\nij"}},"message":"echo gh\\\nij","metadata":{},"severity":"INFO","fingerprint":"016413f541fc3fea4dc0a07474f1e239784e19be7899f712e23042552a84ce98b89f7a9725791cb8e5f9cbe764ad6cd6b3f2792df94e3e78406f76615062242b_0","lines":"RUN echo gh\\\nij","is_ignored":false,"validation_state":"NO_VALIDATOR","engine_kind":"Opengrep"}}],"errors":[],"paths":{"scanned":["continued-word.dockerfile"]},"interfile_languages_used":[],"skipped_rules":[]}

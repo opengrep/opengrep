@@ -1,0 +1,6 @@
+rules:
+  - id: echo
+    languages: [bash]
+    severity: INFO
+    message: echo $X
+    pattern: echo $X

@@ -1,0 +1,2 @@
+rm !(keep)
+rm !(other)
