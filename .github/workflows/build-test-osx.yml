@@ -56,7 +56,11 @@ jobs:
             ${{ runner.os }}-${{ runner.arch }}-v1-opam-${{ matrix.ocaml_version }}-
           path: ~/.opam
       - name: Install dependencies
+        if: ${{ inputs.arch != 'x86_64' }}
         run: ./scripts/osx-setup-for-release.sh ${{ matrix.ocaml_version }}
+      - name: Install dependencies (x86_64)
+        if: ${{ inputs.arch == 'x86_64' }}
+        run: ./scripts/osx-x86-setup-for-release.sh ${{ matrix.ocaml_version }}
       - name: Compile opengrep
         run: opam exec -- make core
       - name: Test opengrep
