@@ -1,0 +1,19 @@
+rules:
+  - id: partial-parse-reported-once
+    languages: [python]
+    severity: WARNING
+    message: >
+      A target the parser only partially parses is reported as partially
+      analysed once when a pattern rule in the same scan parses it as well.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: input()
+    pattern-sinks:
+      - pattern: os.system(...)
+  - id: pattern-rule-accepted-by-prefilter
+    languages: [python]
+    severity: WARNING
+    message: A call to pickle.loads.
+    pattern: pickle.loads(...)

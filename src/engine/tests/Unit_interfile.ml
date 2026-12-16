@@ -155,10 +155,28 @@ let run_test ?(enable_interfile = true) ?(taint_intrafile = true)
                let (file, line) = TCM.location_of_core_error err in
                (relative_to_cwd file, line))
       in
+      (* The comparison below is one of sets, so a repeated error is checked
+         here. *)
+      let compare_error ((file1, line1) : Fpath.t * int)
+          ((file2, line2) : Fpath.t * int) : int =
+        match Fpath.compare file1 file2 with
+        | 0 -> Int.compare line1 line2
+        | order -> order
+      in
+      let error_is_repeated =
+        not
+          (Int.equal 0
+             (List.compare_lengths actual_errors
+                (List.sort_uniq compare_error actual_errors)))
+      in
       (* Reset globals (even on failure) so cases stay isolated. *)
       Fun.protect
         ~finally:(fun () -> Globals.reset ())
         (fun () ->
+          if error_is_repeated then
+            failwith
+              (spf "interfile case %s reports a parse error more than once"
+                 !!test_dir);
           TCM.compare_actual_to_expected_for_alcotest
             ~to_location:Fun.id actual expected;
           TCM.compare_actual_to_expected_for_alcotest

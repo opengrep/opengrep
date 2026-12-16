@@ -1,0 +1,20 @@
+rules:
+  - id: partial-parse-with-pattern-rule
+    languages: [python]
+    severity: WARNING
+    message: >
+      A target the parser only partially parses is reported as partially
+      analysed when a pattern rule whose prefilter rejects the target is in
+      the same scan.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: input()
+    pattern-sinks:
+      - pattern: os.system(...)
+  - id: pattern-rule-rejected-by-prefilter
+    languages: [python]
+    severity: WARNING
+    message: A call to pickle.loads.
+    pattern: pickle.loads(...)
