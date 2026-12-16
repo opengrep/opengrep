@@ -31,10 +31,12 @@ val summary_of_skipped :
 val pp_summary : Skin_model.Summary.t Fmt.t
 
 (* The timeouts of the scan, one warning per file with the ids of the rules
-   that timed out, and whether --timeout-threshold stopped the file.
+   that timed out, and whether --timeout-threshold stopped the file; a rule
+   for which [is_interfile] holds does not count towards the threshold.
    Printed on stderr in text mode. *)
 val pp_timeout_warnings :
   timeout_threshold:int ->
+  is_interfile:(Rule_ID.t -> bool) ->
   Format.formatter ->
   Semgrep_output_v1_t.cli_error list ->
   unit

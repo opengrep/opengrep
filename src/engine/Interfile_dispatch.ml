@@ -212,20 +212,27 @@ let rule_timeout_error (rule_id : Rule_ID.t) : E.t =
         (Rule_ID.to_string rule_id));
   E.mk_error ~rule_id Out.Timeout
 
+(* The source/sink matching of a rule on a file. *)
+type file_extraction =
+  | Extracted of Match_taint_spec.source_sink_matches
+  | Extraction_timeout
+      (* the extraction exceeded the rule's [--timeout] on the file *)
+
 type rule_specs = {
   rs_rule : R.taint_rule;
   rs_sources : Function_id.t list;
   rs_sinks : Function_id.t list;
-  rs_errors : E.t list;  (* targets whose extraction failed *)
+  rs_errors : E.t list;  (* targets whose extraction failed or timed out *)
   rs_target_files : FpathSet.t;
       (* the rule's targets: the scan's, less what its paths: excludes *)
-  rs_spec_matches : (Fpath.t, Match_taint_spec.source_sink_matches) Hashtbl.t;
+  rs_spec_matches : (Fpath.t, file_extraction) Hashtbl.t;
       (* the source/sink matches of extraction, by normalized absolute
          path, so [init_file] does not match them on the file a second time;
          [init_file] matches the propagators and sanitizers, which only the
          files of the rule's subgraph need.  Matching is positional, and the
          extraction and dispatch read the same AST (see [stamped_files]),
-         so the matches hold for dispatch. *)
+         so the matches hold for dispatch.  A file whose extraction timed
+         out is matched no further. *)
 }
 
 (* The names that the matcher tries for an identifier besides its text. *)
@@ -299,6 +306,7 @@ let value_texts
 let extract_specs_for_rule
     ~(lang : Lang.t)
     ~(xconf : Match_env.xconfig)
+    ~(timeout : Match_rules.timeout_config option)
     ~prefilter
     ~(contents : (Fpath.t, string) Hashtbl.t)
     ~(value_texts : (Fpath.t, string) Hashtbl.t)
@@ -328,8 +336,7 @@ let extract_specs_for_rule
         | Some content, Some value_texts -> func ~value_texts content
         | _ -> true)
   in
-  let spec_matches_by_file :
-      (Fpath.t, Match_taint_spec.source_sink_matches) Hashtbl.t =
+  let spec_matches_by_file : (Fpath.t, file_extraction) Hashtbl.t =
     Hashtbl.create (List.length matching_targets)
   in
   let sources, sinks, errors =
@@ -346,27 +353,6 @@ let extract_specs_for_rule
           let formula_cache =
             Formula_cache.mk_specialized_formula_cache [rule]
           in
-          match
-            Match_taint_spec.source_sink_matches_of_taint_rule
-              ~per_file_formula_cache:formula_cache xconf
-              (Match_taint_spec.xtarget_of_file
-                 ~lazy_linecol:
-                   (lazy (Pos.full_converters_large target.abs_path))
-                 target.abs_path (ast, []) rule)
-              rule
-          with
-          | exception exn ->
-            (* contained to the file: its sources and sinks are missing *)
-            let exn = Exception.catch exn in
-            Log.warn (fun m ->
-                m "interfile spec_extract: %s on %s, skipping the file"
-                  (Exception.to_string exn)
-                  (Fpath.to_string target.abs_path));
-            (src_acc, snk_acc,
-             file_error ~rule_id ~file:target.abs_path exn :: err_acc)
-          | (spec_matches : Match_taint_spec.source_sink_matches) ->
-          Hashtbl.replace spec_matches_by_file
-            (Fpath.normalize target.abs_path) spec_matches;
           let resolve_ranges (ranges : Range.t list)
               : Function_id.t list =
             if List_.null ranges then []
@@ -380,16 +366,56 @@ let extract_specs_for_rule
                            target.path_root fid)
               ) fids
           in
-          let source_ranges =
-            spec_matches.Match_taint_spec.sources
-            |> List.map (fun (rwm, _src) -> rwm.Range_with_metavars.r)
-          in
-          let sink_ranges =
-            spec_matches.Match_taint_spec.sinks
-            |> List.map (fun (rwm, _snk) -> rwm.Range_with_metavars.r)
-          in
-          let source_fids = resolve_ranges source_ranges in
-          let sink_fids = resolve_ranges sink_ranges in
+          match
+            Match_rules.timeout_function (rule :> R.rule) target.abs_path
+              timeout (fun () ->
+                let spec_matches =
+                  Match_taint_spec.source_sink_matches_of_taint_rule
+                    ~per_file_formula_cache:formula_cache xconf
+                    (Match_taint_spec.xtarget_of_file
+                       ~lazy_linecol:
+                         (lazy (Pos.full_converters_large target.abs_path))
+                       target.abs_path (ast, []) rule)
+                    rule
+                in
+                let source_ranges =
+                  spec_matches.Match_taint_spec.sources
+                  |> List.map
+                       (fun ((rwm : Range_with_metavars.t),
+                             (_src : R.taint_source)) ->
+                         rwm.Range_with_metavars.r)
+                in
+                let sink_ranges =
+                  spec_matches.Match_taint_spec.sinks
+                  |> List.map
+                       (fun ((rwm : Range_with_metavars.t),
+                             (_snk : R.taint_sink)) ->
+                         rwm.Range_with_metavars.r)
+                in
+                (spec_matches, resolve_ranges source_ranges,
+                 resolve_ranges sink_ranges))
+          with
+          | exception exn ->
+            (* contained to the file: its sources and sinks are missing *)
+            let exn = Exception.catch exn in
+            Log.warn (fun m ->
+                m "interfile spec_extract: %s on %s, skipping the file"
+                  (Exception.to_string exn)
+                  (Fpath.to_string target.abs_path));
+            (src_acc, snk_acc,
+             file_error ~rule_id ~file:target.abs_path exn :: err_acc)
+          | None ->
+            Hashtbl.replace spec_matches_by_file
+              (Fpath.normalize target.abs_path) Extraction_timeout;
+            (src_acc, snk_acc,
+             Match_rules.timeout_error rule_id target.abs_path :: err_acc)
+          | Some
+              ((spec_matches, source_fids, sink_fids) :
+                 Match_taint_spec.source_sink_matches
+                 * Function_id.t list
+                 * Function_id.t list) ->
+          Hashtbl.replace spec_matches_by_file
+            (Fpath.normalize target.abs_path) (Extracted spec_matches);
           if not (List_.null source_fids) then
             Log.info (fun m ->
                 m "interfile preprocess: %s: %d sources for rule %s"
@@ -416,18 +442,23 @@ let extract_specs_for_rule
          (fun (t : interfile_target) -> Hashtbl.mem stamped_files t.abs_path)
          matching_targets)
   in
-  let n_matched = Hashtbl.length spec_matches_by_file in
-  let n_hits =
+  let n_matched, n_hits, n_timed_out =
     Hashtbl.fold
-      (fun _ (sm : Match_taint_spec.source_sink_matches) acc ->
-        if List_.null sm.sources && List_.null sm.sinks then acc else acc + 1)
-      spec_matches_by_file 0
+      (fun (_ : Fpath.t) (extraction : file_extraction)
+           ((matched, hits, timed_out) : int * int * int) ->
+        match extraction with
+        | Extraction_timeout -> (matched, hits, timed_out + 1)
+        | Extracted { Match_taint_spec.sources = []; sinks = []; _ } ->
+          (matched + 1, hits, timed_out)
+        | Extracted _ -> (matched + 1, hits + 1, timed_out))
+      spec_matches_by_file (0, 0, 0)
   in
   Log_interfile_timing.Log.info (fun m ->
       m "[interfile timing] rule %s: spec extraction chunk detail: %d files, \
          %d stamped, %d past the prefilter and matched, %d with a source or \
-         sink"
-        (Rule_ID.to_string rule_id) n_all n_stamped n_matched n_hits);
+         sink, %d timed out"
+        (Rule_ID.to_string rule_id) n_all n_stamped n_matched n_hits
+        n_timed_out);
   { rs_rule = rule;
     rs_sources = sources;
     rs_sinks = sinks;
@@ -441,7 +472,7 @@ let extract_specs_for_rule
 type file_init_acc = {
   fi_info_map : Match_tainting_mode.fun_info FunctionMap.t;
   fi_file_envs : file_env FpathMap.t;
-  fi_errors : E.t list;  (* files whose init failed *)
+  fi_errors : E.t list;  (* files whose init failed or timed out *)
 }
 
 (* [fid_set] filters which functions get IL+CFG construction. *)
@@ -449,12 +480,13 @@ let init_file
     ~(lang : Lang.t)
     ~(rule : R.taint_rule)
     ~(xconf : Match_env.xconfig)
+    ~(timeout : Match_rules.timeout_config option)
     ~(path_root : Fpath.t option)
     ~(fid_set : FidSet.t)
     ~(ast_table : (Fpath.t, G.program) Hashtbl.t)
     ~(function_maps :
         (Fpath.t, Match_tainting_mode.fun_info FunctionMap.t) Hashtbl.t)
-    ~(spec_matches : (Fpath.t, Match_taint_spec.source_sink_matches) Hashtbl.t)
+    ~(spec_matches : (Fpath.t, file_extraction) Hashtbl.t)
     ~(file_path : Fpath.t)
     (acc : file_init_acc)
     : file_init_acc =
@@ -475,28 +507,7 @@ let init_file
     Match_env.adjust_xconfig_with_rule_options xconf rule.R.options
   in
   let lazy_linecol = lazy (Pos.full_converters_large file_path) in
-  (* Extraction already matched the rule's sources and sinks on this file:
-     reuse them and match the rest. A file without them (a companion, or
-     one the extraction prefilter skipped) is matched here, as before. *)
-  let inst_opt =
-    match Hashtbl.find_opt spec_matches abs_file with
-    | Some source_sink_matches ->
-      Match_taint_spec.complete_spec_matches
-        ~per_file_formula_cache:formula_cache xconf'
-        (Match_taint_spec.xtarget_of_file ~lazy_linecol file_path (ast, [])
-           rule)
-        rule source_sink_matches
-      |> fst
-      |> Match_taint_spec.taint_config_of_spec_matches ~allow_partial:true
-           xconf' lang file_path rule
-    | None ->
-      Match_taint_spec.taint_config_of_rule
-        ~per_file_formula_cache:formula_cache ~lazy_linecol
-        ~allow_partial:true
-        xconf' lang file_path (ast, []) rule
-      |> Option.map (fun (ti, _spec_matches, _expls) -> ti)
-  in
-  let taint_inst =
+  let taint_inst_of (inst_opt : Taint_rule_inst.t option) : Taint_rule_inst.t =
     match inst_opt with
     | Some ti ->
       { ti with Taint_rule_inst.project_root = path_root }
@@ -522,20 +533,86 @@ let init_file
         taint_liveness = xconf'.Match_env.taint_liveness;
       }
   in
-  let glob_env, glob_effects = Taint_input_env.mk_file_env taint_inst ast in
-  let file_env = { ast; taint_inst; glob_env; glob_effects } in
   let fid_filter (fid : Function_id.t) : bool =
     FidSet.mem (Interfile_graph.absolutify_fid path_root fid) fid_set
   in
   (* The file's functions were lowered once for every rule's subgraph; this
-     rule keeps its own. A file absent from the table is lowered here. *)
-  let raw_info_map =
-    match Hashtbl.find_opt function_maps abs_file with
-    | Some info_map -> FunctionMap.filter (fun fid _ -> fid_filter fid) info_map
-    | None ->
+     rule keeps its own. A file absent from the table is lowered with the
+     rule's matching, under its time limit. *)
+  let shared_info_map : Match_tainting_mode.fun_info FunctionMap.t option =
+    Hashtbl.find_opt function_maps abs_file
+    |> Option.map
+         (FunctionMap.filter
+            (fun (fid : Function_id.t) (_ : Match_tainting_mode.fun_info) ->
+              fid_filter fid))
+  in
+  (* Without predicates no global is tainted and no initialiser reaches a
+     sink, so the global environment is empty. *)
+  let file_setup (inst_opt : Taint_rule_inst.t option) :
+      file_env * Match_tainting_mode.fun_info FunctionMap.t =
+    let taint_inst = taint_inst_of inst_opt in
+    let glob_env, glob_effects =
+      match inst_opt with
+      | Some _ -> Taint_input_env.mk_file_env taint_inst ast
+      | None -> (Lval_env.empty, Effects.empty)
+    in
+    let info_map =
+      match shared_info_map with
+      | Some info_map -> info_map
+      | None ->
         Match_tainting_mode.build_info_map ~lang
           ~taint_liveness:taint_inst.taint_liveness ~fid_filter ast
+    in
+    ({ ast; taint_inst; glob_env; glob_effects }, info_map)
   in
+  let without_predicates () :
+      file_env * Match_tainting_mode.fun_info FunctionMap.t =
+    ( { ast; taint_inst = taint_inst_of None; glob_env = Lval_env.empty;
+        glob_effects = Effects.empty },
+      Option.value shared_info_map ~default:FunctionMap.empty )
+  in
+  let within_timeout (f : unit -> Taint_rule_inst.t option) :
+      (file_env * Match_tainting_mode.fun_info FunctionMap.t) * E.t list =
+    match
+      Match_rules.timeout_function (rule :> R.rule) file_path timeout
+        (fun () -> file_setup (f ()))
+    with
+    | Some setup -> (setup, [])
+    | None ->
+      (without_predicates (),
+       [ Match_rules.timeout_error (fst rule.R.id) file_path ])
+  in
+  (* Extraction already matched the rule's sources and sinks on this file:
+     reuse them and match the rest. A file without them (a companion, or
+     one the extraction prefilter skipped) is matched here, as before.
+     A file whose setup exceeds the time limit gets no predicates, not even
+     the sources and sinks extraction found: its functions stay in the
+     rule's analysis, as those of a file where no pattern of the rule
+     matches, if the shared lowering lowered them, and are missing from it
+     otherwise. *)
+  let (file_env, raw_info_map), timeout_errors =
+    match Hashtbl.find_opt spec_matches abs_file with
+    | Some (Extracted source_sink_matches) ->
+      within_timeout (fun () ->
+          Match_taint_spec.complete_spec_matches
+            ~per_file_formula_cache:formula_cache xconf'
+            (Match_taint_spec.xtarget_of_file ~lazy_linecol file_path
+               (ast, []) rule)
+            rule source_sink_matches
+          |> fst
+          |> Match_taint_spec.taint_config_of_spec_matches ~allow_partial:true
+               xconf' lang file_path rule)
+    (* the extraction reported the timeout *)
+    | Some Extraction_timeout -> (fst (within_timeout (fun () -> None)), [])
+    | None ->
+      within_timeout (fun () ->
+          Match_taint_spec.taint_config_of_rule
+            ~per_file_formula_cache:formula_cache ~lazy_linecol
+            ~allow_partial:true
+            xconf' lang file_path (ast, []) rule
+          |> Option.map (fun (ti, _spec_matches, _expls) -> ti))
+  in
+  let taint_inst = file_env.taint_inst in
   let enriched_map =
     FunctionMap.map
       (fun (info : Match_tainting_mode.fun_info) ->
@@ -559,7 +636,7 @@ let init_file
       FunctionMap.union keep_earlier acc.fi_info_map resolved_map;
     fi_file_envs =
       FpathMap.add abs_file file_env acc.fi_file_envs;
-    fi_errors = acc.fi_errors;
+    fi_errors = List.rev_append timeout_errors acc.fi_errors;
   }
 
 let fid_set_of_graph (graph : Call_graph.G.t) : FidSet.t =
@@ -764,6 +841,7 @@ let merge_file_init_accs (earlier : file_init_acc) (later : file_init_acc)
 
 (* Precondition: all [files] are in [ast_table]. *)
 let init_files
+    ~(timeout : Match_rules.timeout_config option)
     ~(ast_table : (Fpath.t, G.program) Hashtbl.t)
     ~(function_maps :
         (Fpath.t, Match_tainting_mode.fun_info FunctionMap.t) Hashtbl.t)
@@ -777,7 +855,7 @@ let init_files
       (fun (acc : file_init_acc) (file_path : Fpath.t) ->
          let path_root = path_root_for_file target_root_map file_path in
          try
-           init_file ~lang ~rule ~xconf:rsg.rsg_xconf ~path_root
+           init_file ~lang ~rule ~xconf:rsg.rsg_xconf ~timeout ~path_root
              ~fid_set:rsg.rsg_fid_set
              ~ast_table ~function_maps
              ~spec_matches:rsg.rsg_specs.rs_spec_matches ~file_path acc
@@ -1818,6 +1896,7 @@ let build_rule_states
     (caps : < Cap.fork ; Cap.time_limit ; Cap.memory_limit >)
     ~(ncores : int)
     ~(max_memory_mb : int)
+    ~(timeout : Match_rules.timeout_config option)
     ~(valid_rules : R.rule list)
     ~(targets : Target.t list)
     ~(respect_rule_paths : bool)
@@ -1830,7 +1909,7 @@ let build_rule_states
   match lang_rules with
   | [] -> ([], [], [], fun (_ : Fpath.t) -> [])
   | _ ->
-  (* the limits apply to the graph build only; the rest forks *)
+  (* the memory limit applies to the graph build only; the rest forks *)
   let limit_caps = caps in
   let caps = (caps :> < Cap.fork >) in
   Log.info (fun m ->
@@ -2280,7 +2359,7 @@ let build_rule_states
        * Function_id.t list
        * E.t list
        * FpathSet.t
-       * (Fpath.t, Match_taint_spec.source_sink_matches) Hashtbl.t,
+       * (Fpath.t, file_extraction) Hashtbl.t,
        E.t)
       result
       list =
@@ -2297,7 +2376,7 @@ let build_rule_states
       ~merge:(fun ((sources : Function_id.t list), (sinks : Function_id.t list),
                    (errors : E.t list), (files : FpathSet.t),
                    (matches :
-                     (Fpath.t, Match_taint_spec.source_sink_matches) Hashtbl.t))
+                     (Fpath.t, file_extraction) Hashtbl.t))
                   (specs : rule_specs) ->
         Hashtbl.iter (Hashtbl.replace matches) specs.rs_spec_matches;
         (List.rev_append specs.rs_sources sources,
@@ -2311,7 +2390,7 @@ let build_rule_states
           (Printf.sprintf "rule %s: spec extraction chunk (%d files)"
              (Rule_ID.to_string (fst rule.R.id)) (List.length chunk))
         @@ fun () ->
-        extract_specs_for_rule ~lang:lc.lc_lang ~xconf
+        extract_specs_for_rule ~lang:lc.lc_lang ~xconf ~timeout
           ~prefilter:rule_prefilters.(i)
           ~contents:target_contents ~value_texts:target_value_texts
           ~stamped_files
@@ -2483,7 +2562,7 @@ let build_rule_states
                (Rule_ID.to_string (fst rsg.rsg_specs.rs_rule.R.id))
                (List.length chunk))
           @@ fun () ->
-          init_files
+          init_files ~timeout
             ~ast_table:(ast_table_for_lang full_ast_lookup
                           rsg.rsg_lang_context.lc_lang)
             ~function_maps ~target_root_map rsg chunk)

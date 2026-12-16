@@ -949,6 +949,7 @@ let check_targets_with_rules ?(print_summary = true)
                       Summary_report.pp_timeout_warnings
                         ~timeout_threshold:
                           conf.core_runner_conf.timeout_threshold
+                        ~is_interfile:(Output.is_interfile_rule_id res.hrules)
                         ppf cli_output.errors)
                 in
                 if not (String.equal warnings "") then
