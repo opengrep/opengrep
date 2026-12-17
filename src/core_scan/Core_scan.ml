@@ -132,15 +132,11 @@ type caps = < Cap.fork ; Cap.time_limit ; Cap.memory_limit >
 type target_handler =
   Target.t -> Rule.t list -> Core_result.matches_single_file * bool
 
-(* Per_target_rules: the rules a per-target job runs on the target.
-   Interfile_dispatch_only: every applicable rule is handled by interfile
-   dispatch; the target gets no job and is reported as scanned.
-   No_applicable_rule: the target gets no job and is not reported as
-   scanned. *)
-type target_rules =
-  | Per_target_rules of Rule.t list
-  | Interfile_dispatch_only
-  | No_applicable_rule
+(* The rules that apply to a target: those a per-target job runs on it and
+   those handled by interfile dispatch. A target with no per-target rule
+   gets no job; it is reported as scanned when an interfile rule applies to
+   it. *)
+type target_rules = { per_target : Rule.t list; interfile : Rule.t list }
 
 (*****************************************************************************)
 (* Helpers *)
@@ -794,9 +790,11 @@ module DLS = Domain.DLS
 (* A target carries the size the scheduling took for it: that is the byte
    count --time reports, without a system call of its own. It does not carry
    the target's rules: the parallel map holds every item until the last one
-   is done, so a list per item would stay live for the whole scan. *)
+   is done, so a list per item would stay live for the whole scan. The
+   errors are those of the interfile parse of the target: the per-target
+   rules parse it only when one of them passes its prefilter. *)
 type scan_work_item =
-  | Per_target of Target.t * int (* size in bytes *)
+  | Per_target of Target.t * int (* size in bytes *) * ESet.t
   | Interfile_rule of Interfile_dispatch.rule_state
 
 (* The signatures of an interfile rule, with the time limit that its
@@ -812,7 +810,7 @@ type scan_work_result =
   | Interfile_signatures of interfile_rule_run option * E.t list
 
 type scan_work_error =
-  | Target_error of Target.t * Core_error.t
+  | Target_error of Target.t * ESet.t
   | Interfile_error of Rule_ID.t * Core_error.t
 
 let report_progress (config : Core_scan_config.t)
@@ -870,7 +868,7 @@ let handle_work_item
     ~(rules_of_target : Target.t -> Rule.t list)
     (item : scan_work_item) : scan_work_result =
   match item with
-  | Per_target (target, file_size) ->
+  | Per_target (target, file_size, interfile_parse_errors) ->
     (* Counted here rather than in [file_match_hook]: a target that raises
        or is skipped never reaches that hook, and interfile matches reach it
        for files that are not work items. *)
@@ -886,6 +884,11 @@ let handle_work_item
         (fun (p : Core_profiling.file_profiling) ->
           { p with file_size_bytes = Some file_size })
         result
+    in
+    let result =
+      { result with
+        Core_result.errors =
+          ESet.union result.Core_result.errors interfile_parse_errors }
     in
     Target_result (result, target_opt)
   | Interfile_rule rs ->
@@ -909,11 +912,14 @@ let handle_work_item
 let unified_exception_handler (item : scan_work_item) (e : Exception.t)
     : scan_work_error =
   match item with
-  | Per_target (target, _size) ->
+  | Per_target (target, _size, interfile_parse_errors) ->
     let internal_path = Target.internal_path target in
     Logs.debug (fun m ->
         m "exception on %s (%s)" !!internal_path (Exception.to_string e));
-    Target_error (target, E.exn_to_error ~file:internal_path e)
+    Target_error
+      ( target,
+        ESet.add (E.exn_to_error ~file:internal_path e) interfile_parse_errors
+      )
   | Interfile_rule rs ->
     let rule_id = Interfile_dispatch.rule_id_of rs in
     Logs.debug (fun m ->
@@ -937,17 +943,24 @@ let iter_unified_and_get_matches_and_exn_to_errors
   let to_run, dispatched =
     targets
     |> List.fold_left
-         (fun ((to_run : (Target.t * int) list),
-               (dispatched : (Target.t * int) list))
+         (fun ((to_run : (Target.t * int * ESet.t) list),
+               (dispatched : (Target.t * int * ESet.t) list))
               (target : Target.t) ->
            match target_rules target with
-           | No_applicable_rule -> (to_run, dispatched)
-           | Per_target_rules _ ->
-               let size = UFile.filesize (Target.internal_path target) in
-               ((target, size) :: to_run, dispatched)
-           | Interfile_dispatch_only ->
-               let size = UFile.filesize (Target.internal_path target) in
-               (to_run, (target, size) :: dispatched))
+           | { per_target = []; interfile = [] } -> (to_run, dispatched)
+           | { per_target; interfile } ->
+               let path = Target.internal_path target in
+               let interfile_parse_errors =
+                 if List_.null interfile then ESet.empty
+                 else
+                   Parse_target.errors_from_skipped_tokens
+                     (skipped_tokens_of_target path)
+               in
+               let item =
+                 (target, UFile.filesize path, interfile_parse_errors)
+               in
+               if List_.null per_target then (to_run, item :: dispatched)
+               else (item :: to_run, dispatched))
          ([], [])
   in
   (* Interfile tasks first (heaviest), then targets by decreasing size
@@ -960,9 +973,11 @@ let iter_unified_and_get_matches_and_exn_to_errors
     in
     let target_items =
       to_run
-      |> List_.sort_by_key (fun (_, size) -> size) (Fun.flip Int.compare)
-      |> List_.map (fun ((target : Target.t), (size : int)) ->
-             Per_target (target, size))
+      |> List_.sort_by_key (fun (_, size, _) -> size) (Fun.flip Int.compare)
+      |> List_.map
+           (fun ((target : Target.t), (size : int),
+                 (interfile_parse_errors : ESet.t)) ->
+             Per_target (target, size, interfile_parse_errors))
     in
     interfile_items @ target_items
   in
@@ -972,11 +987,11 @@ let iter_unified_and_get_matches_and_exn_to_errors
          interfile_rules = List.length interfile_rule_states });
   let dispatched_results =
     dispatched
-    |> List_.map (fun ((target : Target.t), (size : int)) ->
+    |> List_.map
+         (fun ((target : Target.t), (size : int),
+               (interfile_parse_errors : ESet.t)) ->
            let path = Target.internal_path target in
-           Core_result.mk_match_result []
-             (Parse_target.errors_from_skipped_tokens
-                (skipped_tokens_of_target path))
+           Core_result.mk_match_result [] interfile_parse_errors
              (Core_profiling.empty_partial_profiling path)
            |> Core_result.add_run_time 0.0
            |> Core_result.map_profiling
@@ -988,10 +1003,7 @@ let iter_unified_and_get_matches_and_exn_to_errors
      given at [scan_work_item], so they are computed a second time after the
      classification above. *)
   let rules_of_target (target : Target.t) : Rule.t list =
-    match target_rules target with
-    | Per_target_rules rules -> rules
-    | Interfile_dispatch_only
-    | No_applicable_rule -> []
+    (target_rules target).per_target
   in
   let work_results =
     Parallel_targets.map_work_items
@@ -1026,12 +1038,11 @@ let iter_unified_and_get_matches_and_exn_to_errors
         | Ok (Interfile_signatures (None, errors)) ->
           report_progress config Core_scan_config.Interfile_rule_done;
           (files, scanned, interfile, List.rev_append errors rule_errors)
-        | Error (Target_error (target, e)) ->
+        | Error (Target_error (target, errors)) ->
           let internal_path = Target.internal_path target in
           let noprof =
             Core_profiling.empty_partial_profiling internal_path
           in
-          let errors = ESet.singleton e in
           let match_result =
             Core_result.mk_match_result [] errors noprof
           in
@@ -1047,7 +1058,11 @@ let iter_unified_and_get_matches_and_exn_to_errors
                 (Rule_ID.to_string rule_id));
           report_progress config Core_scan_config.Interfile_rule_done;
           (files, scanned, interfile, err :: rule_errors))
-      (dispatched_results, List_.map fst dispatched, [], [])
+      ( dispatched_results,
+        List_.map
+          (fun ((target : Target.t), (_ : int), (_ : ESet.t)) -> target)
+          dispatched,
+        [], [] )
       work_results
   in
   let interfile_signatures = List.rev rev_interfile_signatures in
@@ -1153,19 +1168,16 @@ let scan_exn (caps : < caps ; .. >) (config : Core_scan_config.t)
      dependency formula. *)
   let target_rules (target : Target.t) : target_rules =
     match target with
-    | Lockfile _ -> Per_target_rules valid_rules
+    | Lockfile _ -> { per_target = valid_rules; interfile = [] }
     | Regular { analyzer; products; path = { origin; _ }; target_proj_path; _ }
-      -> (
+      ->
         let matched_paths = Filter_target.matched_paths target_proj_path origin in
-        match
+        let per_target, interfile =
           rules_for_target ~analyzer ~products ~matched_paths
             ~respect_rule_paths:config.respect_rule_paths valid_rules
-        with
-        | [] -> No_applicable_rule
-        | rules -> (
-            match List.filter runs_per_target rules with
-            | [] -> Interfile_dispatch_only
-            | rules -> Per_target_rules rules))
+          |> List.partition runs_per_target
+        in
+        { per_target; interfile }
   in
   let file_results, scanned_targets, interfile_matches, interfile_rule_errors =
     iter_unified_and_get_matches_and_exn_to_errors
