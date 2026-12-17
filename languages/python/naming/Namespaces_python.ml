@@ -32,9 +32,15 @@ let dictionary_modifying_methods : string list =
     "__ior__";
   ]
 
+(* [globals()], and [locals()] or [vars()] without an argument at module level,
+   return the module's namespace (Python Library Reference, Built-in
+   Functions); [locals()] and [vars()] are counted in every scope, as the
+   pre-pass does not carry the scope of an expression *)
 let is_globals_call (e : AST_generic.expr) : bool =
   match e.e with
-  | Call ({ e = N (Id (("globals", _), _)); _ }, (_, [], _)) -> true
+  | Call ({ e = N (Id ((("globals" | "locals" | "vars"), _), _)); _ }, (_, [], _))
+    ->
+      true
   | _ -> false
 
 let is_globals_item (e : AST_generic.expr) : bool =

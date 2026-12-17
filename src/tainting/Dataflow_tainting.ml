@@ -943,6 +943,8 @@ let try_builtin_fallback_on_receiver (env : env) (receiver : IL.name option)
       in
       let on_type_or_module = Option.exists is_type_or_module receiver in
       let dictionary_receiver =
+        (not on_type_or_module)
+        &&
         match
           Option.bind receiver (fun (name : IL.name) ->
               Option.bind
