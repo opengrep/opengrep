@@ -1,0 +1,12 @@
+rules:
+  - id: slice-returned-by-callee
+    mode: taint
+    languages:
+      - python
+    message: |
+      Taint of a slice that a callee returns
+    pattern-sources:
+      - pattern: source(...)
+    pattern-sinks:
+      - pattern: sink(...)
+    severity: ERROR

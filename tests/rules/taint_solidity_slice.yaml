@@ -1,0 +1,10 @@
+rules:
+- id: taint-solidity-slice
+  mode: taint
+  pattern-sources:
+    - pattern: taint_source()
+  pattern-sinks:
+    - pattern: sink(...)
+  message: Tainted value reaches sink through a slice
+  severity: WARNING
+  languages: [solidity]
