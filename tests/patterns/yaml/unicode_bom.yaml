@@ -1,0 +1,4 @@
+entries:
+  # MATCH:
+  - token: "\u00e9"
+  - token: "%j"

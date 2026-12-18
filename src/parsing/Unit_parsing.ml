@@ -301,6 +301,142 @@ let parsing_rules_with_atd_tests () =
 (* Tests *)
 (*****************************************************************************)
 
+let yaml_unicode_tests () =
+  let yaml = t ~tags:(Test_tags.tags_of_lang Lang.Yaml) in
+  let max_expansion_ratio = Limits_semgrep.yaml_MAX_EXPANSION_RATIO in
+  let max_expansion_difference = Limits_semgrep.yaml_MAX_EXPANSION_DIFFERENCE in
+  let program =
+    Yaml_to_generic.program ~max_expansion_ratio ~max_expansion_difference
+  in
+  let check_containers (first : string) : unit =
+    let open AST_generic in
+    let last = "- é: 😀" in
+    let contents = first ^ last ^ " # trailing comment\n" in
+    let pos (tok : Tok.t) =
+      let { Tok.pos; _ } = Tok.unsafe_loc_of_tok tok in
+      (pos.bytepos, pos.line, pos.column)
+    in
+    let check = Alcotest.(check (triple int int int)) in
+    UTmp.with_temp_file ~contents ~suffix:".yaml" (fun (file : Fpath.t) ->
+        match program file with
+        | [
+         {
+           s =
+             ExprStmt
+               ({ e = Container (Array, (left, [ _; dict ], right)); _ }, _);
+           _;
+         };
+        ] -> (
+            check "sequence start" (0, 1, 0) (pos left);
+            let offset = String.length first in
+            let column = String.length last - 1 in
+            let finish = (offset + column, 2, column) in
+            check "sequence end" finish (pos right);
+            match dict.e with
+            | Container (Dict, (start, [ entry ], stop)) -> (
+                check "mapping start" (offset + 2, 2, 2) (pos start);
+                check "mapping end" finish (pos stop);
+                match entry.e with
+                | Container
+                    ( Tuple,
+                      (_, [ { e = L (String (_, (key, _), _)); _ }; _ ], _) ) ->
+                    Alcotest.(check string) "Unicode key" "é" key
+                | _ -> Alcotest.fail "Expected a string key")
+            | _ -> Alcotest.fail "Expected one mapping entry")
+        | _ -> Alcotest.fail "Expected a sequence of two elements")
+  in
+  [
+    yaml "YAML container ranges after a Unicode anchor and alias" (fun () ->
+        check_containers "- [&α x, *α]\n");
+    yaml "YAML container ranges after a Latin-1 byte" (fun () ->
+        check_containers "- \"caf\xe9\"\n");
+    yaml "YAML container ranges after a C1 control" (fun () ->
+        check_containers "- \"a\u{80}b\"\n");
+    yaml "YAML container ranges after Unicode separators" (fun () ->
+        List.iter
+          (fun (sep : string) ->
+            check_containers ("- \"a" ^ sep ^ "b\"\n");
+            check_containers ("- a # text" ^ sep ^ " stray: value\r\n"))
+          [ "\u{85}"; "\u{2028}"; "\u{2029}" ]);
+    yaml "YAML rejects UTF-16 without byte positions" (fun () ->
+        List.iter
+          (fun (contents : string) ->
+            UTmp.with_temp_file ~contents ~suffix:".yaml"
+              (fun (file : Fpath.t) ->
+                match program file with
+                | exception Parsing_error.Other_error _ -> ()
+                | _ -> Alcotest.fail "Expected a UTF-16 parse error"))
+          [ "\xff\xfek\x00:\x00 \x00v\x00"; "\xfe\xff\x00k\x00:\x00 \x00v" ]);
+    yaml "YAML preserves Unicode values and byte locations" (fun () ->
+        let value = "tøkęn_śęçrėt_ẃïth_ŭñïçődė_123456" in
+        let check (bom : string) (newline : string) : unit =
+          let first = bom ^ "é: \"" ^ value ^ "\"" ^ newline in
+          let text = first ^ "other: \"😀\"" ^ newline in
+          let expected =
+            [
+              ("é", "é", String.length bom, 1, String.length bom);
+              ( value,
+                "\"" ^ value ^ "\"",
+                String.length bom + 4,
+                1,
+                String.length bom + 4 );
+              ("other", "other", String.length first, 2, 0);
+              ("😀", "\"😀\"", String.length first + 7, 2, 7);
+            ]
+          in
+          let check_ast (ast : AST_generic.any) : unit =
+            let actual = ref [] in
+            let visitor =
+              object
+                inherit [_] AST_generic.iter_no_id_info as super
+
+                method! visit_literal () (literal : AST_generic.literal) =
+                  (match literal with
+                  | AST_generic.String (_, (value, tok), _) ->
+                      let { Tok.str; pos } = Tok.unsafe_loc_of_tok tok in
+                      actual :=
+                        (value, str, pos.bytepos, pos.line, pos.column)
+                        :: !actual
+                  | _ -> ());
+                  super#visit_literal () literal
+              end
+            in
+            visitor#visit_any () ast;
+            let actual = List.rev !actual in
+            Alcotest.(check int)
+              "scalar count" (List.length expected) (List.length actual);
+            List.iter2
+              (fun ((value, raw, offset, line, column) :
+                     string * string * int * int * int)
+                   (( actual_value,
+                      actual_raw,
+                      actual_offset,
+                      actual_line,
+                      actual_column ) :
+                     string * string * int * int * int) ->
+                Alcotest.(check string) "scalar value" value actual_value;
+                Alcotest.(check string) "token source" raw actual_raw;
+                Alcotest.(check int) "byte offset" offset actual_offset;
+                Alcotest.(check int) "line" line actual_line;
+                Alcotest.(check int) "byte column" column actual_column)
+              expected actual
+          in
+          UTmp.with_temp_file ~contents:text ~suffix:".yaml"
+            (fun (file : Fpath.t) ->
+              check_ast (AST_generic.Pr (program file));
+              check_ast
+                (AST_generic.Pr
+                   (Yaml_to_generic.rule_file ~max_expansion_ratio
+                      ~max_expansion_difference file)));
+          check_ast
+            (Yaml_to_generic.any ~max_expansion_ratio ~max_expansion_difference
+               text)
+        in
+        List.iter
+          (fun (bom : string) -> List.iter (check bom) [ "\n"; "\r\n" ])
+          [ ""; "\239\187\191" ]);
+  ]
+
 let make_tests langs_with_tolerance =
   List_.flatten
     [
@@ -310,6 +446,7 @@ let make_tests langs_with_tolerance =
       supply_chain_rules_tests ();
       regex_only_rules_tests ();
       parsing_rules_with_atd_tests ();
+      yaml_unicode_tests ();
     ]
 
 let langs_with_error_tolerance =
@@ -338,6 +475,7 @@ let langs_with_error_tolerance =
     (Lang.Jsonnet, Strict);
     (Lang.Dart, Strict);
     (Lang.Json, Strict);
+    (Lang.Yaml, Strict);
     (* TODO: Move_on_sui has non-.move files in its test dir (TODO/) *)
     (* (Lang.Move_on_sui, Strict); *)
     (Lang.Ql, Strict);
