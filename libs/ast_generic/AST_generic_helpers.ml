@@ -573,7 +573,7 @@ let funcbody_to_stmt = function
 let has_keyword_attr kwd attrs =
   attrs
   |> List.exists (function
-       | KeywordAttr (kwd2, _) -> kwd =*= kwd2
+       | KeywordAttr (kwd2, _) -> G.equal_keyword_attribute kwd kwd2
        | _ -> false)
 
 let id_of_name = function

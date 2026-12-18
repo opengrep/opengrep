@@ -87,7 +87,8 @@ let python = {
     ThisTaintsReturn { methods = ["get"; "pop"; "setdefault"]; arity = 1 };
     (* A read with a default takes the second model, which also returns the
        default's taint; the first applies where the class of the receiver
-       is known and is not one of [dictionary_classes] (see
+       is known and is not one of [dictionary_classes], and to a receiver
+       marked as a type or a module where default propagation is off (see
        Dataflow_tainting.try_builtin_fallback_on_receiver). *)
     ThisTaintsReturn { methods = ["get"; "pop"; "setdefault"]; arity = 2 };
     ThisAndArgTaintReturn { methods = ["get"; "pop"; "setdefault"]; arity = 2; taint_arg_index = 1 };

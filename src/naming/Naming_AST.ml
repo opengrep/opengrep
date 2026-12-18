@@ -338,7 +338,7 @@ type namespaces = {
   imports_bind_modules : bool;
   locals_in_scope_before_binding : bool;
   class_bindings_limited_to_class_block : bool;
-  dynamic_binding_builtin : any -> string option;
+  dynamic_binding_builtin : at_module_level:bool -> any -> string option;
   (* whether an expression can refer to a name in a type namespace *)
   expressions_refer_to_types : bool;
   (* whether a class, and an import, binds its name as a value, in the
@@ -417,11 +417,7 @@ let mem_namespace (ns : namespace_hash) (namespaces : namespace_hash list) :
 
 (* Whether a directive is a static import, as Java's [import static p.C.m]. *)
 let is_static_directive (d : directive) : bool =
-  List.exists
-    (function
-      | KeywordAttr (Static, _) -> true
-      | _ -> false)
-    d.d_attrs
+  H.has_keyword_attr Static d.d_attrs
 
 let namespaces_of ((module N) : (module Lang_namespaces.NAMESPACES)) :
     namespaces =
@@ -1432,21 +1428,22 @@ let module_bindings_of_scopes (namespaces : namespaces)
     Common.SSet.t * Common.SSet.t =
   let outer_names = ref Common.SSet.empty
   and builtins = ref Common.SSet.empty in
-  let add_builtin (any : any) : unit =
+  let add_builtin (block : scope_bindings Lazy.t option) (any : any) : unit =
     Option.iter
       (fun (builtin : string) -> builtins := Common.SSet.add builtin !builtins)
-      (namespaces.dynamic_binding_builtin any)
+      (namespaces.dynamic_binding_builtin
+         ~at_module_level:(Option.is_none block) any)
   in
   let visitor =
     object
       inherit [_] AST_generic.iter_no_id_info as super
 
       method! visit_expr (block : scope_bindings Lazy.t option) (e : expr) =
-        add_builtin (E e);
+        add_builtin block (E e);
         super#visit_expr block e
 
       method! visit_stmt (block : scope_bindings Lazy.t option) (s : stmt) =
-        add_builtin (S s);
+        add_builtin block (S s);
         super#visit_stmt block s
 
       method! visit_function_definition (_ : scope_bindings Lazy.t option)
@@ -1728,13 +1725,7 @@ let with_scope_bindings (env : env) (bindings : unit -> scope_bindings)
    members, unknown here, are bindings of the class. *)
 let with_partial_class_bindings (env : env) (attrs : attribute list)
     (visit : unit -> unit) : unit =
-  if
-    List.exists
-      (function
-        | KeywordAttr (PartialDeclaration, _) -> true
-        | _ -> false)
-      attrs
-  then
+  if H.has_keyword_attr PartialDeclaration attrs then
     with_scope_bindings env
       (fun () ->
         {

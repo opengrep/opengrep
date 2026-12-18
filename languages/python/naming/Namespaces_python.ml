@@ -34,18 +34,17 @@ let dictionary_modifying_methods : string list =
 
 (* [globals()], and [locals()] or [vars()] without an argument at module level,
    return the module's namespace (Python Library Reference, Built-in
-   Functions); [locals()] and [vars()] are counted in every scope, as the
-   pre-pass does not carry the scope of an expression *)
-let is_globals_call (e : AST_generic.expr) : bool =
+   Functions) *)
+let is_globals_call ~(at_module_level : bool) (e : AST_generic.expr) : bool =
   match e.e with
-  | Call ({ e = N (Id ((("globals" | "locals" | "vars"), _), _)); _ }, (_, [], _))
-    ->
-      true
+  | Call ({ e = N (Id (("globals", _), _)); _ }, (_, [], _)) -> true
+  | Call ({ e = N (Id ((("locals" | "vars"), _), _)); _ }, (_, [], _)) ->
+      at_module_level
   | _ -> false
 
-let is_globals_item (e : AST_generic.expr) : bool =
+let is_globals_item ~(at_module_level : bool) (e : AST_generic.expr) : bool =
   match e.e with
-  | ArrayAccess (target, _) -> is_globals_call target
+  | ArrayAccess (target, _) -> is_globals_call ~at_module_level target
   | _ -> false
 
 (* a dictionary display or a call of [dict] creates a dictionary *)
@@ -73,18 +72,22 @@ let exec_globals_argument (args : AST_generic.argument list) :
 (* [exec] runs code in the module's namespace unless its [globals] argument
    is another dictionary, [globals()] returns the module's namespace as a
    dictionary, and [sys.modules[__name__]] is the module object (Python
-   Library Reference, Built-in Functions) *)
-let dynamic_binding_builtin_of_expr (e : AST_generic.expr) : string option =
+   Library Reference, Built-in Functions). A variable assigned the module's
+   namespace may be written through, as the [globals] argument of [exec]. *)
+let dynamic_binding_builtin_of_expr ~(at_module_level : bool)
+    (e : AST_generic.expr) : string option =
   match e.e with
   | Call ({ e = N (Id (("exec", _), _)); _ }, (_, args, _))
     when not (Option.exists is_new_dictionary (exec_globals_argument args)) ->
       Some "exec"
   | Assign (target, _, _)
   | AssignOp (target, _, _)
-    when is_globals_item target ->
+    when is_globals_item ~at_module_level target ->
+      Some "globals"
+  | Assign (_, _, value) when is_globals_call ~at_module_level value ->
       Some "globals"
   | Call ({ e = DotAccess (target, _, FN (Id ((method_name, _), _))); _ }, _)
-    when is_globals_call target
+    when is_globals_call ~at_module_level target
          && List.exists (String.equal method_name) dictionary_modifying_methods
     ->
       Some "globals"
@@ -111,14 +114,18 @@ let dynamic_binding_builtin_of_expr (e : AST_generic.expr) : string option =
       Some "setattr"
   | _ -> None
 
-let dynamic_binding_builtin (any : AST_generic.any) : string option =
+let dynamic_binding_builtin ~(at_module_level : bool) (any : AST_generic.any) :
+    string option =
   match any with
-  | E e -> dynamic_binding_builtin_of_expr e
+  | E e -> dynamic_binding_builtin_of_expr ~at_module_level e
+  | S { s = DefStmt (_, VarDef { vinit = Some value; _ }); _ }
+    when is_globals_call ~at_module_level value ->
+      Some "globals"
   | S { s = OtherStmt (OS_Delete, deleted); _ }
     when List.exists
            (fun (deleted : AST_generic.any) ->
              match deleted with
-             | E e -> is_globals_item e
+             | E e -> is_globals_item ~at_module_level e
              | _ -> false)
            deleted ->
       Some "globals"

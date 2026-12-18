@@ -17,6 +17,10 @@ val qualified_class_name_of_ty : G.type_ -> G.name option
    [None] for an identifier bound in the file and for any other expression. *)
 val canonical_name_of_expr : G.expr -> string list option
 
+(* The members of a union or optional type ([A | B], [A?], [Optional[A]],
+   [Union[A, B]]), left to right; any other type is its only member. *)
+val union_members_of_ty : Lang.t -> G.type_ -> G.type_ list
+
 (* The classes of a class type, or of the members of a union or optional
    type ([A | B], [A?], [Optional[A]], [Union[A, B]]), left to right. *)
 val class_names_of_ty : Lang.t -> G.type_ -> G.name list

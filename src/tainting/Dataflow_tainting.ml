@@ -924,9 +924,11 @@ let class_of_type (ty : G.type_) : G.expr option =
    takes no receiver read. The other models apply to every receiver, as the
    write [Registry.add(x)]. A receiver read with a default also gives the
    taint of the default, under every option, as the write [xs.append(x)]
-   gives the taint of its argument; it applies to a receiver whose class, its
-   instance type or else its declared type, has the canonical name of a
-   dictionary class of the language, or is not known, so that
+   gives the taint of its argument; it applies to a receiver that is not
+   marked as a type or a module and whose class, its instance type or else
+   its declared type, or a member of that type where it is a union or an
+   optional type, has the canonical name of a dictionary class of the
+   language, or is not known, so that
    [cfg.get(section, option)] on a [ConfigParser] takes the receiver read. A
    class of the file has no canonical name. *)
 let try_builtin_fallback_on_receiver (env : env) (receiver : IL.name option)
@@ -942,23 +944,31 @@ let try_builtin_fallback_on_receiver (env : env) (receiver : IL.name option)
         try_builtin_fallback env kind func_name arity result
       in
       let on_type_or_module = Option.exists is_type_or_module receiver in
-      let dictionary_receiver =
-        (not on_type_or_module)
-        &&
-        match
-          Option.bind receiver (fun (name : IL.name) ->
-              Option.bind
-                (Ty_bare_name.instance_or_declared_type name.id_info)
-                class_of_type)
-        with
-        | None -> true
-        | Some cls -> (
+      (* A member of the type that is the null literal, as Python [None], is
+         no dictionary; one whose class is not known may be. *)
+      let may_be_dictionary (member : G.type_) : bool =
+        match (member.t, class_of_type member) with
+        | G.TyExpr { e = G.L (G.Null _); _ }, _ -> false
+        | _, None -> true
+        | _, Some cls -> (
             match Ty_bare_name.canonical_name_of_expr cls with
             | Some (canonical : string list) ->
                 List.exists
                   (List.equal String.equal canonical)
                   (Lang_config.dictionary_classes env.taint_inst.lang)
             | None -> false)
+      in
+      let dictionary_receiver =
+        (not on_type_or_module)
+        &&
+        match
+          Option.bind receiver (fun (name : IL.name) ->
+              Ty_bare_name.instance_or_declared_type name.id_info)
+        with
+        | None -> true
+        | Some (ty : G.type_) ->
+            List.exists may_be_dictionary
+              (Ty_bare_name.union_members_of_ty env.taint_inst.lang ty)
       in
       let receiver_read =
         if on_type_or_module && propagate_through_functions env then None

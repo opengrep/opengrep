@@ -250,13 +250,24 @@ let rewrite_type_alias toks = rewrite_type_alias_aux true toks
 (* The Python 2 grammar has `'except' test [('as' | ',') test]`, so in
  * `except E, v:` the comma binds the exception to `v` as `as` does. Python 3
  * reads the same tokens as a tuple of exception types (PEP 758). In Python 2
- * mode the first comma outside brackets in the clause is rewritten to AS.
+ * mode the first comma outside brackets in the clause is rewritten to AS
+ * where the target is an identifier, the only target the grammar has after
+ * AS; before any other target the comma stays.
  *)
+let is_identifier_target (toks : T.token list) : bool =
+  match skip_trivia toks with
+  | T.NAME _ :: xs -> (
+      match skip_trivia xs with
+      | T.COLON _ :: _ -> true
+      | _ -> false)
+  | _ -> false
+
 let rec rewrite_except_comma (depth : int) (toks : T.token list) :
     T.token list =
   match toks with
   | [] -> []
-  | T.COMMA ii :: xs when Int.equal depth 0 -> T.AS ii :: xs
+  | T.COMMA ii :: xs when Int.equal depth 0 ->
+      if is_identifier_target xs then T.AS ii :: xs else toks
   | (T.COLON _ | T.NEWLINE _ | T.EOF _) :: _ when Int.equal depth 0 -> toks
   | t :: xs when is_opening_bracket t ->
       t :: rewrite_except_comma (depth + 1) xs
