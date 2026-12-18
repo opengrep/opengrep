@@ -1,0 +1,10 @@
+rules:
+  - id: python-constructor-rule-for-js-and-python
+    mode: taint
+    languages: [javascript, python]
+    message: tainted
+    severity: ERROR
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

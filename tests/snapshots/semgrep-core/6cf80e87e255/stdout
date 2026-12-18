@@ -1,0 +1,12 @@
+--- begin input files ---
+a.py
+--- end input files ---
+id,kind,name,file,line,col,byte
+0,function,<top_level>,a.py,1,0,0
+1,class,a.Foo,a.py,3,6,18
+2,module,a,a.py,,,
+3,external,lib,,,,
+source,target,kind,file,line,col,byte
+2,0,contains,,,,
+2,1,contains,,,,
+2,3,imports,a.py,1,0,0

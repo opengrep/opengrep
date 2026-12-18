@@ -1,0 +1,30 @@
+--- begin input files ---
+A.java
+B.java
+C.java
+--- end input files ---
+id,kind,name,file,line,col,byte
+0,function,<top_level>,A.java,1,0,0
+1,function,<top_level>,B.java,1,0,0
+2,function,<top_level>,C.java,1,0,0
+3,method,run,A.java,1,19,19
+4,method,run,B.java,1,19,19
+5,method,run,C.java,2,14,40
+6,interface,A,A.java,1,10,10
+7,interface,B,B.java,1,10,10
+8,class,C,C.java,1,6,6
+9,module,A,A.java,,,
+10,module,B,B.java,,,
+11,module,C,C.java,,,
+source,target,kind,file,line,col,byte
+3,5,dispatch,C.java,2,14,40
+4,5,dispatch,C.java,2,14,40
+6,3,contains,,,,
+7,4,contains,,,,
+8,5,contains,,,,
+9,0,contains,,,,
+9,6,contains,,,,
+10,1,contains,,,,
+10,7,contains,,,,
+11,2,contains,,,,
+11,8,contains,,,,

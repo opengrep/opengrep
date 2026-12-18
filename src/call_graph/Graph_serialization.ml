@@ -18,12 +18,6 @@ let load_graph (path : string) : G.t =
   close_in ic;
   graph
 
-(* Export graph to DOT format *)
-let export_dot (graph : G.t) (path : string) =
-  let oc = open_out path in
-  Dot.output_graph oc graph;
-  close_out oc
-
 (* Export graph to JSON format (Graphology format for Cytoscape.js viewer) *)
 let graph_to_graphology (graph : G.t) : Yojson.Basic.t =
   (* Generate unique node ID from name, file, line, col - avoids hash collisions *)
@@ -79,21 +73,22 @@ let graph_to_graphology (graph : G.t) : Yojson.Basic.t =
 
   let edges = G.fold_edges_e (fun edge acc ->
     let src, label, dst = G.E.src edge, G.E.label edge, G.E.dst edge in
-    (* Filter out implicit edges (line 0) from display *)
-    if label.call_site.line = 0 then acc
-    else
+    (* Filter out implicit edges (no call site) from display *)
+    match label.call_site with
+    | None -> acc
+    | Some (call_site : Pos.t) ->
       let src_id = node_unique_id src in
       let dst_id = node_unique_id dst in
       (* Use call_site file - this is where the call happens (in the caller) *)
-      let call_file = fpath_to_uri label.call_site.file in
-      let edge_id = Printf.sprintf "%s->%s@%d" src_id dst_id label.call_site.line in
+      let call_file = fpath_to_uri call_site.file in
+      let edge_id = Printf.sprintf "%s->%s@%d" src_id dst_id call_site.line in
       let edge_obj = `Assoc [
         ("key", `String edge_id);
         ("source", `String src_id);
         ("target", `String dst_id);
         ("attributes", `Assoc [
-          ("line", `Int label.call_site.line);
-          ("column", `Int label.call_site.column);
+          ("line", `Int call_site.line);
+          ("column", `Int call_site.column);
           ("file", `String call_file)
         ])
       ] in

@@ -586,6 +586,25 @@ let construction_method (lang : Lang.t) : string option =
   | Bare_call
   | New_keyword -> None
 
+(* Languages where a constructor is declared with the name of its class. In
+   every other language a method with that name is an ordinary method. PHP
+   and Solidity are in the list for the constructors of their versions
+   before 8 and before 0.5, Visual Basic because its front end gives
+   [Sub New] the name of the class, and C because a C++ header is a target
+   of a C rule. *)
+let constructor_has_class_name (lang : Lang.t) : bool =
+  match lang with
+  | Lang.Java
+  | Lang.Csharp
+  | Lang.Cpp
+  | Lang.C
+  | Lang.Dart
+  | Lang.Apex
+  | Lang.Php
+  | Lang.Solidity
+  | Lang.Vb -> true
+  | _ -> false
+
 (* Languages where [super.f] in a class resolves to the next class after it
    in the linearisation of the receiver's class, not of the class that holds
    the call: Solidity, and Dart, where [super] in a mixin refers to the

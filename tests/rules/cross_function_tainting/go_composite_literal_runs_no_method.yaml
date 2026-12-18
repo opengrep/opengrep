@@ -1,0 +1,10 @@
+rules:
+  - id: go-composite-literal-runs-no-method
+    mode: taint
+    languages: [go]
+    message: tainted
+    severity: ERROR
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

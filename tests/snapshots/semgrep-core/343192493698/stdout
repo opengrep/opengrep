@@ -1,0 +1,14 @@
+--- begin input files ---
+a.py
+--- end input files ---
+id,kind,name,file,line,col,byte
+0,function,<top_level>,a.py,1,0,0
+1,function,f,a.py,1,4,4
+2,function,g,a.py,2,8,17
+3,module,a,a.py,,,
+4,unresolved,unknown,,,,
+source,target,kind,file,line,col,byte
+1,2,contains,,,,
+2,4,unresolved_call,a.py,3,8,30
+3,0,contains,,,,
+3,1,contains,,,,

@@ -1,0 +1,12 @@
+--- begin input files ---
+graph, "one".py
+--- end input files ---
+id,kind,name,file,line,col,byte
+0,function,<top_level>,"graph, ""one"".py",2,0,1
+1,function,caller,"graph, ""one"".py",8,4,70
+2,function,entry,"graph, ""one"".py",5,4,34
+3,function,helper,"graph, ""one"".py",2,4,5
+source,target,kind,file,line,col,byte
+1,2,call,"graph, ""one"".py",9,4,85
+1,2,call,"graph, ""one"".py",10,4,98
+2,3,call,"graph, ""one"".py",6,11,55

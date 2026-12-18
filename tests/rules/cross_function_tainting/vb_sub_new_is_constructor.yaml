@@ -1,0 +1,10 @@
+rules:
+  - id: vb-sub-new-is-constructor
+    mode: taint
+    languages: [vb]
+    message: tainted
+    severity: ERROR
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

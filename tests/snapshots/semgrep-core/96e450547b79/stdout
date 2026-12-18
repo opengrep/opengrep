@@ -1,0 +1,8 @@
+--- begin input files ---
+link
+p/a.py
+--- end input files ---
+id,kind,name,file,line,col,byte
+0,function,<top_level>,a.py,1,0,0
+1,function,a,a.py,1,4,4
+2,module,a,a.py,,,

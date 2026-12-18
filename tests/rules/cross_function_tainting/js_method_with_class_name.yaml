@@ -1,0 +1,10 @@
+rules:
+  - id: js-method-with-class-name
+    mode: taint
+    languages: [javascript]
+    message: tainted
+    severity: ERROR
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

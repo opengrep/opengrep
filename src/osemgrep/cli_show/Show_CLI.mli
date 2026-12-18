@@ -29,9 +29,20 @@ and show_kind =
   | DumpRule of Fpath.t
   | DumpRuleV2 of Fpath.t
   | DumpPatternsOfRule of Fpath.t
-  | DumpIntrafileGraph of Fpath.t * Lang.t
+  | DumpIntrafileGraph of Fpath.t * Lang.t * graph_dump
   | DumpTaintSignatures of Fpath.t * Fpath.t
-  | DumpInterfileGraph of Fpath.t * Lang.t
+  | DumpInterfileGraph of Fpath.t * Lang.t * graph_dump
+
+(* --format and --output of the graph dumps: without [format],
+   dump-interfile-graph prints its text dump and dump-intrafile-graph the
+   dot export *)
+and graph_dump = {
+  format : Graph_export.format option;
+  output : Fpath.t option;
+  (* the files of the project that dump-interfile-graph indexes *)
+  includes : string list;
+  excludes : string list;
+}
 [@@deriving show]
 
 (*

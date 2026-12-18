@@ -1,0 +1,357 @@
+--- begin input files ---
+main.py
+shapes.py
+--- end input files ---
+{
+  "directed": true,
+  "multigraph": true,
+  "graph": {},
+  "nodes": [
+    {
+      "id": 0,
+      "kind": "function",
+      "name": "<top_level>",
+      "file": "main.py",
+      "line": 2,
+      "col": 0,
+      "byte": 1
+    },
+    {
+      "id": 1,
+      "kind": "function",
+      "name": "<top_level>",
+      "file": "shapes.py",
+      "line": 2,
+      "col": 0,
+      "byte": 1
+    },
+    {
+      "id": 2,
+      "kind": "method",
+      "name": "__init__",
+      "file": "shapes.py",
+      "line": 8,
+      "col": 8,
+      "byte": 82
+    },
+    {
+      "id": 3,
+      "kind": "method",
+      "name": "area",
+      "file": "shapes.py",
+      "line": 3,
+      "col": 8,
+      "byte": 22
+    },
+    {
+      "id": 4,
+      "kind": "method",
+      "name": "area",
+      "file": "shapes.py",
+      "line": 11,
+      "col": 8,
+      "byte": 138
+    },
+    {
+      "id": 5,
+      "kind": "function",
+      "name": "build",
+      "file": "main.py",
+      "line": 5,
+      "col": 4,
+      "byte": 40
+    },
+    {
+      "id": 6,
+      "kind": "function",
+      "name": "report",
+      "file": "main.py",
+      "line": 9,
+      "col": 4,
+      "byte": 97
+    },
+    {
+      "id": 7,
+      "kind": "function",
+      "name": "total",
+      "file": "shapes.py",
+      "line": 15,
+      "col": 4,
+      "byte": 193
+    },
+    {
+      "id": 8,
+      "kind": "class",
+      "name": "shapes.Shape",
+      "file": "shapes.py",
+      "line": 2,
+      "col": 6,
+      "byte": 7
+    },
+    {
+      "id": 9,
+      "kind": "class",
+      "name": "shapes.Square",
+      "file": "shapes.py",
+      "line": 7,
+      "col": 6,
+      "byte": 59
+    },
+    {
+      "id": 10,
+      "kind": "module",
+      "name": "main",
+      "file": "main.py",
+      "line": null,
+      "col": null,
+      "byte": null
+    },
+    {
+      "id": 11,
+      "kind": "module",
+      "name": "shapes",
+      "file": "shapes.py",
+      "line": null,
+      "col": null,
+      "byte": null
+    },
+    {
+      "id": 12,
+      "kind": "unresolved",
+      "name": "print",
+      "file": null,
+      "line": null,
+      "col": null,
+      "byte": null
+    },
+    {
+      "id": 13,
+      "kind": "unresolved",
+      "name": "range",
+      "file": null,
+      "line": null,
+      "col": null,
+      "byte": null
+    },
+    {
+      "id": 14,
+      "kind": "unresolved",
+      "name": "s.area",
+      "file": null,
+      "line": null,
+      "col": null,
+      "byte": null
+    },
+    {
+      "id": 15,
+      "kind": "unresolved",
+      "name": "sum",
+      "file": null,
+      "line": null,
+      "col": null,
+      "byte": null
+    }
+  ],
+  "links": [
+    {
+      "source": 5,
+      "target": 2,
+      "key": 0,
+      "kind": "call",
+      "file": "main.py",
+      "line": 6,
+      "col": 12,
+      "byte": 62
+    },
+    {
+      "source": 5,
+      "target": 13,
+      "key": 0,
+      "kind": "unresolved_call",
+      "file": "main.py",
+      "line": 6,
+      "col": 31,
+      "byte": 81
+    },
+    {
+      "source": 6,
+      "target": 5,
+      "key": 0,
+      "kind": "call",
+      "file": "main.py",
+      "line": 10,
+      "col": 16,
+      "byte": 124
+    },
+    {
+      "source": 6,
+      "target": 7,
+      "key": 0,
+      "kind": "call",
+      "file": "main.py",
+      "line": 10,
+      "col": 10,
+      "byte": 118
+    },
+    {
+      "source": 6,
+      "target": 12,
+      "key": 0,
+      "kind": "unresolved_call",
+      "file": "main.py",
+      "line": 10,
+      "col": 4,
+      "byte": 112
+    },
+    {
+      "source": 7,
+      "target": 14,
+      "key": 0,
+      "kind": "unresolved_call",
+      "file": "shapes.py",
+      "line": 16,
+      "col": 17,
+      "byte": 225
+    },
+    {
+      "source": 7,
+      "target": 15,
+      "key": 0,
+      "kind": "unresolved_call",
+      "file": "shapes.py",
+      "line": 16,
+      "col": 11,
+      "byte": 219
+    },
+    {
+      "source": 8,
+      "target": 3,
+      "key": 0,
+      "kind": "contains",
+      "file": null,
+      "line": null,
+      "col": null,
+      "byte": null
+    },
+    {
+      "source": 9,
+      "target": 2,
+      "key": 0,
+      "kind": "contains",
+      "file": null,
+      "line": null,
+      "col": null,
+      "byte": null
+    },
+    {
+      "source": 9,
+      "target": 4,
+      "key": 0,
+      "kind": "contains",
+      "file": null,
+      "line": null,
+      "col": null,
+      "byte": null
+    },
+    {
+      "source": 9,
+      "target": 8,
+      "key": 0,
+      "kind": "inherits",
+      "file": null,
+      "line": null,
+      "col": null,
+      "byte": null
+    },
+    {
+      "source": 10,
+      "target": 0,
+      "key": 0,
+      "kind": "contains",
+      "file": null,
+      "line": null,
+      "col": null,
+      "byte": null
+    },
+    {
+      "source": 10,
+      "target": 5,
+      "key": 0,
+      "kind": "contains",
+      "file": null,
+      "line": null,
+      "col": null,
+      "byte": null
+    },
+    {
+      "source": 10,
+      "target": 6,
+      "key": 0,
+      "kind": "contains",
+      "file": null,
+      "line": null,
+      "col": null,
+      "byte": null
+    },
+    {
+      "source": 10,
+      "target": 7,
+      "key": 0,
+      "kind": "imports",
+      "file": "main.py",
+      "line": 2,
+      "col": 0,
+      "byte": 1
+    },
+    {
+      "source": 10,
+      "target": 9,
+      "key": 0,
+      "kind": "imports",
+      "file": "main.py",
+      "line": 2,
+      "col": 0,
+      "byte": 1
+    },
+    {
+      "source": 11,
+      "target": 1,
+      "key": 0,
+      "kind": "contains",
+      "file": null,
+      "line": null,
+      "col": null,
+      "byte": null
+    },
+    {
+      "source": 11,
+      "target": 7,
+      "key": 0,
+      "kind": "contains",
+      "file": null,
+      "line": null,
+      "col": null,
+      "byte": null
+    },
+    {
+      "source": 11,
+      "target": 8,
+      "key": 0,
+      "kind": "contains",
+      "file": null,
+      "line": null,
+      "col": null,
+      "byte": null
+    },
+    {
+      "source": 11,
+      "target": 9,
+      "key": 0,
+      "kind": "contains",
+      "file": null,
+      "line": null,
+      "col": null,
+      "byte": null
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+--- begin input files ---
+c.py
+d.py
+--- end input files ---
+source,target,kind,file,line,col,byte
+2,0,contains,,,,
+3,1,contains,,,,
+3,2,imports,d.py,1,0,0

@@ -1,0 +1,78 @@
+--- begin input files ---
+graph, "one".py
+--- end input files ---
+{
+  "directed": true,
+  "multigraph": true,
+  "graph": {},
+  "nodes": [
+    {
+      "id": 0,
+      "kind": "function",
+      "name": "<top_level>",
+      "file": "graph, \"one\".py",
+      "line": 2,
+      "col": 0,
+      "byte": 1
+    },
+    {
+      "id": 1,
+      "kind": "function",
+      "name": "caller",
+      "file": "graph, \"one\".py",
+      "line": 8,
+      "col": 4,
+      "byte": 70
+    },
+    {
+      "id": 2,
+      "kind": "function",
+      "name": "entry",
+      "file": "graph, \"one\".py",
+      "line": 5,
+      "col": 4,
+      "byte": 34
+    },
+    {
+      "id": 3,
+      "kind": "function",
+      "name": "helper",
+      "file": "graph, \"one\".py",
+      "line": 2,
+      "col": 4,
+      "byte": 5
+    }
+  ],
+  "links": [
+    {
+      "source": 1,
+      "target": 2,
+      "key": 0,
+      "kind": "call",
+      "file": "graph, \"one\".py",
+      "line": 9,
+      "col": 4,
+      "byte": 85
+    },
+    {
+      "source": 1,
+      "target": 2,
+      "key": 1,
+      "kind": "call",
+      "file": "graph, \"one\".py",
+      "line": 10,
+      "col": 4,
+      "byte": 98
+    },
+    {
+      "source": 2,
+      "target": 3,
+      "key": 0,
+      "kind": "call",
+      "file": "graph, \"one\".py",
+      "line": 6,
+      "col": 11,
+      "byte": 55
+    }
+  ]
+}
