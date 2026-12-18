@@ -91,9 +91,13 @@ module type NAMESPACES = sig
      any name of the module, as Python's [exec(s)], [globals()[k] = v],
      [del globals()[k]] and [setattr(sys.modules[__name__], k, v)]; it is
      that builtin only where the file does not bind its name.
-     [at_module_level] is false inside a function or a class block. *)
+     [at_module_level] is false inside a function or a class block, and
+     [parent] is the expression that encloses the one given. *)
   val dynamic_binding_builtin :
-    at_module_level:bool -> AST_generic.any -> string option
+    at_module_level:bool ->
+    parent:AST_generic.expr option ->
+    AST_generic.any ->
+    string option
 
   (* Whether an attribute of a definition of the given kind (an annotation, a
      decorator, or a clause that the generic AST carries as an attribute) is
@@ -127,7 +131,8 @@ module Single : NAMESPACES = struct
   let locals_in_scope_before_binding = false
   let class_bindings_limited_to_class_block = false
   let dynamic_binding_builtin ~at_module_level:(_ : bool)
-      (_ : AST_generic.any) : string option =
+      ~parent:(_ : AST_generic.expr option) (_ : AST_generic.any) :
+      string option =
     None
   let attribute_in_type_parameter_scope (_ : definition_kind)
       (_ : AST_generic.attribute) : bool =

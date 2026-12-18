@@ -338,7 +338,8 @@ type namespaces = {
   imports_bind_modules : bool;
   locals_in_scope_before_binding : bool;
   class_bindings_limited_to_class_block : bool;
-  dynamic_binding_builtin : at_module_level:bool -> any -> string option;
+  dynamic_binding_builtin :
+    at_module_level:bool -> parent:expr option -> any -> string option;
   (* whether an expression can refer to a name in a type namespace *)
   expressions_refer_to_types : bool;
   (* whether a class, and an import, binds its name as a value, in the
@@ -1413,6 +1414,11 @@ let pattern_expr_names (e : expr) : string list =
   visitor#visit_expr () e;
   !names
 
+type module_bindings_position = {
+  block : scope_bindings Lazy.t option;
+  parent : expr option;
+}
+
 (* The bindings of the module that a function or any scope may make, read
    from the whole file: the names that a [global] declaration refers to and
    that the function or class block declaring it binds, which binds them in
@@ -1421,44 +1427,58 @@ let pattern_expr_names (e : expr) : string list =
    refers to a binding of an enclosing function, never to one of the module
    (Python Language Reference 7.13). The visitor carries the bindings of the
    innermost function or class block, computed at its first [global]
-   declaration. *)
+   declaration, and the expression that encloses the one visited. *)
 let module_bindings_of_scopes (namespaces : namespaces)
     ~(function_bindings : function_definition -> scope_bindings)
     ~(class_bindings : class_definition -> scope_bindings) (prog : program) :
     Common.SSet.t * Common.SSet.t =
   let outer_names = ref Common.SSet.empty
   and builtins = ref Common.SSet.empty in
-  let add_builtin (block : scope_bindings Lazy.t option) (any : any) : unit =
+  let add_builtin (position : module_bindings_position) (any : any) : unit =
     Option.iter
       (fun (builtin : string) -> builtins := Common.SSet.add builtin !builtins)
       (namespaces.dynamic_binding_builtin
-         ~at_module_level:(Option.is_none block) any)
+         ~at_module_level:(Option.is_none position.block)
+         ~parent:position.parent any)
   in
   let visitor =
-    object
+    object (self)
       inherit [_] AST_generic.iter_no_id_info as super
 
-      method! visit_expr (block : scope_bindings Lazy.t option) (e : expr) =
-        add_builtin block (E e);
-        super#visit_expr block e
+      method! visit_expr (position : module_bindings_position) (e : expr) =
+        add_builtin position (E e);
+        super#visit_expr { position with parent = Some e } e
 
-      method! visit_stmt (block : scope_bindings Lazy.t option) (s : stmt) =
-        add_builtin block (S s);
-        super#visit_stmt block s
+      method! visit_stmt (position : module_bindings_position) (s : stmt) =
+        add_builtin position (S s);
+        super#visit_stmt { position with parent = None } s
 
-      method! visit_function_definition (_ : scope_bindings Lazy.t option)
+      (* The default values of the parameters and the return type are
+         evaluated where the function is defined, and the bases of a class
+         where the class is defined (Python Language Reference 8.7, 8.8). *)
+      method! visit_function_definition (position : module_bindings_position)
           (def : function_definition) =
-        super#visit_function_definition
-          (Some (lazy (function_bindings def)))
-          def
+        self#visit_parameters position def.fparams;
+        Option.iter (self#visit_type_ position) def.frettype;
+        self#visit_list self#visit_attribute position def.fattrs;
+        self#visit_function_body
+          { position with block = Some (lazy (function_bindings def)) }
+          def.fbody
 
-      method! visit_class_definition (_ : scope_bindings Lazy.t option)
+      method! visit_class_definition (position : module_bindings_position)
           (def : class_definition) =
-        super#visit_class_definition (Some (lazy (class_bindings def))) def
+        self#visit_list self#visit_class_parent position def.cextends;
+        self#visit_list self#visit_type_ position def.cimplements;
+        self#visit_list self#visit_type_ position def.cmixins;
+        self#visit_parameters position def.cparams;
+        self#visit_bracket
+          (self#visit_list self#visit_field)
+          { position with block = Some (lazy (class_bindings def)) }
+          def.cbody
 
-      method! visit_definition (block : scope_bindings Lazy.t option)
+      method! visit_definition (position : module_bindings_position)
           ((entity, def) as x : definition) =
-        (match (entity.name, def, block) with
+        (match (entity.name, def, position.block) with
         | EN (Id ((s, _), _)), UseOuterDecl tok, Some bindings
           when String.equal (Tok.content_of_tok tok) "global" ->
             let bindings = Lazy.force bindings in
@@ -1467,10 +1487,10 @@ let module_bindings_of_scopes (namespaces : namespaces)
               || Common.SMap.mem s bindings.import_names
             then outer_names := Common.SSet.add s !outer_names
         | _ -> ());
-        super#visit_definition block x
+        super#visit_definition position x
     end
   in
-  visitor#visit_program None prog;
+  visitor#visit_program { block = None; parent = None } prog;
   (!outer_names, !builtins)
 
 (* The fields of [scope_bindings], accumulated while a scope is visited. *)
@@ -1592,6 +1612,17 @@ class ['self] scope_bindings_visitor (namespaces : namespaces) =
             (fun ((s, _) : ident) -> self#add_value bindings s)
             param.pname);
       super#visit_parameter_classic bindings param
+
+    (* the variable of an exception handler is a local of the scope *)
+    method! visit_catch_exn (bindings : scope_bindings_accumulator)
+        (exn : catch_exn) =
+      (match exn with
+      | CatchParam { pname = Some (s, _); _ } -> self#add_value bindings s
+      | CatchParam _
+      | CatchPattern _
+      | OtherCatch _ ->
+          ());
+      super#visit_catch_exn bindings exn
 
     method! visit_pattern (bindings : scope_bindings_accumulator)
         (pat : pattern) =

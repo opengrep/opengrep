@@ -72,10 +72,24 @@ let exec_globals_argument (args : AST_generic.argument list) :
 (* [exec] runs code in the module's namespace unless its [globals] argument
    is another dictionary, [globals()] returns the module's namespace as a
    dictionary, and [sys.modules[__name__]] is the module object (Python
-   Library Reference, Built-in Functions). A variable assigned the module's
-   namespace may be written through, as the [globals] argument of [exec]. *)
+   Library Reference, Built-in Functions). The module's namespace may be
+   written through wherever its value is passed on, as the [globals] argument
+   of [exec]: only an item of it, as [globals()[k]], or a method of it that
+   does not modify the dictionary, as [globals().get(k)], does not pass it
+   on. *)
+let reads_module_namespace ~(at_module_level : bool)
+    (parent : AST_generic.expr) : bool =
+  match parent.e with
+  | ArrayAccess (target, _) -> is_globals_call ~at_module_level target
+  | DotAccess (target, _, FN (Id ((method_name, _), _))) ->
+      is_globals_call ~at_module_level target
+      && not
+           (List.exists (String.equal method_name) dictionary_modifying_methods)
+  | _ -> false
+
 let dynamic_binding_builtin_of_expr ~(at_module_level : bool)
-    (e : AST_generic.expr) : string option =
+    ~(parent : AST_generic.expr option) (e : AST_generic.expr) : string option
+    =
   match e.e with
   | Call ({ e = N (Id (("exec", _), _)); _ }, (_, args, _))
     when not (Option.exists is_new_dictionary (exec_globals_argument args)) ->
@@ -84,7 +98,10 @@ let dynamic_binding_builtin_of_expr ~(at_module_level : bool)
   | AssignOp (target, _, _)
     when is_globals_item ~at_module_level target ->
       Some "globals"
-  | Assign (_, _, value) when is_globals_call ~at_module_level value ->
+  | Call _
+    when is_globals_call ~at_module_level e
+         && not (Option.exists (reads_module_namespace ~at_module_level) parent)
+    ->
       Some "globals"
   | Call ({ e = DotAccess (target, _, FN (Id ((method_name, _), _))); _ }, _)
     when is_globals_call ~at_module_level target
@@ -114,13 +131,11 @@ let dynamic_binding_builtin_of_expr ~(at_module_level : bool)
       Some "setattr"
   | _ -> None
 
-let dynamic_binding_builtin ~(at_module_level : bool) (any : AST_generic.any) :
-    string option =
+let dynamic_binding_builtin ~(at_module_level : bool)
+    ~(parent : AST_generic.expr option) (any : AST_generic.any) : string option
+    =
   match any with
-  | E e -> dynamic_binding_builtin_of_expr ~at_module_level e
-  | S { s = DefStmt (_, VarDef { vinit = Some value; _ }); _ }
-    when is_globals_call ~at_module_level value ->
-      Some "globals"
+  | E e -> dynamic_binding_builtin_of_expr ~at_module_level ~parent e
   | S { s = OtherStmt (OS_Delete, deleted); _ }
     when List.exists
            (fun (deleted : AST_generic.any) ->

@@ -68,7 +68,8 @@ let locals_in_scope_before_binding = false
    in scope by its identifier in the methods of its implementation (Rust
    Reference, Associated Items) *)
 let class_bindings_limited_to_class_block = true
-let dynamic_binding_builtin ~at_module_level:(_ : bool) (_ : AST_generic.any) :
+let dynamic_binding_builtin ~at_module_level:(_ : bool)
+    ~parent:(_ : AST_generic.expr option) (_ : AST_generic.any) :
     string option =
   None
 
