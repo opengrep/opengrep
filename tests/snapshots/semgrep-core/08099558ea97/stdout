@@ -1,0 +1,16 @@
+--- begin input files ---
+a.dart
+--- end input files ---
+id,kind,name,file,line,col,byte
+0,function,<top_level>,a.dart,1,0,0
+1,class,a.B,a.dart,1,6,6
+2,class,a.C,a.dart,5,6,35
+3,trait,a.M,a.dart,3,6,18
+4,module,a,a.dart,,,
+source,target,kind,file,line,col,byte
+2,1,inherits,,,,
+3,1,superclass_constraint,,,,
+4,0,contains,,,,
+4,1,contains,,,,
+4,2,contains,,,,
+4,3,contains,,,,

@@ -456,8 +456,8 @@ let is_constructor (lang : Lang.t) (func_name : string)
     (class_name_opt : string option) : bool =
   let config = Lang_config.get lang in
   List.exists (String.equal func_name) config.constructor_names
-  ||
-  Option.fold ~none:false ~some:(String.equal func_name) class_name_opt
+  || Lang_config.constructor_has_class_name lang
+     && Option.fold ~none:false ~some:(String.equal func_name) class_name_opt
 
 (* Get all constructor method names for a language *)
 let get_constructor_names (lang : Lang.t) : string list =
@@ -466,8 +466,11 @@ let get_constructor_names (lang : Lang.t) : string list =
 let constructor_names_of_class ~(lang : Lang.t) ~(class_name : string)
     : string list =
   let configured = get_constructor_names lang in
-  if List.exists (String.equal class_name) configured then configured
-  else class_name :: configured
+  if
+    Lang_config.constructor_has_class_name lang
+    && not (List.exists (String.equal class_name) configured)
+  then class_name :: configured
+  else configured
 
 (* Check if language uses 'new' keyword *)
 let uses_new_keyword (lang : Lang.t) : bool =

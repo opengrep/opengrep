@@ -1,0 +1,10 @@
+rules:
+  - id: ruby-toplevel-send
+    mode: taint
+    languages: [ruby]
+    message: tainted
+    severity: ERROR
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

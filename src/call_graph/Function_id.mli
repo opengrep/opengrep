@@ -6,6 +6,8 @@ val compare : t -> t -> int
 
 val equal : t -> t -> bool
 
+module Tbl : Hashtbl.S with type key = t
+
 val show : t -> string
 
 val show_debug : t -> string

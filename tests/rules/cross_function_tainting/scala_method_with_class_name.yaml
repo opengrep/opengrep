@@ -1,0 +1,10 @@
+rules:
+  - id: scala-method-with-class-name
+    mode: taint
+    languages: [scala]
+    message: tainted
+    severity: ERROR
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

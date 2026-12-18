@@ -1,0 +1,28 @@
+--- begin input files ---
+a.rb
+b.rb
+c.rb
+--- end input files ---
+id,kind,name,file,line,col,byte
+0,function,<top_level>,a.rb,1,0,0
+1,function,<top_level>,b.rb,1,0,0
+2,function,<top_level>,c.rb,1,0,0
+3,method,x,a.rb,2,6,14
+4,method,y,b.rb,2,6,14
+5,class,A,a.rb,1,6,6
+6,class,A,b.rb,1,6,6
+7,class,C,c.rb,1,6,6
+8,module,a,a.rb,,,
+9,module,b,b.rb,,,
+10,module,c,c.rb,,,
+source,target,kind,file,line,col,byte
+5,3,contains,,,,
+6,4,contains,,,,
+7,5,inherits,,,,
+7,6,inherits,,,,
+8,0,contains,,,,
+8,5,contains,,,,
+9,1,contains,,,,
+9,6,contains,,,,
+10,2,contains,,,,
+10,7,contains,,,,

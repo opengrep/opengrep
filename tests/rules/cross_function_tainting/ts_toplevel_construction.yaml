@@ -1,0 +1,10 @@
+rules:
+  - id: ts-toplevel-construction
+    mode: taint
+    languages: [typescript]
+    message: tainted
+    severity: ERROR
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

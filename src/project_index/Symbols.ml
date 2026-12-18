@@ -63,7 +63,7 @@ type scope_kind =
      enclosed classes' qns but never owns a method or nests a class
      ([immediate_enclosing_class_id] skips it). *)
   | Sc_namespace of string
-  | Sc_function of string
+  | Sc_function of { name : string; id : Function_id.t }
 
 let qualified_name_of ~(module_path : Names.Module_qn.t)
     (outer_to_inner : scope_kind list) (bare_name : string) : string =
@@ -79,7 +79,7 @@ let qualified_name_of ~(module_path : Names.Module_qn.t)
       (match scope with
        | Sc_class { name; _ } -> Buffer.add_string buf name
        | Sc_namespace ns -> Buffer.add_string buf ns
-       | Sc_function fn_name -> Buffer.add_string buf fn_name);
+       | Sc_function { name = fn_name; _ } -> Buffer.add_string buf fn_name);
       (match scope with Sc_function _ -> true | _ -> false)
     ) false outer_to_inner
   in
@@ -93,6 +93,18 @@ let immediate_enclosing_class_id (innermost_first : scope_kind list)
   match innermost_first with
   | Sc_class { id; _ } :: _ -> Some id
   | _ -> None
+
+(* the innermost function that encloses a definition, past namespaces and
+   classes *)
+let enclosing_function_id (innermost_first : scope_kind list)
+  : Function_id.t option =
+  List.find_map
+    (fun (scope : scope_kind) ->
+      match scope with
+      | Sc_function { id; _ } -> Some id
+      | Sc_class _
+      | Sc_namespace _ -> None)
+    innermost_first
 
 (* The namespace qualifier baked into a compact qualified name — the [A; B] of
    [class A::B::C], [Svc] of [class Svc::Base] — as outer-to-inner scope names.
@@ -138,15 +150,17 @@ let collect_in_ast ~(cfg : Index_lang_rules.t) ~(lang : Lang.t)
   let mk_entry ~(id : Function_id.t) ~(name : string) ~(qn : Names.Def_qn.t)
       ~(kind : def_kind) ~(range : Range.t option)
       ~(defining_class_id : Function_id.t option)
+      ~(owner_class_qn : Names.Class_qn.t option)
       ~(entity : G.entity option) : entry =
-    { id; name; qn; kind; file; range; defining_class_id; entity }
+    { id; name; qn; kind; file; range; defining_class_id; owner_class_qn;
+      entity }
   in
   let emit_synth_dunder ~(class_id : Function_id.t) ~(class_qn : Names.Def_qn.t)
       ~(range : Range.t option) (name : string) : unit =
     let m_id = synth_function_id class_id name in
     entries := mk_entry ~id:m_id ~name ~qn:(Names.Def_qn.concat class_qn name)
                  ~kind:K_method ~range
-                 ~defining_class_id:(Some class_id) ~entity:None :: !entries
+                 ~defining_class_id:(Some class_id) ~owner_class_qn:None ~entity:None :: !entries
   in
   (* Scope stack threaded as the visitor's env (innermost first).  The
      visitor is built per top-level subtree with the [module_path] in force
@@ -193,7 +207,7 @@ let collect_in_ast ~(cfg : Index_lang_rules.t) ~(lang : Lang.t)
       let range = entity_range ent in
       entries := mk_entry ~id ~name ~qn:(Names.Def_qn.of_string qn) ~kind
                    ~range
-                   ~defining_class_id:(immediate_enclosing_class_id scope)
+                   ~defining_class_id:(immediate_enclosing_class_id scope) ~owner_class_qn:None
                    ~entity:(Some ent) :: !entries;
       class_infos := { ci_id = id;
                        ci_qn = Names.Class_qn.of_string qn;
@@ -205,6 +219,7 @@ let collect_in_ast ~(cfg : Index_lang_rules.t) ~(lang : Lang.t)
                        ci_singleton_exposure = singleton_exposure;
                        ci_imports = imports;
                        ci_decorator_names = decorator_names;
+                       ci_enclosing_function = enclosing_function_id scope;
                        ci_entity = Some ent } :: !class_infos;
       (qn, range)
 
@@ -281,8 +296,14 @@ let collect_in_ast ~(cfg : Index_lang_rules.t) ~(lang : Lang.t)
         entries := mk_entry ~id:fn_id ~name ~qn
                      ~kind
                      ~range:(entity_range ent)
-                     ~defining_class_id ~entity:(Some ent) :: !entries;
-        let scope' = Sc_function name :: scope in
+                     ~defining_class_id
+                     ~owner_class_qn:
+                       (Option.map
+                          (fun (_ : string) ->
+                            Names.Class_qn.of_parts (Names.Def_qn.parts owner_qn))
+                          method_owner)
+                     ~entity:(Some ent) :: !entries;
+        let scope' = Sc_function { name; id = fn_id } :: scope in
         super#visit_definition scope' (ent, def_kind)
 
     method! visit_definition (scope : scope_kind list) (ent, def_kind) =
@@ -371,7 +392,7 @@ let collect_in_ast ~(cfg : Index_lang_rules.t) ~(lang : Lang.t)
                             ~qn:(Names.Def_qn.concat class_qn_def m_name)
                             ~kind:K_method
                             ~range:class_range
-                            ~defining_class_id:(Some class_id)
+                            ~defining_class_id:(Some class_id) ~owner_class_qn:None
                             ~entity:None :: !entries
             ) (cfg.Index_lang_rules.class_body_synth_methods cdef);
             List.iter (fun (parent_ty, _args) ->
@@ -390,7 +411,7 @@ let collect_in_ast ~(cfg : Index_lang_rules.t) ~(lang : Lang.t)
                                  ~qn:inner_qn
                                  ~kind:K_class
                                  ~range:class_range
-                                 ~defining_class_id:parent_class_id
+                                 ~defining_class_id:parent_class_id ~owner_class_qn:None
                                  ~entity:None
                               :: !entries;
                    List.iter (fun dunder ->
@@ -399,7 +420,7 @@ let collect_in_ast ~(cfg : Index_lang_rules.t) ~(lang : Lang.t)
                                    ~qn:(Names.Def_qn.concat inner_qn dunder)
                                    ~kind:K_method
                                    ~range:class_range
-                                   ~defining_class_id:(Some inner_id)
+                                   ~defining_class_id:(Some inner_id) ~owner_class_qn:None
                                    ~entity:None
                                 :: !entries
                    ) dunders)
@@ -431,7 +452,7 @@ let collect_in_ast ~(cfg : Index_lang_rules.t) ~(lang : Lang.t)
              entries := mk_entry ~id:class_id ~name:lhs_name ~qn:lhs_qn
                           ~kind:K_class
                           ~range:(entity_range ent)
-                          ~defining_class_id:parent_class_id
+                          ~defining_class_id:parent_class_id ~owner_class_qn:None
                           ~entity:(Some ent) :: !entries;
              List.iter (emit_synth_dunder ~class_id ~class_qn:lhs_qn
                           ~range:(entity_range ent)) dunders
@@ -471,7 +492,7 @@ let collect_in_ast ~(cfg : Index_lang_rules.t) ~(lang : Lang.t)
                 entries := mk_entry ~id:m_id ~name:m_name
                              ~qn:(Names.Def_qn.concat ns_qn_def m_name)
                              ~kind:K_method
-                             ~range:ns_range ~defining_class_id:(Some ns_id)
+                             ~range:ns_range ~defining_class_id:(Some ns_id) ~owner_class_qn:None
                              ~entity:None
                            :: !entries
               ) (cfg.Index_lang_rules.class_body_synth_methods cdef)
@@ -544,7 +565,7 @@ let collect_in_ast ~(cfg : Index_lang_rules.t) ~(lang : Lang.t)
              in
              entries := mk_entry ~id:class_id ~name:lhs_name ~qn:lhs_qn
                           ~kind:K_class
-                          ~range ~defining_class_id:parent_class_id
+                          ~range ~defining_class_id:parent_class_id ~owner_class_qn:None
                           ~entity:None
                         :: !entries;
              List.iter (emit_synth_dunder ~class_id ~class_qn:lhs_qn ~range)
@@ -742,7 +763,8 @@ let dataclass_wrapper_synth_entries ~(cfg : Index_lang_rules.t)
                    dunder;
             kind = K_method;
             file = ci.ci_file; range = ci.ci_range;
-            defining_class_id = Some ci.ci_id; entity = None }
+            defining_class_id = Some ci.ci_id; owner_class_qn = None;
+            entity = None }
           :: acc
         end
       ) acc (cfg.Index_lang_rules.wrapper_dunders wrapper)

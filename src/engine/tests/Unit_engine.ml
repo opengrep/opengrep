@@ -932,7 +932,7 @@ let xml_element_call_graph_tests () =
      the caller) *)
   let render_and_caller (lang : Lang.t) (file : Fpath.t) : bool * bool =
     let ast = Parse_target.parse_and_resolve_name_fail_if_partial lang file in
-    let graph = Graph_from_AST.build_call_graph ~lang ast in
+    let graph = Graph_from_AST.build_call_graph ~lang ~file ast in
     let is_function (s : string) (node : Call_graph.node) : bool =
       String.equal (Tok.content_of_tok (Function_id.tok node)) s
     in

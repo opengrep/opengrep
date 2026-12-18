@@ -1,0 +1,15 @@
+--- begin input files ---
+a.kt
+--- end input files ---
+id,kind,name,file,line,col,byte
+0,function,<top_level>,a.kt,1,0,0
+1,function,main,a.kt,2,4,39
+2,function,run1,a.kt,1,4,4
+3,module,a,a.kt,,,
+4,unresolved,absent,,,,
+source,target,kind,file,line,col,byte
+1,2,call,a.kt,3,4,52
+1,4,unresolved_call,a.kt,4,4,68
+3,0,contains,,,,
+3,1,contains,,,,
+3,2,contains,,,,

@@ -1,0 +1,10 @@
+rules:
+  - id: csharp-toplevel-construction
+    mode: taint
+    languages: [csharp]
+    message: tainted
+    severity: ERROR
+    pattern-sources:
+      - pattern: Source()
+    pattern-sinks:
+      - pattern: Sink(...)

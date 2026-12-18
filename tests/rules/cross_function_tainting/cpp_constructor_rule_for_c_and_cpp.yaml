@@ -1,0 +1,10 @@
+rules:
+  - id: cpp-constructor-rule-for-c-and-cpp
+    mode: taint
+    languages: [c, cpp]
+    message: tainted
+    severity: ERROR
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

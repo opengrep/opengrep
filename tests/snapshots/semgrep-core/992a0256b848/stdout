@@ -1,0 +1,11 @@
+--- begin input files ---
+app/a.py
+vendor/b.py
+--- end input files ---
+id,kind,name,file,line,col,byte
+0,function,<top_level>,app/a.py,1,0,0
+1,function,<top_level>,vendor/b.py,1,0,0
+2,function,a,app/a.py,1,4,4
+3,function,b,vendor/b.py,1,4,4
+4,module,app.a,app/a.py,,,
+5,module,vendor.b,vendor/b.py,,,
