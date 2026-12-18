@@ -414,7 +414,7 @@ let parsing_common (caps : < Cap.time_limit ; Cap.memory_limit >)
                      Time_limit.set_timeout
                        (caps :> < Cap.time_limit >)
                        ~name:"Test_parsing.parsing_common" timeout_seconds
-                       (fun () -> Parse_target.parse_and_resolve_name lang file))
+                       (fun () -> Parse_target.parse_and_resolve_name ~mark_types_and_modules:true lang file))
                with
                | Some res ->
                    let ast_stat = AST_stat.stat res.ast in

@@ -1,0 +1,13 @@
+rules:
+  - id: collection_model_module_state_assign
+    languages: [python]
+    severity: ERROR
+    message: Tainted value reaches the sink.
+    mode: taint
+    options:
+      taint_intrafile: true
+      taint_only_propagate_through_assignments: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

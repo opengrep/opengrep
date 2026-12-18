@@ -99,7 +99,7 @@ let run_analyses_after_name_resolution lang ast =
   Profiling.profile_code "Constant_propagation.propagate_dataflow" (fun () ->
       Constant_propagation.propagate_dataflow lang ast)
 
-let just_resolve_name lang ast =
+let just_resolve_name ~(mark_types_and_modules : bool) lang ast =
   (* to be deterministic, reset the gensym; anyway right now semgrep is
    * used only for local per-file analysis, so no need to have a unique ID
    * among a set of files in a project like codegraph.
@@ -107,7 +107,7 @@ let just_resolve_name lang ast =
   (* NOTE: It's better not to use this any more, since we are sharing the
    * module instance in AST_generic. *)
   (* AST_generic.SId.unsafe_reset_counter (); *)
-  Naming_AST.resolve lang ast;
+  Naming_AST.resolve ~mark_types_and_modules lang ast;
   (* In Ruby and Crystal, bare unresolved identifiers are method calls. *)
   let ast =
     if Lang.equal lang Lang.Ruby || Lang.equal lang Lang.Crystal then
@@ -118,9 +118,9 @@ let just_resolve_name lang ast =
   run_analyses_after_name_resolution lang ast;
   ast
 
-let parse_and_resolve_name lang file =
+let parse_and_resolve_name ~(mark_types_and_modules : bool) lang file =
   let res = just_parse_with_lang lang file in
-  let ast = just_resolve_name lang res.ast in
+  let ast = just_resolve_name ~mark_types_and_modules lang res.ast in
   let res = { res with ast } in
   Log.info (fun m -> m "Parse_target.parse_and_resolve_name done");
   res
@@ -128,7 +128,9 @@ let parse_and_resolve_name lang file =
 
 (* used in test files *)
 let parse_and_resolve_name_warn_if_partial lang file =
-  let { ast; errors; _ } : Res.t = parse_and_resolve_name lang file in
+  let { ast; errors; _ } : Res.t =
+    parse_and_resolve_name ~mark_types_and_modules:true lang file
+  in
   (match errors with
   | [] -> ()
   | _ ->
@@ -149,13 +151,15 @@ let fail_on_errors errors =
       failwith (String.concat "\n" error_strs)
 
 let parse_and_resolve_name_fail_if_partial lang file =
-  let { ast; errors; _ } : Res.t = parse_and_resolve_name lang file in
+  let { ast; errors; _ } : Res.t =
+    parse_and_resolve_name ~mark_types_and_modules:true lang file
+  in
   fail_on_errors errors;
   ast
 
 let parse_and_resolve_name_strict lang file =
   let { ast; errors; tolerated_errors; _ } : Res.t =
-    parse_and_resolve_name lang file
+    parse_and_resolve_name ~mark_types_and_modules:true lang file
   in
   fail_on_errors (errors @ tolerated_errors);
   ast

@@ -24,7 +24,7 @@ let tests (caps : < Cap.time_limit >)
           |> List.iter (fun file ->
                  let ast = parse_program file in
                  let lang = Lang.lang_of_filename_exn file in
-                 Naming_AST.resolve lang ast;
+                 Naming_AST.resolve ~mark_types_and_modules:true lang ast;
                  match
                    Time_limit.set_timeout caps ~name:"cst_prop" timeout_secs
                      (fun () ->

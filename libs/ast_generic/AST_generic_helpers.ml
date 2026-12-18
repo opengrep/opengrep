@@ -391,6 +391,18 @@ let rec expr_to_pattern e =
   | OtherExpr (("PatternHole", tok), []) -> OtherPat (("PatternHole", tok), [])
   | OtherExpr (tag, [ E e ]) -> OtherPat (tag, [ P (expr_to_pattern e) ])
   | Cast (ty, _tok, expr) -> PatTyped (expr_to_pattern expr, ty)
+  (* A declaration without initialiser in a destructuring target, as C#'s
+   * `(var x, T y) = e`. *)
+  | StmtExpr
+      {
+        s =
+          DefStmt
+            ({ name = EN (Id (id, info)); _ }, VarDef { vinit = None; vtype; _ });
+        _;
+      } -> (
+      match vtype with
+      | None -> PatId (id, info)
+      | Some ty -> PatTyped (PatId (id, info), ty))
   | LetPattern (p, {e = N (Id (i, info)); _} ) -> PatAs (p, (i, info))
   | _ -> OtherPat (("ExprToPattern", fake ""), [ E e ])
 
@@ -561,7 +573,7 @@ let funcbody_to_stmt = function
 let has_keyword_attr kwd attrs =
   attrs
   |> List.exists (function
-       | KeywordAttr (kwd2, _) -> kwd =*= kwd2
+       | KeywordAttr (kwd2, _) -> G.equal_keyword_attribute kwd kwd2
        | _ -> false)
 
 let id_of_name = function

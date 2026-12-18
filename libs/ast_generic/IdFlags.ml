@@ -19,6 +19,7 @@ let bitmask_FINAL = 0x04
 let bitmask_STATIC = 0x08
 let bitmask_CONSTANT = 0x10
 let bitmask_PATH_PATTERN = 0x20
+let bitmask_TYPE_OR_MODULE = 0x40
 
 type t = int [@@deriving show, eq, ord, hash]
 
@@ -35,6 +36,7 @@ let is_final, set_final = make_flag bitmask_FINAL
 let is_static, set_static = make_flag bitmask_STATIC
 let is_constant, set_constant = make_flag bitmask_CONSTANT
 let is_path_pattern, set_path_pattern = make_flag bitmask_PATH_PATTERN
+let is_type_or_module, set_type_or_module = make_flag bitmask_TYPE_OR_MODULE
 let union x y = Int.logor x y
 let to_int x = x
 

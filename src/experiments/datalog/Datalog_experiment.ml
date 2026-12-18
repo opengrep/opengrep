@@ -107,7 +107,7 @@ let facts_of_function lang def =
 let gen_facts file outdir =
   let ast = Parse_target.parse_program file in
   let lang = Lang.lang_of_filename_exn file in
-  Naming_AST.resolve lang ast;
+  Naming_AST.resolve ~mark_types_and_modules:true lang ast;
 
   (* less: use treesitter also later
    *  Parse_code.parse_and_resolve_name_use_pfff_or_treesitter lang file in
