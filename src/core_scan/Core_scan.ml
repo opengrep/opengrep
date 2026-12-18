@@ -707,6 +707,20 @@ let interfile_xconfig (config : Core_scan_config.t)
 (* a "core" scan *)
 (*****************************************************************************)
 
+(* The per-rule, per-file time limit of [--timeout]. *)
+let timeout_config (caps : < Cap.time_limit >) (config : Core_scan_config.t) :
+    Match_rules.timeout_config =
+  Match_rules.
+    {
+      timeout = config.timeout;
+      allow_rule_timeout_control = config.allow_rule_timeout_control;
+      dynamic_timeout = config.dynamic_timeout;
+      dynamic_timeout_max_multiplier = config.dynamic_timeout_max_multiplier;
+      dynamic_timeout_unit_kb = config.dynamic_timeout_unit_kb;
+      threshold = config.timeout_threshold;
+      caps;
+    }
+
 (* build the per-target callback *)
 let mk_target_handler (caps : < Cap.time_limit >) (config : Core_scan_config.t)
     ~equivs
@@ -758,20 +772,7 @@ let mk_target_handler (caps : < Cap.time_limit >) (config : Core_scan_config.t)
         }
       in
       let rules, dependency_match_table = sca_rules_filtering target rules in
-      let timeout =
-        let caps = (caps :> < Cap.time_limit >) in
-        Some
-          Match_rules.
-            {
-              timeout = config.timeout;
-              allow_rule_timeout_control = config.allow_rule_timeout_control;
-              dynamic_timeout = config.dynamic_timeout;
-              dynamic_timeout_max_multiplier = config.dynamic_timeout_max_multiplier;
-              dynamic_timeout_unit_kb = config.dynamic_timeout_unit_kb;
-              threshold = config.timeout_threshold;
-              caps;
-            }
-      in
+      let timeout = Some (timeout_config caps config) in
       let matches : Core_result.matches_single_file =
         (* !!Calling Match_rules!! Calling the matching engine!! *)
         Match_rules.check ~match_hook ~timeout ~dependency_match_table xconf
@@ -1146,6 +1147,7 @@ let scan_exn (caps : < caps ; .. >) (config : Core_scan_config.t)
       (caps :> < Cap.fork ; Cap.time_limit ; Cap.memory_limit >)
       ~ncores:config.ncores
       ~max_memory_mb:config.max_memory_mb
+      ~timeout:(Some (timeout_config (caps :> < Cap.time_limit >) config))
       ~valid_rules ~targets
       ~respect_rule_paths:config.respect_rule_paths
       ~targeting_conf:config.targeting_conf
