@@ -1,0 +1,13 @@
+rules:
+  - id: test
+    languages:
+      - python
+    message: Test
+    mode: taint
+    options:
+      taint_assume_safe_indexes: true
+    pattern-sinks:
+      - pattern: sink(...)
+    pattern-sources:
+      - pattern: source()
+    severity: WARNING

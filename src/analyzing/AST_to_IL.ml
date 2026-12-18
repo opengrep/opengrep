@@ -3036,7 +3036,50 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
           let lval = lval_of_base (VarSpecial (var_special, tok)) in
           ([], mk_e (Fetch lval) eorig)
       | None -> impossible (G.E g_expr))
-  | G.SliceAccess (_, _) -> todo (G.E g_expr)
+  (* A slice is read into a fresh variable, so a write through the slice, as
+   * in [x[1:][0] = e], does not reach the base. [x[n:]], with [n] a
+   * non-negative integer literal, is the [Slice n] view; any other slice is
+   * an index whose value is a [Range] over the bounds and the step that are
+   * present. *)
+  | G.SliceAccess (e1orig, (l, (lower, upper, step), _)) ->
+      let ss_base, base = nested_lval env l e1orig in
+      let ss_bounds, bounds =
+        [ lower; upper; step ] |> List.filter_map Fun.id
+        |> List_.map (expr env) |> List.split
+      in
+      let start =
+        match (lower, upper, step) with
+        | Some { G.e = G.L (G.Int start); _ }, None, None -> (
+            match Parsed_int.to_int_opt start with
+            | Some n when n >= 0 -> Some n
+            | Some _
+            | None ->
+                None)
+        | _ -> None
+      in
+      let offset =
+        match start with
+        | Some n -> Slice n
+        | None ->
+            Index
+              (mk_e (Operator ((G.Range, l), mk_unnamed_args bounds)) NoOrig)
+      in
+      let slice =
+        {
+          base with
+          rev_offset = { o = offset; oorig = eorig } :: base.rev_offset;
+        }
+      in
+      let slice_copy = fresh_lval env l in
+      let copy =
+        mk_s
+          (Instr
+             (mk_i
+                (Assign (slice_copy, mk_e (Fetch slice) eorig))
+                (related_exp g_expr)))
+      in
+      ( ss_base @ List.concat ss_bounds @ [ copy ],
+        mk_e (Fetch slice_copy) eorig )
   (* e1 ? e2 : e3 ==>
    *  pre: lval = e1;
    *       if(lval) { lval = e2 } else { lval = e3 }

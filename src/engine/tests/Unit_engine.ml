@@ -796,6 +796,16 @@ let semgrep_rules_repo_tests () : Testo.t list =
                     (* || s =~ ".*/dockerfile/security/dockerd-socket-mount.yaml" *)
                     || s =~ ".*/yaml/semgrep/consistency/.*" ->
                  Some "XFAIL"
+             (* The rule declares sys.argv as a source and no sanitizer on
+                getopt.getopt, an unknown function, so the taint of
+                sys.argv[1:] reaches the option names in the result, which
+                the test marks as ok. The flow is now tested by
+                tests/tainting_rules/python/getopt_argv.py. *)
+             | s
+               when s
+                    =~ ".*/python/lang/security/audit/dangerous-system-call-tainted-env-args.yaml"
+               ->
+                 None
              (* FIXME: the following test seems to have an error in the pattern (has $M(){} should have $T $M(){}) *)
              | s when s =~ ".*/apex/lang/security/ncino/injection/ApexSOQLInjectionUnescapedParam.yaml" -> None
              (* not rule files *)
