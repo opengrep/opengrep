@@ -61,6 +61,8 @@ type env = {
   text : string;
   bytepos_to_pos : int -> int * int;
   input : string;
+  source_byte : int -> int;
+  restore_anchor : int -> E.t -> E.t;
   mutable cursor : int * int;
   (* From yaml.mli: "[parser] tracks the state of generating {!Event.t}
    * values" *)
@@ -186,7 +188,7 @@ let first_byte (input : string) =
 (* Translate marks as libyaml emits them, before the parser reuses earlier
    events to close containers. This avoids a table of offsets proportional
    to the input size. Only the index is used to locate tokens. *)
-let byte_mark (env : env) (mark : M.t) =
+let byte_mark (env : env) ~(exclusive : bool) (mark : M.t) =
   let rec advance (character : int) (byte : int) =
     if character >= mark.index || byte >= String.length env.input then byte
     else
@@ -202,6 +204,12 @@ let byte_mark (env : env) (mark : M.t) =
     else advance 0 (first_byte env.input)
   in
   env.cursor <- (mark.index, index);
+  (* At a skipped BOM a nonempty token ends before the BOM, whereas
+     the next token starts after it. *)
+  let index =
+    if exclusive && index > 0 then env.source_byte (index - 1) + 1
+    else env.source_byte index
+  in
   if Int.equal index mark.index then mark else { mark with index }
 
 let do_parse (env : env) =
@@ -219,8 +227,10 @@ let do_parse (env : env) =
       in
       raise (Parsing_error.Other_error (prefix ^ str, tok))
   | Result.Ok (ev, pos) ->
-      let start_mark = byte_mark env pos.start_mark in
-      let end_mark = byte_mark env pos.end_mark in
+      let start_mark = byte_mark env ~exclusive:false pos.start_mark in
+      let ev = env.restore_anchor start_mark.index ev in
+      let exclusive = pos.end_mark.index > pos.start_mark.index in
+      let end_mark = byte_mark env ~exclusive pos.end_mark in
       let pos = { E.start_mark; end_mark } in
       env.last_event <- Some (ev, pos);
       (ev, pos)
@@ -425,6 +435,7 @@ let parse (env : env) : G.expr list =
   and read_documents acc : G.expr list * E.pos =
     match do_parse env with
     | E.Document_start _, _pos ->
+        Hashtbl.clear env.anchors;
         let docs, _ = read_document () in
         let rest, end_pos = read_documents acc in
         (docs :: rest, end_pos)
@@ -702,25 +713,135 @@ let parser_input (str : string) =
     let copy = Utf8.fold mask (lazy (Bytes.of_string str)) str in
     if Lazy.is_val copy then Bytes.unsafe_to_string (Lazy.force copy) else str
 
+let utf8_bom = "\u{feff}"
+
+let ascii_view (input : string) =
+  let bom = first_byte input in
+  String.mapi
+    (fun (i : int) (c : char) ->
+      if i < bom || Char.code c < 128 then c else 'x')
+    input
+
+(* A scalar event includes its optional tag and anchor, separated by
+   whitespace and possibly comments, before the scalar itself. *)
+let property_prefix (indicators : string) (count : int) =
+  let suffix = Re.Perl.re {|\S*(?:\s+(?:#[^\r\n]*)?)*|} in
+  Re.(
+    compile
+      (seq [ start; repn (seq [ set indicators; suffix ]) 1 (Some count) ]))
+
+let property_end (re : Re.re) (input : string) (first : int) (last : int) =
+  match Re.exec_opt ~pos:first ~len:(last - first) re input with
+  | Some group -> Re.Group.stop group 0
+  | None -> first
+
+(* A BOM inside a quoted scalar is data. Locate the quoted spans with
+   one ASCII byte per source byte, using blank lines at possible breaks. *)
+let outside_quotes (input : string) (offsets : int list) =
+  let bom = first_byte input in
+  let probe = Bytes.of_string (ascii_view input) in
+  List.iter
+    (fun (i : int) -> Bytes.fill probe i (String.length utf8_bom) '\n')
+    offsets;
+  let probe = Bytes.unsafe_to_string probe in
+  let properties = property_prefix "!&" 2 in
+  let rec loop (parser : S.parser) (acc : int list) (rest : int list) =
+    if List.is_empty rest then List.rev acc
+    else
+      match S.do_parse parser with
+      | Error _ -> []
+      | Ok (E.Stream_end, _) -> List.rev_append acc rest
+      | Ok (E.Scalar { style = `Single_quoted | `Double_quoted; _ }, pos) ->
+          let last = bom + pos.end_mark.index in
+          let first =
+            property_end properties probe (bom + pos.start_mark.index) last
+          in
+          let before, tail = List_.span (fun (i : int) -> i <= first) rest in
+          let _, after = List_.span (fun (i : int) -> i < last) tail in
+          loop parser (List.rev_append before acc) after
+      | Ok _ -> loop parser acc rest
+  in
+  match S.parser probe with
+  | Ok parser -> loop parser [] offsets
+  | Error _ -> []
+
+(* A concatenated file can have a BOM at the start of a later line.
+   libyaml counts it as indentation. Only the parser skips those bytes. *)
+let strip_line_boms (input : string) =
+  let width = String.length utf8_bom in
+  let offsets =
+    if not (String.contains input utf8_bom.[0]) then []
+    else
+      let re = Re.(compile (seq [ set "\r\n"; group (str utf8_bom) ])) in
+      Re.Seq.all re input
+      |> Seq.map (fun (m : Re.Group.t) -> Re.Group.start m 1)
+      |> List.of_seq
+      |> function
+      | [] -> []
+      | offsets -> outside_quotes input offsets
+  in
+  match offsets with
+  | [] -> (input, Fun.id)
+  | offsets ->
+      let buf = Buffer.create (String.length input) in
+      let stop, starts =
+        List.fold_left_map
+          (fun (prev : int) (first : int) ->
+            Buffer.add_substring buf input prev (first - prev);
+            (first + width, Buffer.length buf))
+          0 offsets
+      in
+      Buffer.add_substring buf input stop (String.length input - stop);
+      let starts = Array.of_list starts in
+      let cmp = Ord.to_comparison Int.compare in
+      let source_byte (i : int) =
+        let count =
+          match
+            Ord.binary_search_arr
+              ~f:(fun _ (offset : int) -> cmp i offset)
+              starts
+          with
+          | Ok (idx, _) -> idx + 1
+          | Error idx -> idx
+        in
+        i + (count * width)
+      in
+      (Buffer.contents buf, source_byte)
+
 (* For identifiers libyaml rejects, locate node properties in an ASCII
    copy with one character per byte. Only mask those properties in the
    retry, since the same text inside a scalar must retain its value. *)
-let mask_properties (input : string) =
+let mask_properties (source_byte : int -> int) (input : string) =
   let bom = first_byte input in
-  let ascii =
-    String.mapi
-      (fun (i : int) (c : char) ->
-        if i < bom || Char.code c < 128 then c else 'x')
-      input
-  in
-  (* A scalar event includes its optional tag and anchor, separated by
-     whitespace and possibly comments, before the scalar itself. *)
-  let properties =
-    Re.(
-      compile
-        (seq [ start; Perl.re {|(?:[!&]\S*(?:\s+(?:#[^\r\n]*)?)*){1,2}|} ]))
-  in
+  let ascii = ascii_view input in
+  (* The tag may precede an anchor. Store the original identifier by
+     event offset, since different anchors can have identical masks. *)
+  let properties = property_prefix "!&" 2 in
+  let tag_prefix = property_prefix "!" 1 in
+  let originals = Hashtbl.create 8 in
   let copy = Bytes.of_string input in
+  let mask_anchor (first : int) (last : int) (anchor : string) =
+    let start = property_end tag_prefix ascii first last + 1 in
+    let len = String.length anchor in
+    let original = String.sub input start len in
+    if not (String.equal original anchor) then (
+      Bytes.blit_string ascii start copy start len;
+      Hashtbl.replace originals (source_byte first) original)
+  in
+  let restore (first : int) (ev : E.t) =
+    match Hashtbl.find_opt originals first with
+    | None -> ev
+    | Some anchor -> (
+        match ev with
+        | E.Alias _ -> E.Alias { anchor }
+        | E.Scalar ({ anchor = Some _; _ } as v) ->
+            E.Scalar { v with anchor = Some anchor }
+        | E.Sequence_start ({ anchor = Some _; _ } as v) ->
+            E.Sequence_start { v with anchor = Some anchor }
+        | E.Mapping_start ({ anchor = Some _; _ } as v) ->
+            E.Mapping_start { v with anchor = Some anchor }
+        | _ -> ev)
+  in
   let rec loop (parser : S.parser) =
     match S.do_parse parser with
     | Error _ -> input
@@ -736,23 +857,57 @@ let mask_properties (input : string) =
           | E.Alias _ ->
               last
           | E.Scalar { anchor = Some _; _ }
-          | E.Scalar { tag = Some _; _ } -> (
-              match
-                Re.exec_opt ~pos:first ~len:(last - first) properties ascii
-              with
-              | None -> first
-              | Some group -> Re.Group.stop group 0)
+          | E.Scalar { tag = Some _; _ } ->
+              property_end properties ascii first last
           | _ -> first
         in
         for i = first to stop - 1 do
           if Char.code input.[i] >= 128 then
             Bytes.set copy i (mask_byte input.[i])
         done;
+        (match event with
+        | E.Scalar { anchor = Some anchor; _ }
+        | E.Mapping_start { anchor = Some anchor; _ }
+        | E.Sequence_start { anchor = Some anchor; _ }
+        | E.Alias { anchor } ->
+            mask_anchor first last anchor
+        | _ -> ());
         loop parser
   in
-  match S.parser ascii with
-  | Ok parser -> loop parser
-  | Error _ -> input
+  let masked =
+    match S.parser ascii with
+    | Ok parser -> loop parser
+    | Error _ -> input
+  in
+  (masked, restore)
+
+let decode_yaml (file : Fpath.t) (input_kind : yaml_input_kind) (text : string)
+    : string =
+  let decode_rule (get : string -> int -> Uchar.utf_decode) =
+    match input_kind with
+    | Target_file
+    | Pattern ->
+        get_res file
+          (Error (`Msg "UTF-16 YAML is unsupported. Save the file as UTF-8."))
+    | Rule_file ->
+        (* Rule strings and their token slices use the same UTF-8 buffer. *)
+        let buf = Buffer.create (String.length text / 2) in
+        let rec loop (i : int) =
+          if i = String.length text then Buffer.contents buf
+          else
+            let dec = get text i in
+            if not (Uchar.utf_decode_is_valid dec) then
+              get_res file (Error (`Msg "Invalid UTF-16 in YAML rule file."));
+            Buffer.add_utf_8_uchar buf (Uchar.utf_decode_uchar dec);
+            loop (i + Uchar.utf_decode_length dec)
+        in
+        loop 2
+  in
+  if String.starts_with "\xff\xfe" text then
+    decode_rule String.get_utf_16le_uchar
+  else if String.starts_with "\xfe\xff" text then
+    decode_rule String.get_utf_16be_uchar
+  else text
 
 (*****************************************************************************)
 (* Entry points *)
@@ -760,19 +915,16 @@ let mask_properties (input : string) =
 
 let parse_yaml ~(input_kind : yaml_input_kind) ~(max_expansion_ratio : int)
     ~(max_expansion_difference : int) (file : Fpath.t) (text : string) =
-  if String.starts_with "\xff\xfe" text || String.starts_with "\xfe\xff" text
-  then
-    get_res file
-      (Error (`Msg "UTF-16 YAML is unsupported. Save the file as UTF-8."));
-  let input =
+  let text = decode_yaml file input_kind text in
+  let input, source_byte =
     match input_kind with
-    | Rule_file -> text
+    | Rule_file -> (text, Fun.id)
     | Target_file
     | Pattern ->
-        parser_input text
+        strip_line_boms (parser_input text)
   in
   let bytepos_to_pos = (Pos.full_converters_str text).bytepos_to_linecol_fun in
-  let read (input : string) =
+  let read (input : string) (restore_anchor : int -> E.t -> E.t) =
     let parser = get_res file (S.parser input) in
     let env =
       {
@@ -780,6 +932,8 @@ let parse_yaml ~(input_kind : yaml_input_kind) ~(max_expansion_ratio : int)
         text;
         bytepos_to_pos;
         input;
+        source_byte;
+        restore_anchor;
         cursor = (0, first_byte input);
         parser;
         anchors = Hashtbl.create 1;
@@ -792,7 +946,7 @@ let parse_yaml ~(input_kind : yaml_input_kind) ~(max_expansion_ratio : int)
     (parse env, env)
   in
   let xs, env =
-    match read input with
+    match read input (fun _ ev -> ev) with
     | result -> result
     | exception (Parsing_error.Other_error _ as exn) -> (
         match input_kind with
@@ -801,8 +955,9 @@ let parse_yaml ~(input_kind : yaml_input_kind) ~(max_expansion_ratio : int)
         | Pattern ->
             if not (String.exists (fun (c : char) -> Char.code c >= 128) input)
             then raise exn;
-            let masked = mask_properties input in
-            if String.equal input masked then raise exn else read masked)
+            let masked, restore = mask_properties source_byte input in
+            if String.equal input masked then raise exn else read masked restore
+        )
   in
   check_expanded_size ~max_expansion_ratio ~max_expansion_difference env;
   xs

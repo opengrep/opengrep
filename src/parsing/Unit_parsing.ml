@@ -358,6 +358,94 @@ let yaml_unicode_tests () =
             check_containers ("- \"a" ^ sep ^ "b\"\n");
             check_containers ("- a # text" ^ sep ^ " stray: value\r\n"))
           [ "\u{85}"; "\u{2028}"; "\u{2029}" ]);
+    yaml "YAML loads UTF-16 rules in either byte order" (fun () ->
+        let rule =
+          {|rules:
+  - id: unicode
+    languages: [yaml]
+    message: "é😀"
+    severity: WARNING
+    pattern: 'key: first'
+|}
+        in
+        List.iter
+          (fun (add : Buffer.t -> Uchar.t -> unit) ->
+            let buf = Buffer.create 256 in
+            add buf Uchar.bom;
+            Utf8.fold
+              (fun () (_ : int) (dec : Uchar.utf_decode) ->
+                add buf (Uchar.utf_decode_uchar dec))
+              () rule;
+            UTmp.with_temp_file ~contents:(Buffer.contents buf) ~suffix:".yaml"
+              (fun (file : Fpath.t) ->
+                match Parse_rule.parse file with
+                | Ok [ rule ] ->
+                    Alcotest.(check string)
+                      "rule message" "é😀" rule.Rule.message
+                | Ok _ -> Alcotest.fail "Expected one rule"
+                | Error err -> Alcotest.fail (Rule_error.show err)))
+          [ Buffer.add_utf_16le_uchar; Buffer.add_utf_16be_uchar ]);
+    yaml "YAML rejects aliases without a matching anchor in the document"
+      (fun () ->
+        List.iter
+          (fun (contents : string) ->
+            UTmp.with_temp_file ~contents ~suffix:".yaml"
+              (fun (file : Fpath.t) ->
+                match program file with
+                | exception Parsing_error.Other_error _ -> ()
+                | _ -> Alcotest.fail "Expected an unbound alias"))
+          [
+            "a: &xx first\nb: &0r second\nkey: *α\n";
+            "a: &α first\n---\nkey: *α\n";
+          ]);
+    yaml "YAML retains a quoted BOM and ends a block before the next BOM"
+      (fun () ->
+        let block = "key: |\n  abc\n" in
+        let contents =
+          block ^ "\u{feff}next: &α\n\u{feff}  \"a\n\u{feff}b\"\n"
+        in
+        let open AST_generic in
+        UTmp.with_temp_file ~contents ~suffix:".yaml" (fun (file : Fpath.t) ->
+            match program file with
+            | [
+             {
+               s =
+                 ExprStmt
+                   ({ e = Container (Dict, (_, [ first; second ], _)); _ }, _);
+               _;
+             };
+            ] -> (
+                match (first.e, second.e) with
+                | ( Container
+                      ( Tuple,
+                        ( _,
+                          [ _; { e = L (String (_, (_, token), _)); _ } ],
+                          stop ) ),
+                    Container
+                      ( Tuple,
+                        (_, [ _; { e = L (String (_, (value, _), _)); _ } ], _)
+                      ) ) ->
+                    Alcotest.(check int)
+                      "block end"
+                      (String.length block - 1)
+                      (Tok.unsafe_loc_of_tok stop).pos.bytepos;
+                    Alcotest.(check string)
+                      "block text" "\n  abc\n" (Tok.unsafe_loc_of_tok token).str;
+                    Alcotest.(check string) "quoted BOM" "a \u{feff}b" value
+                | _ -> Alcotest.fail "Expected two string values")
+            | _ -> Alcotest.fail "Expected one mapping"));
+    yaml "YAML rejects incomplete UTF-16 rules" (fun () ->
+        List.iter
+          (fun (contents : string) ->
+            UTmp.with_temp_file ~contents ~suffix:".yaml"
+              (fun (file : Fpath.t) ->
+                match
+                  Yaml_to_generic.rule_file ~max_expansion_ratio
+                    ~max_expansion_difference file
+                with
+                | exception Parsing_error.Other_error _ -> ()
+                | _ -> Alcotest.fail "Expected a UTF-16 parse error"))
+          [ "\xff\xfer"; "\xfe\xff\xd8\x00" ]);
     yaml "YAML rejects UTF-16 without byte positions" (fun () ->
         List.iter
           (fun (contents : string) ->
@@ -369,8 +457,8 @@ let yaml_unicode_tests () =
           [ "\xff\xfek\x00:\x00 \x00v\x00"; "\xfe\xff\x00k\x00:\x00 \x00v" ]);
     yaml "YAML preserves Unicode values and byte locations" (fun () ->
         let value = "tøkęn_śęçrėt_ẃïth_ŭñïçődė_123456" in
-        let check (bom : string) (newline : string) : unit =
-          let first = bom ^ "é: \"" ^ value ^ "\"" ^ newline in
+        let check (bom : string) (newline : string) (next_bom : string) : unit =
+          let first = bom ^ "é: \"" ^ value ^ "\"" ^ newline ^ next_bom in
           let text = first ^ "other: \"😀\"" ^ newline in
           let expected =
             [
@@ -380,8 +468,12 @@ let yaml_unicode_tests () =
                 String.length bom + 4,
                 1,
                 String.length bom + 4 );
-              ("other", "other", String.length first, 2, 0);
-              ("😀", "\"😀\"", String.length first + 7, 2, 7);
+              ("other", "other", String.length first, 2, String.length next_bom);
+              ( "😀",
+                "\"😀\"",
+                String.length first + 7,
+                2,
+                String.length next_bom + 7 );
             ]
           in
           let check_ast (ast : AST_generic.any) : unit =
@@ -424,16 +516,21 @@ let yaml_unicode_tests () =
           UTmp.with_temp_file ~contents:text ~suffix:".yaml"
             (fun (file : Fpath.t) ->
               check_ast (AST_generic.Pr (program file));
-              check_ast
-                (AST_generic.Pr
-                   (Yaml_to_generic.rule_file ~max_expansion_ratio
-                      ~max_expansion_difference file)));
+              if String.equal next_bom "" then
+                check_ast
+                  (AST_generic.Pr
+                     (Yaml_to_generic.rule_file ~max_expansion_ratio
+                        ~max_expansion_difference file)));
           check_ast
             (Yaml_to_generic.any ~max_expansion_ratio ~max_expansion_difference
                text)
         in
         List.iter
-          (fun (bom : string) -> List.iter (check bom) [ "\n"; "\r\n" ])
+          (fun (bom : string) ->
+            List.iter
+              (fun (newline : string) ->
+                List.iter (check bom newline) [ ""; "\u{feff}" ])
+              [ "\n"; "\r\n" ])
           [ ""; "\239\187\191" ]);
   ]
 
