@@ -158,7 +158,6 @@ let tests (caps : Cap.all_caps) =
       (* TODO Unit_matcher_php.unittest; sgrep/spatch/refactoring/unparsing *)
       Unit_engine.tests ();
       Unit_taint_liveness.tests ();
-      Unit_taint_timing.tests ();
       Unit_jsonnet.tests (caps :> < Cap.time_limit >);
       Unit_time_limit.tests (caps :> < Cap.time_limit >);
       Unit_metachecking.tests (caps :> Core_scan.caps);

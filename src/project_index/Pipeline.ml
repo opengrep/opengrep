@@ -4,20 +4,22 @@ open Types
 
 (* Wall-clock time of the stages of [edges_for_file], summed across every
    file and every domain; [Project_index] logs it after the edge pass. *)
-let edge_stage_secs : (string, float) Hashtbl.t = Hashtbl.create 8
-let edge_stage_mutex = Mutex.create ()
-
-let staged (name : string) (f : unit -> 'a) : 'a =
-  let res, secs = Common.with_time f in
-  Mutex.lock edge_stage_mutex;
-  let prev = Option.value (Hashtbl.find_opt edge_stage_secs name) ~default:0. in
-  Hashtbl.replace edge_stage_secs name (prev +. secs);
-  Mutex.unlock edge_stage_mutex;
-  res
+let stage_stamp_base_var_types =
+  Time_accumulator.create "stamp base var types + import aliases"
+let stage_scope_table = Time_accumulator.create "scope table"
+let stage_alias_to_module_map = Time_accumulator.create "alias to module map"
+let stage_narrow_methods =
+  Time_accumulator.create "narrow methods by bound files"
+let stage_same_file_funcs = Time_accumulator.create "same-file funcs table"
+let stage_func_lookup = Time_accumulator.create "func_lookup create"
+let stage_stamp_var_types = Time_accumulator.create "stamp var types"
+let stage_extract_calls = Time_accumulator.create "extract calls"
 
 let edge_stage_report () : (string * float) list =
-  Hashtbl.fold (fun k v acc -> (k, v) :: acc) edge_stage_secs []
-  |> List.sort (fun (_, a) (_, b) -> compare b a)
+  Time_accumulator.report
+    [ stage_stamp_base_var_types; stage_scope_table; stage_alias_to_module_map;
+      stage_narrow_methods; stage_same_file_funcs; stage_func_lookup;
+      stage_stamp_var_types; stage_extract_calls ]
 
 
 (* Infer var classes from assignments and stamp them onto
@@ -581,11 +583,11 @@ let edges_for_file (ctx : ctx) (fi : file_info) : file_edges =
     in
     let fi_file_str = Fpath.to_string fi.fi_file in
     let top_level_node = top_level_node_for fi.fi_file in
-    staged "stamp base var types + import aliases" (fun () ->
+    Time_accumulator.time stage_stamp_base_var_types (fun () ->
       stamp_base_var_types ~lang ~project_class_names fi;
       stamp_import_value_aliases ~value_alias_index fi);
     let file_scope =
-      staged "scope table" @@ fun () ->
+      Time_accumulator.time stage_scope_table @@ fun () ->
       build_scope_table ~lang ~cfg ~definitions_by_qn
         ~file_funcs_index ~attributes_by_module ~dunder_all ~libraries
         ~classes_by_file ~class_parent_paths ~resolution_orders
@@ -596,7 +598,7 @@ let edges_for_file (ctx : ctx) (fi : file_info) : file_edges =
         ~namespace_object_members fi
     in
     let alias_to_module_qn =
-      staged "alias to module map" @@ fun () ->
+      Time_accumulator.time stage_alias_to_module_map @@ fun () ->
       match file_scope with
       | Some { module_aliases = Some (aliases : (string, Names.Module_qn.t) Hashtbl.t); _ } ->
         if Int.equal (Hashtbl.length aliases) 0 then None else Some aliases
@@ -612,7 +614,7 @@ let edges_for_file (ctx : ctx) (fi : file_info) : file_edges =
       | `Per_constant_path | `Per_translation_unit -> None
     in
     let file_type_state =
-      staged "narrow methods by bound files" @@ fun () ->
+      Time_accumulator.time stage_narrow_methods @@ fun () ->
       match file_scope with
       | Some (scope : file_scope) ->
         narrow_methods_by_bound_files
@@ -621,11 +623,11 @@ let edges_for_file (ctx : ctx) (fi : file_info) : file_edges =
       | None -> type_state
     in
     let same_file_funcs_by_name =
-      staged "same-file funcs table" @@ fun () ->
+      Time_accumulator.time stage_same_file_funcs @@ fun () ->
       build_same_file_funcs_by_name ~file_funcs_index ~fi_file_str
     in
     let func_lookup =
-      staged "func_lookup create" @@ fun () ->
+      Time_accumulator.time stage_func_lookup @@ fun () ->
       Func_lookup.create
         ~project_funcs_by_name:
           (Func_lookup.bare_name_index_of_hashtbl project_funcs_by_name)
@@ -659,7 +661,7 @@ let edges_for_file (ctx : ctx) (fi : file_info) : file_edges =
            | None -> [])
         ()
     in
-    staged "stamp var types" (fun () ->
+    Time_accumulator.time stage_stamp_var_types (fun () ->
       stamp_singleton_imports ~type_state fi;
       (* the file's view: the classes it imports, a method's return type
          from the class it sees *)
@@ -673,7 +675,7 @@ let edges_for_file (ctx : ctx) (fi : file_info) : file_edges =
       else FA.Unrecorded
     in
     let per_fdef_edges, per_fdef_unresolved, vertex_ancestors =
-      staged "extract calls" @@ fun () ->
+      Time_accumulator.time stage_extract_calls @@ fun () ->
       Visit_function_defs.fold_with_parent_path ~lang
         (fun ((edges, unresolved, vertex_ancestors) as acc) opt_ent parent_path
              fdef ->

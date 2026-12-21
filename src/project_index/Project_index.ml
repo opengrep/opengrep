@@ -910,16 +910,12 @@ let build_project_call_graph (type structure) (caps : < Cap.fork >)
   in
   (* per-file wall time of the edge walk, across domains, for the slowest
      files: the pass is parallel, so a few slow files bound its wall time *)
-  let file_secs : (Fpath.t * float) list ref = ref [] in
-  let file_secs_mutex = Mutex.create () in
-  let edges_for_file fi =
+  let edges_for_file (fi : file_info) :
+      Pipeline.file_edges * (Fpath.t * float) =
     let res, secs =
       Common.with_time (fun () -> Pipeline.edges_for_file pipeline_ctx fi)
     in
-    Mutex.lock file_secs_mutex;
-    file_secs := (fi.fi_file, secs) :: !file_secs;
-    Mutex.unlock file_secs_mutex;
-    res
+    (res, (fi.fi_file, secs))
   in
   (* Pre-populate [<top_level>] nodes BEFORE the parallel phase: the table and
      graph are read-only across domains after this. *)
@@ -945,9 +941,14 @@ let build_project_call_graph (type structure) (caps : < Cap.fork >)
     |> List.sort (fun (a, _) (b, _) -> Int.compare b a)
     |> List_.map snd
   in
-  let per_file_edges =
+  let timed_edges =
     timed "call graph: edges per file" @@ fun () ->
     run_per_file caps ~ncores edges_for_file file_infos
+  in
+  let per_file_edges = List_.map (Result.map fst) timed_edges in
+  let file_secs =
+    List.filter_map (fun result -> Option.map snd (Result.to_option result))
+      timed_edges
   in
   (* stage split of the edge pass, and the shape of the name table it
      resolves calls against *)
@@ -975,17 +976,17 @@ let build_project_call_graph (type structure) (caps : < Cap.fork >)
         stages n_names total top);
   Log_interfile_timing.Log.info (fun m ->
       let slowest =
-        List.sort (fun (_, a) (_, b) -> compare b a) !file_secs
+        List.sort (fun (_, a) (_, b) -> compare b a) file_secs
         |> List.filteri (fun i _ -> i < 8)
         |> List.map (fun (file, secs) ->
                Printf.sprintf "%s %.1fs" (Fpath.to_string file) secs)
         |> String.concat ", "
       in
-      let total = List.fold_left (fun acc (_, s) -> acc +. s) 0. !file_secs in
+      let total = List.fold_left (fun acc (_, s) -> acc +. s) 0. file_secs in
       m "[interfile timing] project index: edge pass in-domain total %.1fs \
          over %d files (compare with the stage sum: the rest is outside the \
          timed stages); slowest files: %s"
-        total (List.length !file_secs) slowest);
+        total (List.length file_secs) slowest);
   (* A failed file's outgoing call edges are MISSING from the graph; the
      failure list is returned so the engine can surface it as a scan error. *)
   let t_merge_start = Unix.gettimeofday () in
