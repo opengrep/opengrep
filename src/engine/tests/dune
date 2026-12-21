@@ -12,6 +12,8 @@
    semgrep.engine
    semgrep.targeting
    git_wrapper
+
+   memprof-limits
  )
  (preprocess
     (pps
