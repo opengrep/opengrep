@@ -4138,7 +4138,8 @@ and (fixpoint :
            IL.NameSet.empty
   in
   let signature_db_with_lambdas =
-    Taint_timing.accum "eager lambda signature extraction" @@ fun () ->
+    Time_accumulator.time Taint_timing.eager_lambda_signature_extraction
+    @@ fun () ->
     if taint_intrafile_ then
       match signature_db with
       | Some db ->
@@ -4336,7 +4337,7 @@ and (fixpoint :
   in
 
   let effects, mapping =
-    Taint_timing.accum "main dataflow pass" @@ fun () ->
+    Time_accumulator.time Taint_timing.main_dataflow_pass @@ fun () ->
     fixpoint_aux taint_inst func ~enter_lval_env:enhanced_in_env ~in_lambda:None
       ~class_name ?signature_db:signature_db_with_lambdas ?builtin_signature_db ?call_graph
       ~call_graph_caller:name fun_cfg
