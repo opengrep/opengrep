@@ -1,0 +1,18 @@
+rules:
+  - id: taint-propagator-from-in-earlier-node
+    languages:
+      - python
+    severity: ERROR
+    message: The data of the request reaches the sink.
+    mode: taint
+    pattern-sources:
+      - pattern: request.data
+    pattern-propagators:
+      - pattern: |
+          $READER.feed($FROM)
+          ...
+          $READER.read_into($TO)
+        from: $FROM
+        to: $TO
+    pattern-sinks:
+      - pattern: sink(...)

@@ -43,10 +43,10 @@ type t = {
     unique propagator variables), this is the taint going into the 'from's.. *)
   pending_propagation_dests : pending_propagation_dests;
       (** By-side-effect propagators waiting for taint to be propagated through
-    an l-value. Because arguments are checked left-to-right, we use this trick to
-    support right-to-left propagation between arguments, as in `foobar($TO, $FROM)`.
-    We record the `$TO` here, and we propagate the taint by side-effect once we
-    process the `$FROM`.
+    an l-value. The `$TO` of a propagator can be checked before its `$FROM`:
+    arguments are checked left-to-right, as in `foobar($TO, $FROM)`, and the
+    `$FROM` can also be in a later statement. We record the `$TO` here, and we
+    propagate the taint by side-effect once we process the `$FROM`.
 
     THINK: A more general solution could be to use a "taint variable" as we do for
       the arguments of the function under analysis.
@@ -130,9 +130,8 @@ let union ~lang le1 le2 =
              Var_env.varmap_union Taints.union le1.taints_to_propagate
                le2.taints_to_propagate);
         pending_propagation_dests =
-          (* THINK: Pending propagation is just meant to deal with
-           * right-to-left propagation between call arguments, so for now
-           * we just kill them all at JOINs. *)
+          (* A JOIN drops the pending destinations, so a 'to' before a
+           * branch does not receive taint from a 'from' after it. *)
           VarMap.empty;
         active_guards =
           (* INTERSECTION, not union: a guard survives a Join only if it
@@ -391,9 +390,11 @@ let clean lang lval_env lval =
          variable. We just return the same environment untouched. *)
       lval_env
   | Some (var, offsets) ->
-      (* THINK: Should we clean propagations before they are executed?
-         (taints_to_propagate / pending_propagation_dests flow through
-         [with] unchanged below.) *)
+      (* An assignment to the `$TO` of a propagator does not cancel the
+         propagation: a propagator declares that `$TO` is tainted once both
+         ends have run, whatever the `...` between them holds. So
+         taints_to_propagate / pending_propagation_dests flow through
+         [with] unchanged below. *)
       {
         lval_env with
         tainted =
@@ -447,8 +448,8 @@ let equal
     {
       tainted = tainted1;
       control = control1;
-      taints_to_propagate = _;
-      pending_propagation_dests = _;
+      taints_to_propagate = taints_to_propagate1;
+      pending_propagation_dests = pending_propagation_dests1;
       active_guards = guards1;
       dead = dead1;
       reassigned_vars = reassigned1;
@@ -456,8 +457,8 @@ let equal
     {
       tainted = tainted2;
       control = control2;
-      taints_to_propagate = _;
-      pending_propagation_dests = _;
+      taints_to_propagate = taints_to_propagate2;
+      pending_propagation_dests = pending_propagation_dests2;
       active_guards = guards2;
       dead = dead2;
       reassigned_vars = reassigned2;
@@ -469,8 +470,16 @@ let equal
    * guard reach the sink recording (a lost finding at any call site the
    * wider guard would have kept). *)
   && NameMap.equal equal_cell_with_guards tainted1 tainted2
-  (* NOTE: We ignore 'taints_to_propagate' and 'pending_propagation_dests',
-   * we just care how they affect 'tainted'. *)
+  (* The state of the propagators is part of the equality: the 'from' and
+   * the 'to' of a propagator can be in different nodes, and the fixpoint
+   * stores the output of a node only when it differs from the stored one.
+   * An output that differs only in this state must reach the next node. *)
+  && (phys_equal taints_to_propagate1 taints_to_propagate2
+     || VarMap.equal Taints.equal_with_guards taints_to_propagate1
+          taints_to_propagate2)
+  && (phys_equal pending_propagation_dests1 pending_propagation_dests2
+     || VarMap.equal H.equal_lval pending_propagation_dests1
+          pending_propagation_dests2)
   && Taints.equal_with_guards control1 control2
   && Effect_guard.Set.equal guards1 guards2
   && IL.NameSet.equal reassigned1 reassigned2
