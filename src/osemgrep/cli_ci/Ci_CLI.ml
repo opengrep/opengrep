@@ -84,7 +84,7 @@ let cmdline_term : conf Term.t =
       emacs_outputs exclude_ exclude_rule_ids files_with_matches force_color
       gitlab_sast gitlab_sast_outputs gitlab_secrets gitlab_secrets_outputs
       include_ inline_metavariables interfile_dedup_by json json_outputs
-      junit_xml junit_xml_outputs matching_explanations max_chars_per_line
+      junit_xml junit_xml_outputs lang_ext matching_explanations max_chars_per_line
       max_lines_per_finding max_log_list_entries max_match_per_file
       max_memory_mb max_target_bytes nosem num_jobs
       opengrep_ignore_pattern
@@ -188,6 +188,7 @@ let cmdline_term : conf Term.t =
         max_target_bytes;
         always_select_explicit_targets = scan_unknown_extensions;
         explicit_targets = Find_targets.Explicit_targets.empty;
+        lang_extra_exts = SC.parse_lang_ext lang_ext;
         respect_gitignore = use_git;
         respect_semgrepignore_files = true;
         default_semgrepignore_patterns = Semgrepignore.Semgrep_scan_legacy;
@@ -269,6 +270,7 @@ let cmdline_term : conf Term.t =
     $ SC.o_gitlab_secrets_outputs $ SC.o_include $ SC.o_inline_metavariables
     $ SC.o_interfile_dedup_by
     $ SC.o_json $ SC.o_json_outputs $ SC.o_junit_xml $ SC.o_junit_xml_outputs
+    $ SC.o_lang_ext
     $ SC.o_matching_explanations $ SC.o_max_chars_per_line
     $ SC.o_max_lines_per_finding $ SC.o_max_log_list_entries
     $ SC.o_max_match_per_file $ SC.o_max_memory_mb $ SC.o_max_target_bytes

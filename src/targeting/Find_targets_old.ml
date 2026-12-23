@@ -38,7 +38,7 @@ let global_filter ~opt_lang ~sort_by_decr_size paths =
   let paths, skipped2 =
     match opt_lang with
     | None -> (paths, [])
-    | Some lang -> Guess_lang.inspect_files lang paths
+    | Some lang -> Guess_lang.inspect_files ~extra_exts:[] lang paths
   in
   let paths, skipped3 =
     Skip_target.exclude_big_files !Flag_semgrep.max_target_bytes paths

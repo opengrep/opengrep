@@ -111,6 +111,23 @@ parsed in part is exported with a warning. See
 [the interfile documentation](docs/interfile/05-cli-and-tools.md) for the
 formats and the tools that read them.
 
+## Additional file extensions
+
+`opengrep scan --lang-ext LANG:.ext[,.ext...]` treats files with the given
+extensions as LANG targets, on top of the extensions LANG has by default. Use
+it for files a framework gives its own suffix, such as Drupal's `.module` and
+`.inc` files, which hold PHP:
+
+```
+opengrep scan --config rules --lang-ext php:.module,.inc .
+```
+
+The option is repeatable, and LANG must be a language tag opengrep supports.
+A rule's `languages:` tag decides which files the rule runs on, so LANG has
+to be the tag the rules use: `--lang-ext python3:.pyw` adds `.pyw` for rules
+written against `python3`, `--lang-ext python:.pyw` for rules written against
+`python`.
+
 ## Community
 
 - [X / Twitter](https://x.com/opengrep)

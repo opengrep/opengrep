@@ -158,12 +158,14 @@ let group_skipped (skipped : OutJ.skipped_target list) : skipped_targets_grouped
 
 (* A file no rule would scan is not reported as skipped. Directories are,
    and so are the failures on the files that were scanned. *)
-let for_languages (xlangs : Xlang.t list) (skipped : OutJ.skipped_target list)
-    : OutJ.skipped_target list =
+let for_languages ~(extra_exts : (Lang.t * string list) list)
+    (xlangs : Xlang.t list) (skipped : OutJ.skipped_target list) :
+    OutJ.skipped_target list =
   let scannable (path : Fpath.t) : bool =
     UFile.is_dir ~follow_symlinks:true path
     || List.exists
-         (fun (xlang : Xlang.t) -> Filter_target.filter_target_for_xlang xlang path)
+         (fun (xlang : Xlang.t) ->
+           Filter_target.filter_target_for_xlang ~extra_exts xlang path)
          xlangs
   in
   skipped

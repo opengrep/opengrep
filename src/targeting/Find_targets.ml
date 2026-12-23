@@ -211,6 +211,9 @@ type conf = {
   semgrepignore_filename : string option;
   always_select_explicit_targets : bool;
   explicit_targets : Explicit_targets.t;
+  (* Extra extensions that make a file a target of a language, beyond the
+     language's own extensions, as set by '--lang-ext'. *)
+  lang_extra_exts : (Lang.t * string list) list;
   (* osemgrep-only: option
      (see Git_project.find_any_project_root and the force_root parameter) *)
   force_project_root : project_root option;
@@ -243,6 +246,7 @@ let default_conf : conf =
     semgrepignore_filename = None;
     always_select_explicit_targets = false;
     explicit_targets = Explicit_targets.empty;
+    lang_extra_exts = [];
     exclude_minified_files = false;
     baseline_commit = None;
   }

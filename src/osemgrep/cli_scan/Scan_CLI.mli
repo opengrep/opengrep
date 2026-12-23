@@ -103,6 +103,12 @@ val o_json : bool Cmdliner.Term.t
 val o_json_outputs : string list Cmdliner.Term.t
 val o_junit_xml : bool Cmdliner.Term.t
 val o_junit_xml_outputs : string list Cmdliner.Term.t
+val o_lang_ext : string list Cmdliner.Term.t
+
+val parse_lang_ext : string list -> (Lang.t * string list) list
+(** Parse [--lang-ext] tokens ("LANG:.ext,...") into per-language extension
+    lists; malformed or unknown entries are warned about and dropped. *)
+
 val o_matching_explanations : bool Cmdliner.Term.t
 val o_max_chars_per_line : int Cmdliner.Term.t
 val o_max_lines_per_finding : int Cmdliner.Term.t

@@ -65,7 +65,14 @@ let prepend_period_if_needed s =
 let has_extension extensions =
   has_suffix (List_.map prepend_period_if_needed extensions)
 
-let has_lang_extension lang = has_extension (Lang.ext_of_lang lang)
+let has_lang_extension ~(extra_exts : (Lang.t * string list) list) lang =
+  let extra =
+    extra_exts
+    |> List.filter_map (fun (extra_lang, exts) ->
+           if Lang.equal extra_lang lang then Some exts else None)
+    |> List.concat
+  in
+  has_extension (Lang.ext_of_lang lang @ extra)
 
 let has_an_extension =
   let f path = Filename.extension !!path <> "" in
@@ -209,12 +216,12 @@ let is_executable_script cmd_names =
        #!/usr/bin/env bash
                       ^^^^
 *)
-let matches_lang lang =
+let matches_lang ~(extra_exts : (Lang.t * string list) list) lang =
   (* here a '.min.js' is JavaScript and a '.d.ts' is TypeScript. Targeting
      reports the '.min.js' as always skipped unless an '--include' pattern
      names it; every other extension, '.d.ts' included, is a target of its
      language. *)
-  let has_ext = has_lang_extension lang in
+  let has_ext = has_lang_extension ~extra_exts lang in
   match Lang.shebangs_of_lang lang with
   | [] -> has_ext
   (* Prefer extensions over shebangs *)
@@ -230,9 +237,9 @@ let matches_lang lang =
 
    See https://docs.hhvm.com/hack/source-code-fundamentals/program-structure
 *)
-let is_hack =
+let is_hack ~(extra_exts : (Lang.t * string list) list) =
   Or
-    ( matches_lang Lang.Hack,
+    ( matches_lang ~extra_exts Lang.Hack,
       And
         ( has_extension [ ".php" ],
           Or
@@ -252,17 +259,20 @@ let is_aspnet_handler_in (lang : Lang.t) =
           | None ->
               false) )
 
-let inspect_file_p (lang : Lang.t) path =
+let inspect_file_p ~(extra_exts : (Lang.t * string list) list)
+    (lang : Lang.t) path =
   let test =
     match lang with
-    | Hack -> is_hack
-    | Php -> And (matches_lang lang, Not is_hack)
+    | Hack -> is_hack ~extra_exts
+    | Php -> And (matches_lang ~extra_exts lang, Not (is_hack ~extra_exts))
     | Csharp
     | Vb ->
-        Or (matches_lang lang, is_aspnet_handler_in lang)
+        Or (matches_lang ~extra_exts lang, is_aspnet_handler_in lang)
     | Dockerfile ->
         (* TODO: add support for exact file name to lang.json *)
-        Or (is_named [ "Dockerfile"; "dockerfile" ], has_lang_extension lang)
+        Or
+          ( is_named [ "Dockerfile"; "dockerfile" ],
+            has_lang_extension ~extra_exts lang )
     | Apex
     | Bash
     | C
@@ -304,7 +314,7 @@ let inspect_file_p (lang : Lang.t) path =
     | Vue
     | Xml
     | Yaml ->
-        matches_lang lang
+        matches_lang ~extra_exts lang
   in
 
   eval test path
@@ -325,8 +335,9 @@ let wrap_with_error_message lang path bool_res :
           rule_id = None;
         }
 
-let inspect_file lang path =
-  let bool_res = inspect_file_p lang path in
+let inspect_file ~(extra_exts : (Lang.t * string list) list) lang path =
+  let bool_res = inspect_file_p ~extra_exts lang path in
   wrap_with_error_message lang path bool_res
 
-let inspect_files lang paths = Result_.partition (inspect_file lang) paths
+let inspect_files ~(extra_exts : (Lang.t * string list) list) lang paths =
+  Result_.partition (inspect_file ~extra_exts lang) paths

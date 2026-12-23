@@ -283,7 +283,8 @@ let split_jobs_by_language ?(content_path : (Fpath.t -> Fpath.t) option)
                          content
                   in
                   bypass_language_detection
-                  || Filter_target.filter_target_for_xlang xlang content)
+                  || Filter_target.filter_target_for_xlang
+                       ~extra_exts:conf.lang_extra_exts xlang content)
          in
          if List_.null targets && not (XlangSet.mem xlang extract_languages)
          then None
@@ -349,7 +350,8 @@ let targets_and_rules_for_files (files : Fpath.t list) (rules : Rule.t list) :
   let has_a_rule_language_extension (file : Fpath.t) : bool =
     add_typescript_to_javascript_rules_hack rules
     |> List.exists (fun (rule : Rule.t) ->
-           Filter_target.filter_target_for_xlang rule.target_analyzer file)
+           Filter_target.filter_target_for_xlang ~extra_exts:[]
+             rule.target_analyzer file)
   in
   let conf =
     {

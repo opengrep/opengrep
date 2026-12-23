@@ -296,6 +296,31 @@ let check_scanned_in_git_repo (caps : Scan_subcommand.caps) (msg : string)
                    Fpath.to_string m.path)
             |> List.sort String.compare)))
 
+(* '.module' is taken as PHP only when 'php:.module' is registered; '.php' is
+   always taken (the control showing the pattern itself matches). *)
+let check_lang_ext_targets (caps : Scan_subcommand.caps) : unit -> unit =
+ fun () ->
+  with_env_app_token (fun () ->
+      Testutil_git.with_git_repo ~verbose:true
+        [
+          F.File ("bar.php", "<?php\nfoo();\n");
+          F.File ("foo.module", "<?php\nfoo();\n");
+        ]
+        (fun (_ : Fpath.t) ->
+          let scan (args : string list) : string list =
+            json_matches caps ([ "-e"; "foo()"; "-l"; "php" ] @ args)
+            |> List_.map (fun (m : Semgrep_output_v1_t.cli_match) ->
+                   Fpath.to_string m.path)
+            |> List.sort String.compare
+          in
+          Alcotest.(check (list string))
+            "without --lang-ext, only the .php file is a PHP target" [ "bar.php" ]
+            (scan [ "." ]);
+          Alcotest.(check (list string))
+            "with --lang-ext php:.module, the .module file is scanned as PHP too"
+            [ "bar.php"; "foo.module" ]
+            (scan [ "--lang-ext"; "php:.module"; "." ])))
+
 let tests (caps : < Scan_subcommand.caps >) =
   Testo.categorize "Osemgrep Scan targets (e2e)"
     ((filecount_dirs
@@ -882,6 +907,8 @@ let tests (caps : < Scan_subcommand.caps >) =
            ~files:[ F.File ("#a#.js", "MARK\n"); F.File ("b.js", "MARK\n") ]
            ~expected:(fun _ -> [ "b.js" ])
            (fun _ -> [ "--exclude"; "#a#.js"; "." ]));
+      t "--lang-ext adds extensions to a language's target set"
+        (check_lang_ext_targets caps);
       t "--project-root with a baseline commit"
         (check_scan_aborts caps
            ~args:[ "--project-root"; "."; "--baseline-commit"; "HEAD"; "." ]
