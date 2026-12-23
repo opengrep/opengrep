@@ -11,15 +11,22 @@
    skipped, unless an '--include' pattern names it; every other extension,
    '.d.ts' included, is a target of its language.
 *)
-val inspect_file_p : Lang.t -> Fpath.t -> bool
+(* [extra_exts] adds, for a language, file extensions that make a file a
+   target of it, beyond the language's own extensions. *)
+val inspect_file_p :
+  extra_exts:(Lang.t * string list) list -> Lang.t -> Fpath.t -> bool
 
 val inspect_file :
-  Lang.t -> Fpath.t -> (Fpath.t, Semgrep_output_v1_t.skipped_target) result
+  extra_exts:(Lang.t * string list) list ->
+  Lang.t ->
+  Fpath.t ->
+  (Fpath.t, Semgrep_output_v1_t.skipped_target) result
 
 (*
    Split selected files (left) from excluded files (right).
 *)
 val inspect_files :
+  extra_exts:(Lang.t * string list) list ->
   Lang.t ->
   Fpath.t list ->
   Fpath.t list * Semgrep_output_v1_t.skipped_target list

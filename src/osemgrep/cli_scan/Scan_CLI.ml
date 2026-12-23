@@ -743,6 +743,18 @@ Must be used with -e/--pattern.
   in
   Arg.value (Arg.opt Arg.(some string) None info)
 
+let o_lang_ext : string list Term.t =
+  let info =
+    Arg.info [ "lang-ext" ]
+      ~docv:"LANG:.ext[,.ext...]"
+      ~doc:
+        {|Treat files with these extensions as LANG targets, in addition to
+the extensions LANG has by default. Repeatable. Example:
+'--lang-ext php:.module,.inc'.
+|}
+  in
+  Arg.value (Arg.opt_all Arg.string [] info)
+
 let o_replacement : string option Term.t =
   let info =
     Arg.info [ "replacement" ]
@@ -1233,6 +1245,57 @@ let test_CLI_conf ~test ~target_roots ~config ~json ~force_color ~optimizations
 (* Turn argv into a conf *)
 (*****************************************************************************)
 
+(* Parse '--lang-ext' values "LANG:.a,.b". A value that does not resolve to a
+   language, carries no extension, or holds an extension with whitespace stops
+   the command, so a mistake does not silently drop the files it was meant to
+   add. *)
+let parse_lang_ext (tokens : string list) : (Lang.t * string list) list =
+  let lang_of_string (lang_s : string) : Lang.t =
+    match Lang.of_string_opt lang_s with
+    | Some lang -> lang
+    | None ->
+        if
+          Xlang.assoc
+          |> List.exists (fun ((key : string), _) ->
+                 String.equal key (String.lowercase_ascii lang_s))
+        then
+          Error.abort
+            (spf
+               "--lang-ext does not apply to %S: the regex and generic \
+                analyzers already select every file"
+               lang_s)
+        else Error.abort (Lang.unsupported_language_message lang_s)
+  in
+  let parse_one (tok : string) : Lang.t * string list =
+    match String.index_opt tok ':' with
+    | None ->
+        Error.abort
+          (spf "invalid --lang-ext value %S: expected LANG:.ext[,.ext]" tok)
+    | Some i ->
+        let lang_s = String.sub tok 0 i in
+        let exts_s = String.sub tok (i + 1) (String.length tok - i - 1) in
+        let lang = lang_of_string lang_s in
+        let exts =
+          String.split_on_char ',' exts_s
+          |> List_.map String.trim
+          |> List.filter (fun (ext : string) -> not (String.equal ext ""))
+        in
+        List.iter
+          (fun (ext : string) ->
+            if String.equal ext "." || String.contains ext ' ' then
+              Error.abort
+                (spf "invalid --lang-ext extension %S for language %S" ext
+                   lang_s))
+          exts;
+        (match exts with
+        | [] ->
+            Error.abort
+              (spf "--lang-ext: no extensions given for language %S" lang_s)
+        | _ :: _ -> ());
+        (lang, exts)
+  in
+  List_.map parse_one tokens
+
 (* coupling: if you modify this function, you might need to modify
  * also Ci_CLI.scan_subset_cmdline_term
  *)
@@ -1249,7 +1312,7 @@ let cmdline_term caps ~allow_empty_config : conf Term.t =
       force_color gitlab_sast gitlab_sast_outputs gitlab_secrets gitlab_secrets_outputs
       include_ incremental_output incremental_output_postprocess
       interfile_dedup_by
-      json json_outputs junit_xml junit_xml_outputs lang matching_explanations max_chars_per_line
+      json json_outputs junit_xml junit_xml_outputs lang lang_ext matching_explanations max_chars_per_line
       max_lines_per_finding max_log_list_entries max_match_per_file max_memory_mb
       max_target_bytes
       no_progress_bar num_jobs nosem opengrep_ignore_pattern optimizations
@@ -1272,6 +1335,9 @@ let cmdline_term caps ~allow_empty_config : conf Term.t =
             "!!! You're using one or more options starting with '--x-'. These \
              options are not part of the opengrep API. They will change or will \
              be removed without notice !!! ");
+
+    (* '--lang-ext' extensions, carried on the targeting conf below. *)
+    let lang_extra_exts = parse_lang_ext lang_ext in
 
     (* Create engine configuration *)
     let engine_config = {
@@ -1395,6 +1461,7 @@ let cmdline_term caps ~allow_empty_config : conf Term.t =
         always_select_explicit_targets =
           scan_unknown_extensions || imply_always_select_explicit_targets;
         explicit_targets;
+        lang_extra_exts;
         respect_gitignore;
         respect_semgrepignore_files = not x_ignore_semgrepignore_files;
         default_semgrepignore_patterns = Semgrepignore.Semgrep_scan_legacy;
@@ -1505,6 +1572,7 @@ let cmdline_term caps ~allow_empty_config : conf Term.t =
     $ o_include $ o_incremental_output $ o_incremental_output_postprocess
     $ o_interfile_dedup_by
     $ o_json $ o_json_outputs $ o_junit_xml $ o_junit_xml_outputs $ o_lang
+    $ o_lang_ext
     $ o_matching_explanations $ o_max_chars_per_line $ o_max_lines_per_finding
     $ o_max_log_list_entries $ o_max_match_per_file $ o_max_memory_mb
     $ o_max_target_bytes

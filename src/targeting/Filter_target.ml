@@ -24,12 +24,13 @@
 (*************************************************************************)
 
 (* Used by Core_runner.split_jobs_by_language() *)
-let filter_target_for_xlang (xlang : Xlang.t) (path : Fpath.t) : bool =
+let filter_target_for_xlang ~(extra_exts : (Lang.t * string list) list)
+    (xlang : Xlang.t) (path : Fpath.t) : bool =
   match xlang with
   | L (lang, langs) ->
       (* ok if the file appears to be in one of rule's languages *)
       lang :: langs
-      |> List.exists (fun lang -> Guess_lang.inspect_file_p lang path)
+      |> List.exists (fun lang -> Guess_lang.inspect_file_p ~extra_exts lang path)
   | LRegex
   | LSpacegrep
   | LAliengrep ->

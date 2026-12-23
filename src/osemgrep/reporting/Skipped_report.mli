@@ -31,6 +31,7 @@ val group_errors_by_file :
 (* the entries on directories, on files some rule of these languages would
    scan, and on the files that failed while being scanned *)
 val for_languages :
+  extra_exts:(Lang.t * string list) list ->
   Xlang.t list ->
   Semgrep_output_v1_t.skipped_target list ->
   Semgrep_output_v1_t.skipped_target list

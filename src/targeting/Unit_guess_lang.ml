@@ -176,7 +176,7 @@ let with_file (name : string) (contents : string) (exec : exec)
           f path))
 
 let test_name_only lang path expectation =
-  match (expectation, Guess_lang.inspect_file lang path) with
+  match (expectation, Guess_lang.inspect_file ~extra_exts:[] lang path) with
   | OK, Ok _
   | XFAIL, Error _ ->
       ()
@@ -184,7 +184,7 @@ let test_name_only lang path expectation =
 
 let test_with_contents lang name contents exec expectation =
   with_file name contents exec (fun path ->
-      match (expectation, Guess_lang.inspect_file lang path) with
+      match (expectation, Guess_lang.inspect_file ~extra_exts:[] lang path) with
       | OK, Ok _
       | XFAIL, Error _ ->
           ()
@@ -197,9 +197,47 @@ let test_handler_extension_case () =
       with_file "Upper2.ASHX" "<%@ WebHandler Language=\"C#\" Class=\"H\" %>\n"
         Nonexec (fun (handler_file : Fpath.t) ->
           let is_csharp (file : Fpath.t) : bool =
-            Result.is_ok (Guess_lang.inspect_file Csharp file)
+            Result.is_ok (Guess_lang.inspect_file ~extra_exts:[] Csharp file)
           in
           assert (Bool.equal (is_csharp cs_file) (is_csharp handler_file))))
+
+(* '--lang-ext' extras are honoured, scoped to their language. *)
+let test_lang_ext () =
+  let php_module = Fpath.v "foo.module" in
+  (* not PHP by default *)
+  assert (not (Guess_lang.inspect_file_p ~extra_exts:[] Php php_module));
+  (* PHP once .module is registered for PHP *)
+  assert (
+    Guess_lang.inspect_file_p ~extra_exts:[ (Php, [ ".module" ]) ] Php php_module);
+  (* scoped to its language: .module for PHP is not JS *)
+  assert (
+    not
+      (Guess_lang.inspect_file_p ~extra_exts:[ (Php, [ ".module" ]) ] Js
+         php_module));
+  (* built-in extensions still match when extras are supplied *)
+  assert (
+    Guess_lang.inspect_file_p ~extra_exts:[ (Php, [ ".module" ]) ] Php
+      (Fpath.v "foo.php"));
+  (* repeated entries for one language accumulate *)
+  assert (
+    Guess_lang.inspect_file_p
+      ~extra_exts:[ (Php, [ ".module" ]); (Php, [ ".inc" ]) ]
+      Php (Fpath.v "foo.inc"));
+  (* extras reach the Hack matcher too *)
+  assert (not (Guess_lang.inspect_file_p ~extra_exts:[] Hack (Fpath.v "foo.hack2")));
+  assert (
+    Guess_lang.inspect_file_p ~extra_exts:[ (Hack, [ ".hack2" ]) ] Hack
+      (Fpath.v "foo.hack2"));
+  (* a '.php' extension registered for Hack moves '.php' files to Hack, and
+     the PHP matcher gives them up, so the two do not both claim the file *)
+  let php_file = Fpath.v "foo.php" in
+  assert (Guess_lang.inspect_file_p ~extra_exts:[] Php php_file);
+  assert (not (Guess_lang.inspect_file_p ~extra_exts:[] Hack php_file));
+  assert (
+    Guess_lang.inspect_file_p ~extra_exts:[ (Hack, [ ".php" ]) ] Hack php_file);
+  assert (
+    not
+      (Guess_lang.inspect_file_p ~extra_exts:[ (Hack, [ ".php" ]) ] Php php_file))
 
 let test_inspect_file =
   List_.map
@@ -212,6 +250,7 @@ let test_inspect_file =
             test_with_contents lang file_name contents exec expectation))
       contents_tests
   @ [ t "aspnet handler extension case as for csharp" test_handler_extension_case ]
+  @ [ t "lang-ext extra extensions" test_lang_ext ]
 
 let tests =
   Testo.categorize_suites "Guess_lang"

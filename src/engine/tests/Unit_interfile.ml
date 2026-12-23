@@ -58,7 +58,8 @@ let run_test ?(enable_interfile = true) ?(taint_intrafile = true)
       let pl_targets =
         found
         |> List.filter (fun ({ target_fpath; _ } : Target_and_root.t) ->
-               Filter_target.filter_target_for_xlang xlang target_fpath)
+               Filter_target.filter_target_for_xlang ~extra_exts:[] xlang
+                 target_fpath)
       in
       let pl_files =
         pl_targets

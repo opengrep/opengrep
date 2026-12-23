@@ -80,6 +80,9 @@ type conf = {
      It's a hash table for fast access.
   *)
   explicit_targets : Explicit_targets.t;
+  (* Extra extensions that make a file a target of a language, beyond the
+     language's own extensions, as set by '--lang-ext'. *)
+  lang_extra_exts : (Lang.t * string list) list;
   (* osemgrep-only: option (see Git_project.ml and the force_root parameter) *)
   force_project_root : project_root option;
   (* force the project to not use git or other VCS to list files.

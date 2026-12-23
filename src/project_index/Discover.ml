@@ -11,8 +11,10 @@ let read_pyrefly_includes_excludes (path : string)
 
 (* The scan's own test of a file for a language: the index covers exactly
    the files the rule's targets are drawn from. *)
-let lang_matches (lang : Lang.t) (file : Fpath.t) : bool =
-  Nonfatal.catch ~default:false (fun () -> Guess_lang.inspect_file_p lang file)
+let lang_matches ~(extra_exts : (Lang.t * string list) list)
+    (lang : Lang.t) (file : Fpath.t) : bool =
+  Nonfatal.catch ~default:false (fun () ->
+      Guess_lang.inspect_file_p ~extra_exts lang file)
 
 (* Matching a compiled [Re.re] mutates its lazily-built DFA cache, so a
    shared pattern must not be matched from parallel domains. Safe here:
@@ -182,7 +184,11 @@ let discover_files ~(targeting_conf : Find_targets.conf)
     List_.map (fun (file : Fpath.t) -> fst (Fpath_.absolutify ~cwd file))
       selected
   in
-  let lang_files = List.filter (lang_matches lang) selected in
+  let lang_files =
+    List.filter
+      (lang_matches ~extra_exts:targeting_conf.lang_extra_exts lang)
+      selected
+  in
   (* the files are absolute, so they are classified against the absolute
      root *)
   apply_include_exclude
