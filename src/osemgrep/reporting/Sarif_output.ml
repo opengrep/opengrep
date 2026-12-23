@@ -118,8 +118,9 @@ let rule (rule_id, rule) : Sarif.reporting_descriptor =
   let short_description =
     match JSON.member "shortDescription" metadata with
     | Some (JSON.String shortDescription) -> shortDescription
-    | Some _ -> raise Impossible
-    | None -> spf "Opengrep Finding: %s" (Rule_ID.to_string rule_id)
+    | Some _
+    | None ->
+        spf "Opengrep Finding: %s" (Rule_ID.to_string rule_id)
   and source =
     match JSON.member "source" metadata with
     | Some (JSON.String source) -> Some source
