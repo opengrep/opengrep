@@ -131,7 +131,9 @@ let union ~lang le1 le2 =
                le2.taints_to_propagate);
         pending_propagation_dests =
           (* A JOIN drops the pending destinations, so a 'to' before a
-           * branch does not receive taint from a 'from' after it. *)
+           * branch does not receive taint from a 'from' after it. The head
+           * of a loop is a JOIN too, so a 'to' before a loop does not
+           * receive taint from a 'from' in the body of the loop. *)
           VarMap.empty;
         active_guards =
           (* INTERSECTION, not union: a guard survives a Join only if it

@@ -21,8 +21,7 @@ val equal_exp : IL.exp -> IL.exp -> bool
 (** [Int.equal (compare_exp a b) 0]. *)
 
 val equal_lval : IL.lval -> IL.lval -> bool
-(** Token-insensitive structural equality on [IL.lval]: [equal_exp] on the
-    [Fetch] of each l-value. *)
+(** Token-insensitive structural equality on [IL.lval]. *)
 
 val hash_exp : IL.exp -> int
 (** Token-insensitive structural hash consistent with [equal_exp], bounded to a
