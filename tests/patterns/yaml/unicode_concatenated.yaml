@@ -1,0 +1,4 @@
+﻿prefix: "é"
+# MATCH:
+﻿key: target
+other: "a﻿b"
