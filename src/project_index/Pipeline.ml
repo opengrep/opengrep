@@ -720,9 +720,19 @@ let edges_for_file (ctx : ctx) (fi : file_info) : file_edges =
                 match param with
                 | G.ParamReceiver { G.pname = Some pn; ptype = Some pty; _ }
                 | G.Param { G.pname = Some pn; ptype = Some pty; _ } ->
-                  (match Ty_bare_name.inner_qualified_class_name_of_ty pty with
-                   | Some cls -> Some (G.Id (pn, G.empty_id_info ()), cls)
-                   | None -> None)
+                  let cls =
+                    match Ty_bare_name.dotted_class_name_of_ty pty with
+                    | Some (dotted : G.name)
+                      when Callee_resolution.callee_binds_project_class ~lang
+                             ~func_lookup ~caller_parent_path:fn_id
+                             (G.N dotted |> G.e) -> Some dotted
+                    | Some _
+                    | None -> Ty_bare_name.inner_qualified_class_name_of_ty pty
+                  in
+                  Option.map
+                    (fun (cls : G.name) ->
+                      (G.Id (pn, G.empty_id_info ()), cls))
+                    cls
                 | _ -> None)
             in
             (* An anon fdef's own [fparams] lacks [self]/[cls]; bind them to the enclosing class. *)

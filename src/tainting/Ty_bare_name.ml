@@ -126,10 +126,12 @@ let name_of_dotted_idents (parts : G.ident list) : G.name option =
    qualified name, and this function keeps every segment of it.  The
    intrafile resolver reads [qualified_class_name_of_ty] instead, which
    keeps the last segment only. *)
-let dotted_class_name_of_ty (ty : G.type_) : G.name option =
+let rec dotted_class_name_of_ty (ty : G.type_) : G.name option =
   match ty.G.t with
   | G.TyExpr ({ G.e = G.DotAccess (_, _, G.FN (G.Id _)); _ } as dotted) ->
     Option.bind (dotted_idents_of_expr dotted) name_of_dotted_idents
+  | G.TyPointer (_, inner) | G.TyRef (_, inner) ->
+    dotted_class_name_of_ty inner
   | _ -> None
 
 let class_name_of_ty (ty : G.type_) : G.name option =
