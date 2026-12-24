@@ -1448,6 +1448,37 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
                   (* TODO: Use the patterns mechanism to do this proper. *)
               | _ -> ())
             fields
+      (* Zig: `const x = @import("y.zig").x;` binds a declaration of that
+       * file, at the top level or in a function. *)
+      | ( { name = EN (Id (id, id_info)); _ },
+          VarDef
+            {
+              vinit =
+                Some
+                  {
+                    e =
+                      DotAccess
+                        ( {
+                            e =
+                              Call
+                                ( { e = IdSpecial (Require, _); _ },
+                                  ( _,
+                                    [ Arg { e = L (String (_, file, _)); _ } ],
+                                    _ ) );
+                            _;
+                          },
+                          _,
+                          FN (Id (imported_id, _)) );
+                    _;
+                  };
+              _;
+            } )
+        when lang =*= Lang.Zig ->
+          let sid = SId.of_tok ~binding:(fresh_binding env) ~file:env.file (snd id) in
+          let canonical = dotted_to_canonical [ file; imported_id ] in
+          let resolved = untyped_ent (ImportedEntity canonical, sid) in
+          set_resolved env id_info resolved;
+          bind env Import add_current_scope id resolved
       (* In Rust, the left-hand side (lhs) of the let variable definition is
        * parsed as a pattern.
        * TODO handle more cases than just the simple identifier pattern. *)
