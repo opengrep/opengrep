@@ -193,7 +193,7 @@ let tests parse_program =
                      tests_path lang ext)
               in
               let ast = parse_program file in
-              Naming_AST.resolve (Lang.lang_of_filename_exn file) ast;
+              Naming_AST.resolve ~mark_types_and_modules:true (Lang.lang_of_filename_exn file) ast;
               match
                 (def_sid_of_name ast "CMD", resolutions_of_name ast "CMD")
               with
@@ -237,7 +237,7 @@ let tests parse_program =
                       into infinite loops *)
                    let ast = parse_program file in
                    let lang = Lang.lang_of_filename_exn file in
-                   Naming_AST.resolve lang ast;
+                   Naming_AST.resolve ~mark_types_and_modules:true lang ast;
                    (* this used to loop forever if you were not handling correctly
                       possible cycles with id_type *)
                    let _v = AST_generic.show_any (AST_generic.Pr ast) in
@@ -250,7 +250,7 @@ let tests parse_program =
             Fpath.v (Filename.concat tests_path "naming/python/class_then_def.py")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Python ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Python ast;
           (* the function rebinds the class's name, and the call refers to it *)
           match (def_sids_of_name ast "Foo", resolutions_of_name ast "Foo") with
           | [ class_; function_ ], [ Some (_, call) ] ->
@@ -273,7 +273,7 @@ let tests parse_program =
                  "naming/python/class_extends_variable.py")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Python ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Python ast;
           let line (sid : AST_generic.SId.t) : int =
             let _, _, line, _ = AST_generic.SId.to_loc sid in
             line
@@ -294,7 +294,7 @@ let tests parse_program =
               (Filename.concat tests_path "naming/kotlin/class_and_parameter.kt")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Kotlin ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Kotlin ast;
           match (def_sids_of_name ast "Foo", resolutions_of_name ast "Foo") with
           | [ class_ ], [ Some (_, call) ] ->
               Alcotest.(check bool) "the call refers to the class" true
@@ -313,7 +313,7 @@ let tests parse_program =
                  "naming/kotlin/import_and_class_of_one_name.kt")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Kotlin ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Kotlin ast;
           (* the uses are the call in g and the call in m *)
           match (def_sids_of_name ast "foo", resolutions_of_name ast "foo") with
           | ( [ _top_level; nested ],
@@ -337,7 +337,7 @@ let tests parse_program =
             Fpath.v (Filename.concat tests_path "naming/python/redefined_def.py")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Python ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Python ast;
           (* Two module-level definitions of [handler] are one binding,
              each at its own site; both calls refer to that binding. *)
           (match def_sids_of_name ast "handler" with
@@ -354,7 +354,7 @@ let tests parse_program =
           check_single_binding ast "handler";
           (* the same bytes parsed twice get the same bindings *)
           let ast2 = parse_program file in
-          Naming_AST.resolve Lang.Python ast2;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Python ast2;
           Alcotest.(check (list int)) "deterministic bindings"
             (resolutions_of_name ast "handler"
             |> List.filter_map (Option.map (fun (_, sid) -> AST_generic.SId.to_int sid)))
@@ -365,7 +365,7 @@ let tests parse_program =
             Fpath.v (Filename.concat tests_path "naming/python/nested_helpers.py")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Python ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Python ast;
           (* Two nested [helper]s in different functions are two bindings;
              each call refers to its own. *)
           (match def_sids_of_name ast "helper" with
@@ -385,7 +385,7 @@ let tests parse_program =
             Fpath.v (Filename.concat tests_path "naming/python/shadow_global_fn.py")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Python ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Python ast;
           (* Assignment makes `query` function-local even though the module
              defines `def query`; both the assignment target and the later
              use must be LocalVar, not Global. *)
@@ -405,7 +405,7 @@ let tests parse_program =
                  "naming/python/shadow_global_fn_multi.py")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Python ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Python ast;
           (* Tuple target: both the target and the use are function-local,
              never the module-level [def query]. *)
           check_resolutions ast "query" [ "LocalVar"; "LocalVar" ];
@@ -420,7 +420,7 @@ let tests parse_program =
                  "naming/ruby/shadow_global_fn_multi.rb")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Ruby ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Ruby ast;
           (* Method-scope multiple assignment declares a method-local; the
              top-level assignment declares a top-level binding (reported
              as [Global], the kind of every top-level scope entry). *)
@@ -434,7 +434,7 @@ let tests parse_program =
             Fpath.v (Filename.concat tests_path "naming/ruby/shadow_global_fn.rb")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Ruby ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Ruby ast;
           (* Assignment makes `query` method-local even though the top
              level defines `def query`. *)
           check_resolutions ast "query" [ "LocalVar"; "LocalVar" ];
@@ -449,7 +449,7 @@ let tests parse_program =
               (Filename.concat tests_path "naming/crystal/shadow_global_fn.cr")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Crystal ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Crystal ast;
           check_resolutions ast "query" [ "LocalVar"; "LocalVar" ];
           check_resolutions ast "acc" [ "LocalVar"; "LocalVar"; "LocalVar" ];
           check_single_binding ast "acc");
@@ -459,7 +459,7 @@ let tests parse_program =
               (Filename.concat tests_path "naming/php/shadow_global_var.php")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Php ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Php ast;
           (* Occurrences: top-level `$counter = seed()` (Global), the
              function-local shadowing pair in shadows(), the
              `global $counter` rebinding pair in uses_global(). *)
@@ -471,7 +471,7 @@ let tests parse_program =
             Fpath.v (Filename.concat tests_path "naming/php/function_scope.php")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Php ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Php ast;
           (* Occurrences: the top-level assignment, the read in a function
              body without a directive, the arrow function's read, the
              closure's read through its [use], the read after an upper-case
@@ -485,7 +485,7 @@ let tests parse_program =
             Fpath.v (Filename.concat tests_path "naming/js/assign_outer.js")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Js ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Js ast;
           (* JS keeps the full-chain lookup: the bare assignment in setup()
              mutates the module-level `state`, it does not declare a local. *)
           check_resolutions ast "state" [ "Global"; "Global" ]);
@@ -497,7 +497,7 @@ let tests parse_program =
               (Filename.concat tests_path "naming/java/static_import_and_class.java")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Java ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Java ast;
           (* the definition is the nested class; the use is the call in [f] *)
           match (def_sids_of_name ast "max", resolutions_of_name ast "max") with
           | [ class_ ], [ (Some (_, call) as use) ] ->
@@ -516,7 +516,7 @@ let tests parse_program =
                  "naming/java/type_parameter_and_class.java")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Java ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Java ast;
           (* the uses in a type are the return type of [get] and the type of
              the parameter of [put], both the class's type parameter *)
           match (def_sids_of_name ast "T", type_resolutions_of_name ast "T") with
@@ -548,7 +548,7 @@ let tests parse_program =
           |> List.iter (fun ((path, name) : string * string) ->
                  let file = Fpath.v (Filename.concat tests_path path) in
                  let ast = parse_program file in
-                 Naming_AST.resolve (Lang.lang_of_filename_exn file) ast;
+                 Naming_AST.resolve ~mark_types_and_modules:true (Lang.lang_of_filename_exn file) ast;
                  Alcotest.(check (list string))
                    (spf "%s: resolutions of the annotation %s" path name)
                    [ "ImportedEntity" ]
@@ -567,7 +567,7 @@ let tests parse_program =
           |> List.iter (fun ((path, name) : string * string) ->
                  let file = Fpath.v (Filename.concat tests_path path) in
                  let ast = parse_program file in
-                 Naming_AST.resolve (Lang.lang_of_filename_exn file) ast;
+                 Naming_AST.resolve ~mark_types_and_modules:true (Lang.lang_of_filename_exn file) ast;
                  match (def_sids_of_name ast name, resolutions_of_name ast name)
                  with
                  | variable :: others, [ Some (_kind, use) ] ->
@@ -600,7 +600,7 @@ let tests parse_program =
           |> List.iter (fun ((path, name, count) : string * string * int) ->
                  let file = Fpath.v (Filename.concat tests_path path) in
                  let ast = parse_program file in
-                 Naming_AST.resolve (Lang.lang_of_filename_exn file) ast;
+                 Naming_AST.resolve ~mark_types_and_modules:true (Lang.lang_of_filename_exn file) ast;
                  let uses = type_resolutions_of_name ast name in
                  match def_sids_of_name ast name with
                  | [ _variable; type_ ] when Int.equal (List.length uses) count
@@ -632,7 +632,7 @@ let tests parse_program =
               (Filename.concat tests_path "naming/python/class_in_function.py")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Python ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Python ast;
           (* Occurrences: the global assignment, the call of the class in
              f, the read of the global in g. *)
           check_resolutions ast "Foo" [ "Global"; "LocalVar"; "Global" ];
@@ -654,7 +654,7 @@ let tests parse_program =
                  "naming/python/type_parameter_scope.py")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Python ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Python ast;
           (* Occurrences: the global assignment, the uses in the bodies of f,
              C.m and K.run, the use at the top level. *)
           check_resolutions ast "T"
@@ -672,7 +672,7 @@ let tests parse_program =
                  "naming/python/type_alias_type_parameter.py")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Python ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Python ast;
           (* Occurrences: the global assignment (line 1), the uses in [Pair],
              which refer to its type parameter (line 3), those in [Plain],
              which refer to the global. *)
@@ -687,7 +687,7 @@ let tests parse_program =
                  "naming/java/annotation_and_type_parameter.java")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Java ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Java ast;
           (* the annotation of [B] refers to the class (line 1), the type of
              its field to its type parameter (line 4), the annotation of [m] to
              the class, the type of the parameter of [m] to the type parameter
@@ -704,7 +704,7 @@ let tests parse_program =
                  "naming/csharp/attribute_and_type_parameter.cs")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Csharp ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Csharp ast;
           (* the [nameof] in the attribute of [M] refers to the type parameter
              of [M] (line 10); among the uses in types, the [typeof] in the
              attribute of [C] refers to the class (line 1), the type of the
@@ -722,7 +722,7 @@ let tests parse_program =
                  "naming/cpp/template_member_out_of_class.cpp")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Cpp ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Cpp ast;
           (* the uses in the class refer to its template parameter (line 3),
              those in the out-of-class member and in its qualifier to the
              member's (line 7), those in [g] to the typedef (line 1), those in
@@ -738,7 +738,7 @@ let tests parse_program =
               (Filename.concat tests_path "naming/go/recursive_local_type.go")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Go ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Go ast;
           (* the uses in a type are [*Node] in the struct and the type of [n] *)
           match
             (def_sids_of_name ast "Node", type_resolutions_of_name ast "Node")
@@ -758,7 +758,7 @@ let tests parse_program =
             Fpath.v (Filename.concat tests_path "naming/go/type_in_function.go")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Go ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Go ast;
           (* Occurrences: the conversion to the type in f, the read of the
              package variable in g. *)
           check_resolutions ast "T" [ "LocalVar"; "Global" ];
@@ -780,7 +780,7 @@ let tests parse_program =
                  "naming/go/type_and_method_of_one_name.go")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Go ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Go ast;
           (* the uses in a type are the receiver's and the parameter's *)
           match
             (def_sids_of_name ast "Error", type_resolutions_of_name ast "Error")
@@ -801,7 +801,7 @@ let tests parse_program =
             Fpath.v (Filename.concat tests_path "naming/go/interface_method.go")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Go ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Go ast;
           Alcotest.(check int) "bound definitions of String" 0
             (List.length (def_sids_of_name ast "String"));
           check_resolutions ast "String" [ "Unresolved" ]);
@@ -812,7 +812,7 @@ let tests parse_program =
               (Filename.concat tests_path "naming/cpp/base_class_and_variable.cpp")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Cpp ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Cpp ast;
           (* the use in a type is the base class, the use in an expression the
              assignment *)
           match
@@ -840,7 +840,7 @@ let tests parse_program =
           |> List.iter (fun (path : string) ->
                  let file = Fpath.v (Filename.concat tests_path path) in
                  let ast = parse_program file in
-                 Naming_AST.resolve (Lang.lang_of_filename_exn file) ast;
+                 Naming_AST.resolve ~mark_types_and_modules:true (Lang.lang_of_filename_exn file) ast;
                  match
                    ( def_sids_of_name ast "stat",
                      type_resolutions_of_name ast "stat",
@@ -875,7 +875,7 @@ let tests parse_program =
             Fpath.v (Filename.concat tests_path "naming/c/tag_and_typedef.c")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.C ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.C ast;
           (* the uses in a type are [struct node *next] in the structure, the
              typedef's [struct node], [node *head] and the local
              [struct node *next] *)
@@ -905,7 +905,7 @@ let tests parse_program =
               (Filename.concat tests_path "naming/csharp/property_and_type.cs")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Csharp ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Csharp ast;
           (* the uses in a type include the property's type, the return type
              of [Pick] and the type of [chosen]; the use in an expression is
              the initialiser of [chosen] *)
@@ -944,7 +944,7 @@ let tests parse_program =
               (Filename.concat tests_path "naming/cpp/constructor_and_class.cpp")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Cpp ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Cpp ast;
           (* the uses in a type are the result and the parameter of [assign]
              and the result of [make]; the use in an expression is [Foo(1)] *)
           match
@@ -983,7 +983,7 @@ let tests parse_program =
                  "naming/java/method_with_the_class_name.java")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Java ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Java ast;
           (* the definitions are the class, the method [void Foo()] and the
              constructor; the use is the call in [run] *)
           match (def_sids_of_name ast "Foo", resolutions_of_name ast "Foo") with
@@ -1001,7 +1001,7 @@ let tests parse_program =
               (Filename.concat tests_path "naming/csharp/class_in_its_body.cs")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Csharp ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Csharp ast;
           (* the use is [Item] in [Item.Total()], in the constructor *)
           match (def_sids_of_name ast "Item", resolutions_of_name ast "Item") with
           | [ class_; constructor ], [ Some (_, use) ] ->
@@ -1024,7 +1024,7 @@ let tests parse_program =
           |> List.iter (fun (path : string) ->
                  let file = Fpath.v (Filename.concat tests_path path) in
                  let ast = parse_program file in
-                 Naming_AST.resolve (Lang.lang_of_filename_exn file) ast;
+                 Naming_AST.resolve ~mark_types_and_modules:true (Lang.lang_of_filename_exn file) ast;
                  match
                    ( def_sids_of_name ast "lv",
                      type_resolutions_of_name ast "lv",
@@ -1062,7 +1062,7 @@ let tests parse_program =
                  "naming/typescript/interface_and_const.ts")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Ts ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Ts ast;
           match
             ( def_sids_of_name ast "Shape",
               type_resolutions_of_name ast "Shape",
@@ -1091,7 +1091,7 @@ let tests parse_program =
                  "naming/typescript/class_value_and_type.ts")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Ts ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Ts ast;
           match
             ( def_sids_of_name ast "Point",
               type_resolutions_of_name ast "Point",
@@ -1115,7 +1115,7 @@ let tests parse_program =
                  "naming/typescript/class_extends_variable.ts")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Ts ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Ts ast;
           match (def_sids_of_name ast "Base", type_resolutions_of_name ast "Base") with
           | [ constant ], [ Some (_, parent) ] ->
               Alcotest.(check bool) "the parent refers to the const" true
@@ -1134,7 +1134,7 @@ let tests parse_program =
                  "naming/typescript/interface_extends_interface.ts")
           in
           let ast = parse_program file in
-          Naming_AST.resolve Lang.Ts ast;
+          Naming_AST.resolve ~mark_types_and_modules:true Lang.Ts ast;
           match
             (def_sids_of_name ast "Shape", type_resolutions_of_name ast "Shape")
           with

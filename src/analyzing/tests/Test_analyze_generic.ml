@@ -4,7 +4,7 @@ module H = AST_generic_helpers
 let test_typing_generic ~parse_program file =
   let ast = parse_program file in
   let lang = Lang.lang_of_filename_exn file in
-  Naming_AST.resolve lang ast;
+  Naming_AST.resolve ~mark_types_and_modules:true lang ast;
 
   let v =
     object
@@ -25,7 +25,7 @@ let test_typing_generic ~parse_program file =
 let test_constant_propagation ~parse_program file =
   let ast = parse_program file in
   let lang = Lang.lang_of_filename_exn file in
-  Naming_AST.resolve lang ast;
+  Naming_AST.resolve ~mark_types_and_modules:true lang ast;
   Constant_propagation.propagate_basic lang ast;
   let s = AST_generic.show_any (AST_generic.Pr ast) in
   UCommon.pr2 s
@@ -33,7 +33,7 @@ let test_constant_propagation ~parse_program file =
 let test_il_generic ~parse_program file =
   let ast = parse_program file in
   let lang = Lang.lang_of_filename_exn file in
-  Naming_AST.resolve lang ast;
+  Naming_AST.resolve ~mark_types_and_modules:true lang ast;
   Implicit_return.mark_implicit_return lang ast;
 
   let v =
@@ -56,7 +56,7 @@ let test_il_generic ~parse_program file =
 let test_cfg_il (caps : < Cap.exec >) ~parse_program file =
   let ast = parse_program file in
   let lang = Lang.lang_of_filename_exn file in
-  Naming_AST.resolve lang ast;
+  Naming_AST.resolve ~mark_types_and_modules:true lang ast;
   Implicit_return.mark_implicit_return lang ast;
   Visit_function_defs.visit
     (fun _ent fdef ->
@@ -79,7 +79,7 @@ end)
 let test_dfg_svalue ~parse_program file =
   let ast = parse_program file in
   let lang = Lang.lang_of_filename_exn file in
-  Naming_AST.resolve lang ast;
+  Naming_AST.resolve ~mark_types_and_modules:true lang ast;
   let v =
     object
       inherit [_] AST_generic.iter_no_id_info

@@ -1,0 +1,12 @@
+rules:
+  - id: collection_model_repeated_import
+    languages: [python]
+    severity: ERROR
+    message: Tainted value reaches the sink.
+    mode: taint
+    options:
+      taint_intrafile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

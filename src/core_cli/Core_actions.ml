@@ -75,7 +75,7 @@ let dump_elixir_ast file =
 let dump_il_all (caps : < Cap.stdout >) file =
   let ast = Parse_target.parse_program file in
   let lang = Lang.lang_of_filename_exn file in
-  Naming_AST.resolve lang ast;
+  Naming_AST.resolve ~mark_types_and_modules:true lang ast;
   let xs = AST_to_IL.stmt lang (AST_generic.stmt1 ast) in
   xs |> List.iter (fun stmt -> CapConsole.print caps#stdout (IL.show_stmt stmt))
 [@@action]
@@ -85,7 +85,7 @@ let dump_il (caps : < Cap.stdout >) file =
   let print s = CapConsole.print caps#stdout s in
   let ast = Parse_target.parse_program file in
   let lang = Lang.lang_of_filename_exn file in
-  Naming_AST.resolve lang ast;
+  Naming_AST.resolve ~mark_types_and_modules:true lang ast;
   let report_func_def_with_name ent_opt fdef =
     let name =
       match ent_opt with
@@ -129,7 +129,7 @@ let dump_v1_json ~(get_lang : unit -> Language.t option) file =
   in
   try_with_log_exn_and_reraise file (fun () ->
       let { Parsing_result2.ast; skipped_tokens; _ } =
-        Parse_target.parse_and_resolve_name lang file
+        Parse_target.parse_and_resolve_name ~mark_types_and_modules:true lang file
       in
       let v1 = AST_generic_to_v1.program ast in
       let s = Ast_generic_v1_j.string_of_program v1 in

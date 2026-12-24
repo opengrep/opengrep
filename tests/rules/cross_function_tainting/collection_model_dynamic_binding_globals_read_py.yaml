@@ -1,0 +1,12 @@
+rules:
+  - id: collection_model_dynamic_binding_globals_read
+    languages: [python]
+    severity: ERROR
+    message: Tainted value reaches the sink.
+    mode: taint
+    options:
+      taint_intrafile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)
