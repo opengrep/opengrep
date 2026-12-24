@@ -105,6 +105,11 @@ type env = {
    * tuple case value, while a [when] label is lowered, or the parameter of
    * the block that [&.foo] stands for. *)
   implicit_object : exp option;
+  (* Zig: the labeled blocks and loops around the code being lowered, each
+     with the variable that receives the value of a 'break' when it is used as
+     a value, and the label after it. A loop used as a value is also listed
+     under "", for a 'break' with a value and no label. *)
+  zig_exits : (string * (lval option * label)) list;
 }
 
 let empty_env (lang : Lang.t) (file : string) : env =
@@ -117,6 +122,7 @@ let empty_env (lang : Lang.t) (file : string) : env =
     yield_block = None;
     command_output = None;
     implicit_object = None;
+    zig_exits = [];
     file;
     idx_counter = Atomic.make 1;
     lang }
@@ -1004,9 +1010,13 @@ and pattern env pat : stmts * lval * stmts =
   (* Ruby's value pattern (`expr`) and a pinned variable (`^x` in Ruby and
    * Elixir) match by value and bind nothing, even as an assignment target:
    * evaluate the expression, as for a value below, and bind a fresh tmp. *)
-  | G.OtherPat ((("expr" | "PatPin"), tok), [ G.E e ]) ->
+  | G.OtherPat ((("expr" | "PatPin"), tok), [ G.E e ])
+  | G.OtherPat (("CaseValue", tok), G.E e :: _) ->
       let pre_ss, _e = expr env e in
       (pre_ss, fresh_lval env tok, [])
+  (* Zig [|*x|]: [x] points to the captured value. *)
+  | G.OtherPat (("*", _), [ G.P inner ]) when env.lang =*= Lang.Zig ->
+      pattern env inner
   | G.OtherPat (("ExprToPattern", tok), [ G.E e ]) -> (
     (* expr_to_pattern fallback: the expression couldn't be statically
      * converted to a known pattern. This is how an assignment target that
@@ -1961,7 +1971,9 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
       (ss, { operand_exp with eorig })
   | G.Call ({ e = G.IdSpecial (G.Op op, tok); _ }, args) -> (
       match op with
-      | G.Elvis when env.lang =*= Lang.Kotlin || env.lang =*= Lang.Csharp -> (
+      | G.Elvis
+        when env.lang =*= Lang.Kotlin || env.lang =*= Lang.Csharp
+             || env.lang =*= Lang.Zig -> (
           (* This implements the logic:
            * result = lhs
            * if (result == null) { result = rhs; }
@@ -3149,7 +3161,7 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
         ( _,
           [ ({ G.e = G.Record _ | G.OtherExpr (("RecordWith", _), _); _ } as body) ],
           _ ) )
-    when env.lang =*= Lang.Rust ->
+    when env.lang =*= Lang.Rust || env.lang =*= Lang.Zig ->
       (* The record keeps the struct expression as its origin: it is the
          expression that [Implicit_return] marks and that a pattern matches. *)
       let ss, record = expr env body in
@@ -3398,6 +3410,21 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
   (* a first-class callable, as PHP's 'f(...)', is the value of its callee
    * coupling: php_to_generic.ml, Callback_extraction.ml *)
   | G.OtherExpr (("FirstClassCallable", _), [ G.E callee ]) -> expr env callee
+  | G.OtherExpr (("Catch", tok), G.E lhs :: rest) when env.lang =*= Lang.Zig ->
+      zig_catch env tok eorig lhs rest
+  (* Zig [a +%= b] is [a = a +% b], where [a] is evaluated once. *)
+  | G.OtherExpr ((op, tok), [ G.E lhs; G.E rhs ])
+    when env.lang =*= Lang.Zig && String.ends_with ~suffix:"=" op ->
+      let ss_rhs, rhs = expr env rhs in
+      let ss_lhs, target = lval env lhs in
+      let current = mk_e (Fetch target) (SameAs lhs) in
+      let value =
+        mk_e (Composite (CTuple, (tok, [ current; rhs ], tok))) (related_tok tok)
+      in
+      ( ss_rhs @ ss_lhs @ [ mk_s (Instr (mk_i (Assign (target, value)) eorig)) ],
+        current )
+  | G.OtherExpr ((_, tok), args) when env.lang =*= Lang.Zig ->
+      zig_operands env tok eorig args
   (* Default. *)
   | G.OtherExpr ((str, tok), xs) ->
       let results =
@@ -4348,6 +4375,8 @@ and stmt_expr env ?g_expr st : stmts * exp =
       let pre_a2, e2 =
         match opt_st2 with
         | Some st2 -> stmt_expr env st2
+        | None when env.lang =*= Lang.Zig ->
+            ([], mk_unit tok (Related (G.S st)))
         | None ->
             (* Coming from OCaml-land we would not expect this to happen... but
              * we got some Ruby examples from r2c's SR team where there is an `if`
@@ -4423,6 +4452,37 @@ and stmt_expr env ?g_expr st : stmts * exp =
         | Some e_gen -> SameAs e_gen
       in
       (ss @ jumps @ bodies @ break_label_s, mk_e (Fetch fresh) eorig)
+  | G.OtherStmtWithStmt
+      (G.OSWS_Block ("LabeledBlock", tok), [ G.I (name, _) ], body)
+    when env.lang =*= Lang.Zig ->
+      let ss, result = zig_labeled_block env tok name body in
+      (ss, mk_e (Fetch result) (related_exp (G.e (G.StmtExpr st))))
+  | G.Label (((name, tok) as lbl), labeled) when env.lang =*= Lang.Zig ->
+      (* A [break] without a label never refers to a [switch]. *)
+      let names =
+        match labeled.s with
+        | G.Switch _ -> [ name ]
+        | _ -> [ name; "" ]
+      in
+      let ss, result = zig_loop_value env tok names labeled in
+      ( mk_s (Label (label_of_label lbl)) :: ss,
+        mk_e (Fetch result) (related_exp (G.e (G.StmtExpr st))) )
+  | G.For (tok, _, _)
+  | G.While (tok, _, _)
+  | G.OtherStmtWithStmt (G.OSWS_Block ("LoopElse", tok), _, _)
+    when env.lang =*= Lang.Zig ->
+      let ss, result = zig_loop_value env tok [ "" ] st in
+      (ss, mk_e (Fetch result) (related_exp (G.e (G.StmtExpr st))))
+  | G.OtherStmtWithStmt (G.OSWS_Block (("ElseCapture" | "inline"), _), _, body)
+    when env.lang =*= Lang.Zig ->
+      stmt_expr env body
+  (* jumps, as in [x orelse continue] *)
+  | G.Break (tok, _, _)
+  | G.Continue (tok, _, _)
+  | G.OtherStmtWithStmt
+      (G.OSWS_Block (("BreakValue" | "ContinueValue"), tok), _, _)
+    when env.lang =*= Lang.Zig ->
+      (stmt env st, mk_unit tok (Related (G.S st)))
   | __else__ ->
       (* In any case, let's make sure the statement is in the IL translation
        * so that e.g. taint can do its job. *)
@@ -4468,6 +4528,11 @@ and lval_of_ent env ent : stmts * lval =
 and cond env cond_e : stmts * exp =
   match cond_e with
   | G.Cond e -> expr env e
+  (* Zig [if (opt) |x|]: [x] is bound to the value of the condition *)
+  | G.OtherCond (("Capture", _), [ G.E e; G.P pat ])
+    when env.lang =*= Lang.Zig ->
+      let ss, e' = expr env e in
+      (ss @ pattern_assign_statements env ~eorig:(Related (G.P pat)) e' pat, e')
   | G.OtherCond
       ( todok,
         [
@@ -4639,7 +4704,8 @@ and no_switch_fallthrough : Lang.t -> bool = function
   | Python2
   | Python3
   | Scala
-  | Vb ->
+  | Vb
+  | Zig ->
       true
   | _ -> false
 
@@ -4655,7 +4721,8 @@ and break_skips_switch : Lang.t -> bool = function
   | Crystal
   | Python
   | Python2
-  | Python3 ->
+  | Python3
+  | Zig ->
       true
   | _ -> false
 
@@ -5048,9 +5115,72 @@ and stmt_aux env st : stmts =
       ss_lv @ [ mk_s (Instr (mk_i (AssignAnon (lv, Lambda il_fdef)) (Related (G.S st)))) ]
   | G.DefStmt def -> [ mk_s (MiscStmt (DefStmt def)) ]
   | G.DirectiveStmt dir -> [ mk_s (MiscStmt (DirectiveStmt dir)) ]
+  | G.Block xs when env.lang =*= Lang.Zig -> zig_block env (Tok.unbracket xs)
   | G.Block xs ->
       let xs = xs |> Tok.unbracket in
       List.concat_map (stmt env) xs
+  | G.OtherStmt (G.OS_Defer, [ G.Tk _; G.S _ ]) when env.lang =*= Lang.Zig ->
+      zig_deferred env [ st ]
+  | G.OtherStmtWithStmt (G.OSWS_Block ("errdefer", _), _, _)
+    when env.lang =*= Lang.Zig ->
+      zig_deferred env [ st ]
+  | G.OtherStmtWithStmt
+      (G.OSWS_Block ("LabeledBlock", tok), [ G.I (name, _) ], body)
+    when env.lang =*= Lang.Zig ->
+      fst (zig_labeled_block env tok name body)
+  | G.OtherStmtWithStmt
+      (G.OSWS_Block ("BreakValue", tok), [ G.I (name, _); G.E value ], jump)
+    when env.lang =*= Lang.Zig -> (
+      match zig_exit env name with
+      | Some exit -> zig_break env tok exit (Some value)
+      | None -> fst (expr env value) @ stmt env jump)
+  | G.Break (tok, G.LId (name, _), _)
+    when env.lang =*= Lang.Zig && Option.is_some (zig_exit env name) ->
+      Option.fold ~none:[]
+        ~some:(fun (exit : lval option * label) -> zig_break env tok exit None)
+        (zig_exit env name)
+  | G.Break (tok, G.LDynamic value, _)
+    when env.lang =*= Lang.Zig && Option.is_some (zig_exit env "") ->
+      Option.fold ~none:[]
+        ~some:(fun (exit : lval option * label) -> zig_break env tok exit (Some value))
+        (zig_exit env "")
+  | G.Label (((name, tok) as lbl), st) when env.lang =*= Lang.Zig ->
+      let exit = fresh_label env ~label:"__zig_loop_end" tok in
+      let env = { env with zig_exits = (name, (None, exit)) :: env.zig_exits } in
+      (mk_s (Label (label_of_label lbl)) :: stmt env st)
+      @ [ mk_s (Label exit) ]
+  (* [while (c) : (next)]: 'continue' runs [next] *)
+  | G.While
+      ( tok,
+        e,
+        {
+          s =
+            G.OtherStmtWithStmt
+              (G.OSWS_Block ("WhileContinue", _), [ G.E next ], body);
+          _;
+        } )
+    when env.lang =*= Lang.Zig ->
+      let cont_label_s, break_label_s, st_env =
+        break_continue_labels env tok
+      in
+      let ss, e' = cond env e in
+      let body = stmt st_env body in
+      let next = expr_stmt env next G.sc in
+      ss
+      @ [ mk_s (Loop (tok, e', body @ cont_label_s @ next @ ss)) ]
+      @ break_label_s
+  | G.OtherStmtWithStmt (G.OSWS_Block ("LoopElse", _), [ G.S loop ], else_)
+    when env.lang =*= Lang.Zig ->
+      zig_loop_else (stmt env loop) (stmt env else_)
+  (* [test], [comptime], [inline], ...: the operands, then the body *)
+  | G.OtherStmtWithStmt (_, args, body) when env.lang =*= Lang.Zig ->
+      let operand : G.any -> stmts = function
+        | G.E e -> fst (expr env e)
+        | G.S st -> stmt env st
+        | _ -> []
+      in
+      let operands = List.concat_map operand args in
+      operands @ stmt env body
   (* Rust: if let Some(x) = some_x { ... } etc. *)
   (* TODO: Handle LetChain too, see Parse_rust_tree_sitter. *)
   | G.If (tok, G.OtherCond (("LetCond", _tk), [G.P pat; G.E e]), st1, st2)
@@ -5115,16 +5245,21 @@ and stmt_aux env st : stmts =
         @ [ mk_s (Loop (tok, e', st @ cont_label_s @ ss)) ]
         @ break_label_s
   | G.For (tok, G.ForEach (pat, tok2, e), st) ->
-      for_each env tok (pat, tok2, e) st
+      for_each env tok (pat, tok2, e) (fun (env : env) -> stmt env st)
   | G.For (_, G.MultiForEach [], st) -> stmt env st
   | G.For (_, G.MultiForEach (FEllipsis _ :: _), _) ->
       sgrep_construct (G.S st)
+  | G.For (tok, G.MultiForEach (FE fr :: for_eachs), st)
+    when env.lang =*= Lang.Zig ->
+      for_each env tok fr (fun (outer : env) ->
+          zig_other_operands outer outer.break_labels tok for_eachs st)
   | G.For (tok, G.MultiForEach (FECond (fr, tok2, e) :: for_eachs), st) ->
       let loop = G.For (tok, G.MultiForEach for_eachs, st) |> G.s in
       let st = G.If (tok2, Cond e, loop, None) |> G.s in
-      for_each env tok fr st
+      for_each env tok fr (fun (env : env) -> stmt env st)
   | G.For (tok, G.MultiForEach (FE fr :: for_eachs), st) ->
-      for_each env tok fr (G.For (tok, G.MultiForEach for_eachs, st) |> G.s)
+      let loop = G.For (tok, G.MultiForEach for_eachs, st) |> G.s in
+      for_each env tok fr (fun (env : env) -> stmt env loop)
   | G.For (tok, G.ForClassic (xs, eopt1, eopt2), st) ->
       let cont_label_s, break_label_s, st_env =
         break_continue_labels env tok
@@ -5257,10 +5392,208 @@ and stmt_aux env st : stmts =
       todo (G.S st)
   | G.RawStmt _ -> todo (G.S st)
 
-and for_each env tok (pat, tok2, e) st : stmts =
+(* Zig [a catch |e| b]: [a], or [b] if [a] is an error. [b] is often a jump,
+ * as in [catch return], so it is only evaluated on that branch. [e] is an
+ * error, a value without data, so [a] does not flow into it. *)
+and zig_catch (env : env) (tok : tok) (eorig : orig) (lhs : G.expr)
+    (rest : G.any list) : stmts * exp =
+  let result = fresh_lval env tok in
+  let ss_lhs, lhs = expr env lhs in
+  let assign (e : exp) : IL.stmt =
+    mk_s (Instr (mk_i (Assign (result, e)) (related_tok tok)))
+  in
+  (* Nothing is known about whether [a] is an error. *)
+  let is_error = mk_e (Fetch (fresh_lval env tok)) (related_tok tok) in
+  let handler =
+    List.concat_map
+      (function
+        | G.E handler ->
+            let ss, e = expr env handler in
+            ss @ [ assign e ]
+        | _ -> [])
+      rest
+  in
+  ( ss_lhs @ [ assign lhs; mk_s (IL.If (tok, is_error, handler, [])) ],
+    mk_e (Fetch result) eorig )
+
+(* The other Zig expressions with no generic form have the value of their one
+ * operand, as [try x] and [x.?], or of all of them, as the wrapping
+ * [a +% b]. *)
+and zig_operands (env : env) (tok : tok) (eorig : orig) (args : G.any list) :
+    stmts * exp =
+  let results =
+    List_.filter_map
+      (function
+        | G.E e -> Some (expr env e)
+        | _ -> None)
+      args
+  in
+  let ss = List.concat_map fst results in
+  match List_.map snd results with
+  | [ e ] -> (ss, { e with eorig })
+  | es -> (ss, mk_e (Composite (CTuple, (tok, es, tok))) eorig)
+
+(* Zig [defer] and [errdefer] run when the block is left, not where they are
+ * written: after [defer gpa.free(buf);], [buf] is still usable. They are
+ * lowered at the end of the block. When a jump ends the block, they run after
+ * its operand is evaluated and before control is transferred: in
+ * [defer gpa.free(buf); return buf[0];], [buf[0]] is read first. An early exit
+ * from a nested block does not run them. *)
+and zig_block (env : env) (sts : G.stmt list) : stmts =
+  let is_deferred (st : G.stmt) : bool =
+    match st.s with
+    | G.OtherStmt (G.OS_Defer, [ G.Tk _; G.S _ ]) -> true
+    | G.OtherStmtWithStmt (G.OSWS_Block ("errdefer", _), _, _) -> true
+    | _ -> false
+  in
+  let is_jump (st : G.stmt) : bool =
+    match st.s with
+    | G.Return _
+    | G.Break _
+    | G.Continue _
+    | G.OtherStmtWithStmt
+        (G.OSWS_Block (("BreakValue" | "ContinueValue"), _), _, _) ->
+        true
+    | _ -> false
+  in
+  let deferred, sts = List.partition is_deferred sts in
+  match (deferred, List.rev sts) with
+  | [], _ -> List.concat_map (stmt env) sts
+  | _ :: _, jump :: rest when is_jump jump ->
+      let body = List.concat_map (stmt env) (List.rev rest) in
+      let operand, transfer =
+        match jump.s with
+        | G.Return (tok, Some value, _) ->
+            let ss, e = expr env value in
+            let result = fresh_lval env tok in
+            ( ss
+              @ [ mk_s (Instr (mk_i (Assign (result, e)) (related_tok tok))) ],
+              [ mk_s (Return (tok, mk_e (Fetch result) e.eorig)) ] )
+        | _ -> (
+            match List.rev (stmt env jump) with
+            | transfer :: operand -> (List.rev operand, [ transfer ])
+            | [] -> ([], []))
+      in
+      body @ operand @ zig_deferred env (List.rev deferred) @ transfer
+  | _ :: _, _ ->
+      let body = List.concat_map (stmt env) sts in
+      body @ zig_deferred env (List.rev deferred)
+
+(* The deferred statements of a block, in the order in which they run.
+ * [errdefer] runs when the function returns an error: then all of them run, and
+ * the function ends. *)
+and zig_deferred (env : env) (deferred : G.stmt list) : stmts =
+  let run ~(on_error : bool) : stmts =
+    List.concat_map
+      (fun (st : G.stmt) ->
+        match st.s with
+        | G.OtherStmt (G.OS_Defer, [ G.Tk _; G.S body ]) -> stmt env body
+        | G.OtherStmtWithStmt (G.OSWS_Block ("errdefer", _), _, body)
+          when on_error ->
+            stmt env body
+        | _ -> [])
+      deferred
+  in
+  let errdefer =
+    List.find_map
+      (fun (st : G.stmt) ->
+        match st.s with
+        | G.OtherStmtWithStmt (G.OSWS_Block ("errdefer", tok), _, _) -> Some tok
+        | _ -> None)
+      deferred
+  in
+  match errdefer with
+  | None -> run ~on_error:false
+  | Some tok ->
+      let is_error = mk_e (Fetch (fresh_lval env tok)) (related_tok tok) in
+      let return_error = mk_s (Return (tok, mk_unit tok (related_tok tok))) in
+      [ mk_s
+          (IL.If
+             ( tok,
+               is_error,
+               run ~on_error:true @ [ return_error ],
+               run ~on_error:false )) ]
+
+and zig_exit (env : env) (name : string) : (lval option * label) option =
+  List.find_map
+    (fun ((exit_name : string), (exit : lval option * label)) ->
+      if String.equal exit_name name then Some exit else None)
+    env.zig_exits
+
+and zig_break (env : env) (tok : tok) ((result, exit) : lval option * label)
+    (value : G.expr option) : stmts =
+  let value =
+    match value with
+    | None -> []
+    | Some value -> (
+        let ss, e = expr env value in
+        match result with
+        | None -> ss
+        | Some result ->
+            ss @ [ mk_s (Instr (mk_i (Assign (result, e)) (related_tok tok))) ])
+  in
+  value @ [ mk_s (Goto (tok, exit)) ]
+
+(* [name: { ... break :name value; }] *)
+and zig_labeled_block (env : env) (tok : tok) (name : string) (body : G.stmt) :
+    stmts * lval =
+  let result = fresh_lval env tok in
+  let exit = fresh_label env ~label:"__zig_block_end" tok in
+  let env =
+    { env with zig_exits = (name, (Some result, exit)) :: env.zig_exits }
+  in
+  let ss = stmt env body in
+  (ss @ [ mk_s (Label exit) ], result)
+
+(* The [else] of a loop runs when its condition fails, and a [break] skips it.
+ * [break] jumps to the label that ends the lowered loop, so the [else] goes
+ * before that label. *)
+and zig_loop_else (ss_loop : stmts) (ss_else : stmts) : stmts =
+  match List.rev ss_loop with
+  | ({ s = Label _; _ } as loop_end) :: ss_loop ->
+      List.rev ss_loop @ ss_else @ [ loop_end ]
+  | _ -> ss_loop @ ss_else
+
+(* A loop used as a value: [break value], or the value of its [else]. A labeled
+ * [switch] has the value of its arm too. *)
+and zig_loop_value (env : env) (tok : tok) (names : string list)
+    (loop : G.stmt) : stmts * lval =
+  let result = fresh_lval env tok in
+  let exit = fresh_label env ~label:"__zig_loop_end" tok in
+  let exits =
+    List_.map (fun (name : string) -> (name, (Some result, exit))) names
+  in
+  let loop_env = { env with zig_exits = exits @ env.zig_exits } in
+  let assign_value (env : env) (st : G.stmt) : stmts =
+    let ss, e = stmt_expr env st in
+    ss @ [ mk_s (Instr (mk_i (Assign (result, e)) (related_tok tok))) ]
+  in
+  let ss =
+    match loop.s with
+    (* A [break] in the [else] refers to an enclosing loop. *)
+    | G.OtherStmtWithStmt
+        (G.OSWS_Block ("LoopElse", _), [ G.S loop ], else_) ->
+        zig_loop_else (stmt loop_env loop) (assign_value env else_)
+    | G.Switch _ -> assign_value loop_env loop
+    | _ -> stmt loop_env loop
+  in
+  (ss @ [ mk_s (Label exit) ], result)
+
+(* [for (a, b) |x, y|] advances its operands together, so a [break] leaves all
+ * of the nested loops that it is lowered to. *)
+and zig_other_operands (env : env) (break_labels : label list) (tok : tok)
+    (for_eachs : G.multi_for_each list) (st : G.stmt) : stmts =
+  match for_eachs with
+  | G.FE fr :: for_eachs ->
+      for_each env tok fr (fun (env : env) ->
+          zig_other_operands env break_labels tok for_eachs st)
+  | _ -> stmt { env with break_labels } st
+
+and for_each (env : env) (tok : tok) ((pat, tok2, e) : G.for_each)
+    (lower_body : env -> stmts) : stmts =
   let cont_label_s, break_label_s, st_env = break_continue_labels env tok in
   let ss, e' = expr env e in
-  let st = stmt st_env st in
+  let st = lower_body st_env in
   let next_lval = fresh_lval env tok2 in
   let hasnext_lval = fresh_lval env tok2 in
   let hasnext_call =
@@ -5363,6 +5696,8 @@ and switch_expr_and_case_to_exp switch_expr env (case : G.case) : stmts * exp =
       in
       (ss, test)
   | G.Case (tok, G.OtherPat (_, [ E c ]))
+  (* Zig: an arm that captures the value it matched, [.a => |x|] *)
+  | G.Case (tok, G.PatAs (G.OtherPat (("CaseValue", _), E c :: _), _))
   | G.CaseEqualExpr (tok, c) ->
       let c_ss, c' = expr env c in
       (c_ss, case_value_test env.lang tok ~eorig:(related_tok tok) switch_expr c')
@@ -5442,7 +5777,7 @@ and cases_and_bodies_to_stmts env switch_expr_opt tok break_label translate_case
           if List.exists is_default cases then [ mk_s (Label default_label) ]
           else []
         in
-        let new_stmts = lower_body body in
+        let new_stmts = zig_else_capture env switch_expr_opt body @ lower_body body in
         let body = [ mk_s (Label label) ] @ default_s @ new_stmts in
         (* A branch with a PatWhen guard breaks like any other: its body is
          * reached only through a case that matched, with its guard if it has
@@ -5456,6 +5791,16 @@ and cases_and_bodies_to_stmts env switch_expr_opt tok break_label translate_case
         (jump, body @ break_if_no_fallthrough @ bodies)
   in
   branches cases_and_bodies
+
+(* Zig [else => |x| ...]: [x] is bound to the value of the [switch]. *)
+and zig_else_capture (env : env) (switch_expr_opt : exp option) (body : G.stmt)
+    : stmts =
+  match (switch_expr_opt, body.s) with
+  | ( Some switch_expr,
+      G.OtherStmtWithStmt (G.OSWS_Block ("ElseCapture", _), G.P pat :: _, _) )
+    when env.lang =*= Lang.Zig ->
+      pattern_assign_statements env ~eorig:(Related (G.P pat)) switch_expr pat
+  | _ -> []
 
 (* The tests of a branch of a switch: its cases in order. A case is tested
  * after the expressions of the earlier cases and branches have been

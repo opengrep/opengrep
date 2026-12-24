@@ -81,6 +81,7 @@ let full_lang_info =
     (Lang.Vb, "vb", ".vb");
     (Lang.Xml, "xml", ".xml");
     (Lang.Yaml, "yaml", ".yaml");
+    (Lang.Zig, "zig", ".zig");
   ]
 
 (*****************************************************************************)
@@ -319,7 +320,8 @@ let maturity_tests () =
       make_maturity_tests Lang.Julia "julia" ".jl" Experimental;
       (* YAML has too many NA, not worth it *)
       make_maturity_tests Lang.Jsonnet "jsonnet" ".jsonnet" Experimental;
-      make_maturity_tests Lang.Clojure "clojure" ".clj" Experimental
+      make_maturity_tests Lang.Clojure "clojure" ".clj" Experimental;
+      make_maturity_tests Lang.Zig "zig" ".zig" Experimental
       (* Not even experimental yet *)
       (* HTML, XML, Dart *);
     ]
@@ -690,6 +692,7 @@ let lang_tainting_tests () =
       (Lang.Scala, "scala", ".scala");
       (Lang.Ts, "ts", ".ts");
       (Lang.Vb, "vb", ".vb");
+      (Lang.Zig, "zig", ".zig");
     ]
   in
   Testo.categorize_suites "lang tainting rules"

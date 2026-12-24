@@ -1,0 +1,3 @@
+const $X = try $A.alloc(...);
+...
+defer $A.free($X);

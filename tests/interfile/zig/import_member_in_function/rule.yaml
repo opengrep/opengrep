@@ -1,0 +1,14 @@
+rules:
+  - id: import-member-in-function
+    languages: [zig]
+    severity: ERROR
+    message: >
+      A constant of a function bound to a member of an import refers to the
+      declaration in the imported file, and only in that function.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

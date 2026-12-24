@@ -1,0 +1,14 @@
+rules:
+  - id: import-member
+    languages: [zig]
+    severity: ERROR
+    message: >
+      A constant bound to a member of an import refers to the declaration in the
+      imported file.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

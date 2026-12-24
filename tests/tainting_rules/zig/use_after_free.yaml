@@ -1,0 +1,13 @@
+rules:
+  - id: use_after_free
+    languages: [zig]
+    severity: ERROR
+    message: memory is used after it was freed
+    mode: taint
+    pattern-sources:
+      - by-side-effect: true
+        patterns:
+          - pattern: $ALLOCATOR.free($X)
+          - focus-metavariable: $X
+    pattern-sinks:
+      - pattern: use($X)

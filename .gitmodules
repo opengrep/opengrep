@@ -153,3 +153,7 @@ url = https://github.com/opengrep/semgrep-apex.git
 	path = languages/crystal/tree-sitter/opengrep-crystal
 	url = https://github.com/opengrep/opengrep-crystal
 	branch = main
+[submodule "OSS/languages/zig/tree-sitter/opengrep-zig"]
+	path = languages/zig/tree-sitter/opengrep-zig
+	url = https://github.com/omkarbhad/opengrep-zig
+	branch = main

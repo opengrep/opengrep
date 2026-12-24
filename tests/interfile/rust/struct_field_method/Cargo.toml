@@ -1,0 +1,4 @@
+[package]
+name = "struct_field_method"
+version = "0.1.0"
+edition = "2021"

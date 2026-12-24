@@ -1,0 +1,14 @@
+rules:
+  - id: zig-unwrapped-return
+    languages: [zig]
+    severity: ERROR
+    message: >
+      The value of a call that returns an error union or an optional is tainted
+      after it is unwrapped.
+    mode: taint
+    options:
+      taint_intrafile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

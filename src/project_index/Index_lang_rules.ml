@@ -80,6 +80,9 @@ type t = {
   (* A specifier without a leading dot refers to a file relative to the
      importing file before one on the library paths (Circom [include]). *)
   bare_specifiers_relative_first : bool;
+  (* [const X = @import("y.zig").X] binds [X] as a named import does: every
+     member of a required file is a declaration of that file. *)
+  required_member_is_import : bool;
   (* The specifiers of the files that an expression statement runs in the
      current scope (Bash [source f], [. f]); each binds every top-level name
      of its file. *)
@@ -366,6 +369,7 @@ let default : t = {
   specifiers_name_files = false;
   specifiers_are_uris = false;
   bare_specifiers_relative_first = false;
+  required_member_is_import = false;
   file_imports_of_expr = (fun (_ : G.expr) -> []);
   library_parts_of_ast = (fun _ -> []);
   specifier_candidates = (fun (base : Fpath.t) -> [ Fpath.to_string base ]);
@@ -992,6 +996,16 @@ let circom : t = { default with
   bare_specifiers_relative_first = true;
 }
 
+(* [@import("path.zig")] is relative to the importing file. A module, such as
+   [@import("std")], is not a path. Zig has no inheritance, but the functions of
+   a container are only looked up where [walks_inheritance] is set. *)
+let zig : t = { default with
+  walks_inheritance = true;
+  specifiers_name_files = true;
+  bare_specifiers_relative_first = true;
+  required_member_is_import = true;
+}
+
 let solidity : t = { default with
   walks_inheritance = true;
   method_member_scope = Members_in_class_scope;
@@ -1084,6 +1098,7 @@ let for_lang (lang : Lang.t) : t =
   | Lang.R -> r
   | Lang.Bash -> bash
   | Lang.Ql -> ql
+  | Lang.Zig -> zig
   | Lang.Move_on_aptos | Lang.Move_on_sui -> module_scoped
   | _ -> default
 
