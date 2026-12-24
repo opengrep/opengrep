@@ -26,6 +26,7 @@ and pl_type =
   | Kotlin
   | Csharp
   | Crystal
+  | Zig
   | Vb
   | ObjectiveC of string
   | Swift

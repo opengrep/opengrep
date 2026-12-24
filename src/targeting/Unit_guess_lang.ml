@@ -31,6 +31,7 @@ let name_tests : (string * Lang.t * Fpath.t * success) list =
     ("typescript .d.mts", Ts, "foo.d.mts", OK);
     ("typescript .d.cts", Ts, "foo.d.cts", OK);
     ("crystal", Crystal, "foo.cr", OK);
+    ("zig", Zig, "foo.zig", OK);
     ("spaces", Ruby, " a b  c.rb", OK);
   ]
   |> List_.map (fun (name, (lang : Lang.t), path, expect) ->

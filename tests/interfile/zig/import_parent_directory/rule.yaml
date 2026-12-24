@@ -1,0 +1,13 @@
+rules:
+  - id: import-parent-directory
+    languages: [zig]
+    severity: ERROR
+    message: >
+      A path that starts with two dots leaves the directory of the importing file.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

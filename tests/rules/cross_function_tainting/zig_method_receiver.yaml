@@ -1,0 +1,14 @@
+rules:
+  - id: zig-method-receiver
+    languages: [zig]
+    severity: ERROR
+    message: >
+      A call through a value binds its arguments after the receiver, and a call
+      through the container has no receiver.
+    mode: taint
+    options:
+      taint_intrafile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

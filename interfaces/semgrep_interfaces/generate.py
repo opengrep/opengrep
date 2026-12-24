@@ -641,6 +641,15 @@ not ambiguous is welcome here.
         maturity=Maturity.ALPHA,
         shebangs=[]
     ),
+    Language(
+        comment="",
+        id_="zig",
+        name="Zig",
+        keys=["zig"],
+        exts=[".zig"],
+        maturity=Maturity.DEVELOP,
+        shebangs=[]
+    ),
     ########################################################################
     # Entries that are not programming languages or data formats
     ########################################################################

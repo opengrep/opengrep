@@ -1,0 +1,13 @@
+rules:
+  - id: import-file
+    languages: [zig]
+    severity: ERROR
+    message: >
+      An import of a path binds the file relative to the importing file.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

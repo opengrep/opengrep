@@ -23,9 +23,10 @@ Rust sets.
 | `rewrite_module_path` | Rewrite the path-derived module path.  `foo/bar/x.py` becomes `foo.bar.x`. | Python (drops a trailing `/__init__`), Lua (drops a trailing `/init`), OCaml (keeps the basename only, capitalised) |
 | `module_path_from_ast` | Extract the file's module or namespace from its AST, overriding the path-derived module path. | Java, Kotlin, C#, Scala (`package`, file-scoped `namespace`), PHP, Hack, C, C++ (the first `namespace`, else the global namespace), Clojure (`(ns ...)`) |
 | `normalize_import_specifier` | Rewrite a raw import specifier before it becomes a module key. | C, C++ (strip `.h`, `.hpp`, `.hh`, `.hxx`) |
-| `specifiers_name_files` | An import specifier is a file path, resolved against the files of the project, not a module path. | TypeScript/JavaScript, Lua, Dart, Bash, Circom, Solidity |
+| `specifiers_name_files` | An import specifier is a file path, resolved against the files of the project, not a module path. | TypeScript/JavaScript, Lua, Dart, Bash, Circom, Solidity, Zig |
 | `specifiers_are_uris` | A specifier is a URI: one without a scheme is relative to the importing file, one with a scheme goes through the module paths. | Dart |
-| `bare_specifiers_relative_first` | A specifier without a leading dot is looked up relative to the importing file first, then through the module paths. | Bash, Circom |
+| `bare_specifiers_relative_first` | A specifier without a leading dot is looked up relative to the importing file first, then through the module paths. | Bash, Circom, Zig |
+| `required_member_is_import` | `const X = @import("y.zig").X` binds `X` as a named import does. | Zig |
 | `file_imports_of_expr` | Recognise the expression statements that run files in the current scope, including the operands of `&&`, `\|\|` and `!`; each binds every top-level definition of its file. | Bash (`source f`, `. f`) |
 | `library_parts_of_ast` | The specifiers of the files that the `part` directives of a file add to its library. | Dart |
 | `specifier_candidates` | The file paths that a specifier may refer to. | TypeScript/JavaScript (source extensions, `index` files), Lua (dots as directory separators, `.lua`, `init.lua`) |
@@ -46,7 +47,7 @@ Rust sets.
 | `superclass_is_never_a_mixin` | The superclass position takes a class: a mixin (`G.Trait`) of the same identifier is not a candidate for it in the lookup by scope and by simple identifier. | Dart |
 | `class_body_singleton_methods` | Which methods of a module are also callable on the module itself. | Ruby (`extend self`, `module_function`) |
 | `extract_wrapper` / `wrapper_dunders` | Python PEP-681 `@dataclass_transform()`. | Python |
-| `walks_inheritance` | Run `Mro.inherit_into_type_state` (C3 resolution orders, inherited methods attached to subclasses) and record a module definition as a class. | Python, Ruby, Go, TypeScript/JavaScript, PHP, Hack, Scala, Rust, Cairo, Java, Kotlin, C#, C++, Apex, Swift, Lua, Solidity, Crystal, Dart, VB |
+| `walks_inheritance` | Run `Mro.inherit_into_type_state` (C3 resolution orders, inherited methods attached to subclasses) and record a module definition as a class. | Python, Ruby, Go, TypeScript/JavaScript, PHP, Hack, Scala, Rust, Cairo, Java, Kotlin, C#, C++, Apex, Swift, Lua, Solidity, Crystal, Dart, VB, Zig (for the lookup of container functions: Zig has no inheritance) |
 | `method_member_scope` | Which members of its class a bare identifier in a method refers to. | `Members_in_class_scope`: Solidity; `Inherited_members_after_lexical_scope`: Dart |
 | `has_reexports` | Enable the re-export pass. | Python (`__init__.py`), Rust, Cairo (`pub use`) |
 | `reexport_source` | Where re-exports come from: the imports of an init file, or the import directives with the `Public` attribute. | `Reexports_from_public_directives`: Rust, Cairo |
