@@ -349,6 +349,8 @@ let build_rule_states_from_args ~(rules_file : Fpath.t)
       (caps :> < Cap.fork ; Cap.time_limit ; Cap.memory_limit >)
       ~ncores
       ~max_memory_mb:config.max_memory_mb
+      ~timeout:
+        (Some (Core_scan.timeout_config (caps :> < Cap.time_limit >) config))
       ~valid_rules:rules ~targets
       ~respect_rule_paths:true
       ~targeting_conf
