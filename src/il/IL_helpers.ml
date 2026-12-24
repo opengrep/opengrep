@@ -110,9 +110,11 @@ let rec compare_exp (e1 : exp) (e2 : exp) : int =
       | _ -> 0 (* unreachable: differing tags handled above *)
 
 and compare_lval (l1 : lval) (l2 : lval) : int =
-  let c = compare_base l1.base l2.base in
-  if c <> 0 then c
-  else List.compare compare_offset l1.rev_offset l2.rev_offset
+  if phys_equal l1 l2 then 0
+  else
+    let c = compare_base l1.base l2.base in
+    if c <> 0 then c
+    else List.compare compare_offset l1.rev_offset l2.rev_offset
 
 and compare_base (b1 : base) (b2 : base) : int =
   match (b1, b2) with
@@ -162,6 +164,8 @@ and compare_field (f1 : field_or_entry) (f2 : field_or_entry) : int =
   | _, Entry _ -> 1
 
 let equal_exp (e1 : exp) (e2 : exp) : bool = Int.equal (compare_exp e1 e2) 0
+
+let equal_lval (l1 : lval) (l2 : lval) : bool = Int.equal (compare_lval l1 l2) 0
 
 (* Token-insensitive structural hash, consistent with [equal_exp] (equal conds
  * have identical structure, hence equal hash) and bounded to a few levels so it

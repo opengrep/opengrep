@@ -20,6 +20,9 @@ val compare_exp : IL.exp -> IL.exp -> int
 val equal_exp : IL.exp -> IL.exp -> bool
 (** [Int.equal (compare_exp a b) 0]. *)
 
+val equal_lval : IL.lval -> IL.lval -> bool
+(** Token-insensitive structural equality on [IL.lval]. *)
+
 val hash_exp : IL.exp -> int
 (** Token-insensitive structural hash consistent with [equal_exp], bounded to a
     few levels. For the guard-cond intern table in [Effect_guard]. *)
