@@ -65,6 +65,14 @@ let test_sarif_with_source_edit (caps : Scan_subcommand.caps) () =
     ~targets:[ "targets/basic/stupid.py" ]
     ()
 
+(* A metadata.shortDescription that is not a string is replaced by the default
+ * one, a string is kept, and the findings of both rules are reported. *)
+let test_sarif_short_description (caps : Scan_subcommand.caps) () =
+  run_scan caps
+    ~rule:"rules/short-description.yaml"
+    ~targets:[ "targets/basic/stupid.py" ]
+    ()
+
 (* Port of: test_sarif_output_with_autofix.
  * Verifies autofix suggestions appear as SARIF fixes. *)
 let test_sarif_autofix (caps : Scan_subcommand.caps) () =
@@ -159,6 +167,9 @@ let tests (caps : < Scan_subcommand.caps >) =
          t "SARIF: rule metadata drives rich help"
            ~checked_output:(Testo.stdout ()) ~normalize:normalise
            (test_sarif_with_source_edit caps);
+         t "SARIF: metadata.shortDescription that is not a string"
+           ~checked_output:(Testo.stdout ()) ~normalize:normalise
+           (test_sarif_short_description caps);
          t "SARIF: autofix --dryrun"
            ~checked_output:(Testo.stdout ()) ~normalize:normalise
            (test_sarif_autofix caps);
