@@ -3412,12 +3412,17 @@ and expr_aux env ?(void = false) g_expr : stmts * exp =
   | G.OtherExpr (("FirstClassCallable", _), [ G.E callee ]) -> expr env callee
   | G.OtherExpr (("Catch", tok), G.E lhs :: rest) when env.lang =*= Lang.Zig ->
       zig_catch env tok eorig lhs rest
-  (* Zig [a +%= b] is [a = a +% b]. *)
-  | G.OtherExpr ((op, tok), (G.E lhs :: _ as operands))
+  (* Zig [a +%= b] is [a = a +% b], where [a] is evaluated once. *)
+  | G.OtherExpr ((op, tok), [ G.E lhs; G.E rhs ])
     when env.lang =*= Lang.Zig && String.ends_with ~suffix:"=" op ->
-      let ss, value = zig_operands env tok eorig operands in
-      let ss_assign, result = assign env ~g_expr lhs tok value in
-      (ss @ ss_assign, result)
+      let ss_rhs, rhs = expr env rhs in
+      let ss_lhs, target = lval env lhs in
+      let current = mk_e (Fetch target) (SameAs lhs) in
+      let value =
+        mk_e (Composite (CTuple, (tok, [ current; rhs ], tok))) (related_tok tok)
+      in
+      ( ss_rhs @ ss_lhs @ [ mk_s (Instr (mk_i (Assign (target, value)) eorig)) ],
+        current )
   | G.OtherExpr ((_, tok), args) when env.lang =*= Lang.Zig ->
       zig_operands env tok eorig args
   (* Default. *)
@@ -5388,7 +5393,8 @@ and stmt_aux env st : stmts =
   | G.RawStmt _ -> todo (G.S st)
 
 (* Zig [a catch |e| b]: [a], or [b] if [a] is an error. [b] is often a jump,
- * as in [catch return], so it is only evaluated on that branch. *)
+ * as in [catch return], so it is only evaluated on that branch. [e] is an
+ * error, a value without data, so [a] does not flow into it. *)
 and zig_catch (env : env) (tok : tok) (eorig : orig) (lhs : G.expr)
     (rest : G.any list) : stmts * exp =
   let result = fresh_lval env tok in
