@@ -193,23 +193,44 @@ let parse_paths env key value =
         exclude = List_.optlist_to_list exc_opt;
       }
 
-let parse_options rule_id (key : key) value =
-  let/ s = generic_to_json rule_id key value |> Result.map J.string_of_json in
+(* Each option is parsed separately, because the exceptions of the generated
+ * parser do not carry the option that they are about. The result is false for
+ * an unknown option, which is skipped like an unknown field of a rule.
+ *)
+let check_option (rule_id : Rule_ID.t) (key : key)
+    ((name, value) : string * J.t) : (bool, Rule_error.t) result =
+  match
+    Rule_options_j.t_of_string (J.string_of_json (J.Object [ (name, value) ]))
+  with
+  | (_ : Rule_options_t.t) -> Ok true
+  (* raised by the default Atdgen_runtime.Util.Json.unknown_field_handler *)
+  | exception Failure _ ->
+      (* nosemgrep: no-logs-in-library *)
+      Logs.warn (fun m ->
+          m "Skipping unknown option '%s' in rule %a" name Rule_ID.pp rule_id);
+      Ok false
+  | exception (Yojson.Json_error _ | Atdgen_runtime.Oj_run.Error _) ->
+      error_at_key rule_id key (spf "invalid value for the option '%s'" name)
+
+let parse_options (rule_id : Rule_ID.t) (key : key) (value : G.expr) =
+  let/ json = generic_to_json rule_id key value in
+  let/ fields =
+    match json with
+    | J.Object fields -> Ok fields
+    | _ -> error_at_key rule_id key "expected a dictionary of options"
+  in
+  let/ known_fields =
+    List.fold_left
+      (fun (acc : ((string * J.t) list, Rule_error.t) result)
+           (field : string * J.t) ->
+        let/ known = acc in
+        let/ is_known = check_option rule_id key field in
+        Ok (if is_known then field :: known else known))
+      (Ok []) fields
+  in
   let options =
-    (* TODO: How to deal with this? It's not thread-safe but it's not easy to fix.
-     * We could fork ATD and make this DLS state, but for now I will just disable
-     * it. I will not introduce locking for this, these imperative hacks must go
-     * away. *)
-    Rule_options_j.t_of_string s
-    (* Common.save_excursion Atdgen_runtime.Util.Json.unknown_field_handler
-         (fun _src_loc field_name ->
-           (\* for forward compatibility, better to not raise an exn and just
-            * ignore the new fields.
-            * old: raise (InvalidYamlException (spf "unknown opt: %s" field_name))
-            *\)
-           (\* nosemgrep: no-logs-in-library *\)
-           Logs.warn (fun m -> m "unknown rule option: %s" field_name))
-         (fun () -> Rule_options_j.t_of_string s) *)
+    Rule_options_j.t_of_string
+      (J.string_of_json (J.Object (List.rev known_fields)))
   in
   (* 'interfile' is an alias for 'taint_interfile', the name published
      rules use; it selects the same analysis. *)
