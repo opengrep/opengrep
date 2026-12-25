@@ -1,0 +1,21 @@
+--- begin input files ---
+rules/invalid-option-variant.yaml
+target.py
+--- end input files ---
+Initialized empty Git repository in <TMP>/<MASKED>/.git/
+[main (root-commit) <MASKED>] Add files
+ 2 files changed, 10 insertions(+)
+ create mode 100644 rules/invalid-option-variant.yaml
+ create mode 100644 target.py
+exit code: 7
+--- begin input files ---
+rules/invalid-option-variant.yaml
+target.py
+--- end input files ---
+Initialized empty Git repository in <TMP>/<MASKED>/.git/
+[main (root-commit) <MASKED>] Add files
+ 2 files changed, 10 insertions(+)
+ create mode 100644 rules/invalid-option-variant.yaml
+ create mode 100644 target.py
+{"version":"<MASKED>","results":[],"errors":[{"code":4,"level":"error","type":"InvalidRuleSchemaError","rule_id":"rules.invalid-option-variant","message":"Invalid rule schema at line rules/invalid-option-variant.yaml:7:\n invalid value for the option 'taint_focus_on'","path":"rules/invalid-option-variant.yaml","long_msg":"invalid value for the option 'taint_focus_on'","short_msg":"Invalid rule schema","spans":[{"file":"rules/invalid-option-variant.yaml","start":{"line":7,"col":5,"offset":142},"end":{"line":7,"col":12,"offset":149}}]}],"paths":{"scanned":[]},"interfile_languages_used":[],"skipped_rules":[]}
+exit code: 7
