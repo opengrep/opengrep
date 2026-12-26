@@ -10,7 +10,37 @@ rule.yml
              where = None; fix = None; as_ = None });
      taint = None; steps = None; select = None; paths = None; fix = None;
      fix_regex = None; project_depends_on = None; extract = None;
-     validators = None; options = None; metadata = None; min_version = None;
-     max_version = None }
+     validators = None;
+     options =
+     (Some { constant_propagation = None; symbolic_propagation = None;
+             taint_match_on = (Some `Source); taint_focus_on = (Some `Sink);
+             taint_unify_mvars = None; taint_assume_safe_functions = None;
+             taint_assume_safe_indexes = None;
+             taint_assume_safe_comparisons = None;
+             taint_assume_safe_booleans = None;
+             taint_assume_safe_numbers = None;
+             taint_only_propagate_through_assignments = None;
+             taint_intrafile = (Some true); effect_guards = (Some true);
+             taint_interfile = (Some true); taint_interfile_depth = (Some 3);
+             ac_matching = None; commutative_boolop = None;
+             commutative_compop = None; symmetric_eq = (Some true);
+             vardef_assign = None; flddef_assign = None; attr_expr = None;
+             unify_ids_strictly = (Some false); arrow_is_function = None;
+             let_is_var = None; go_deeper_expr = None; go_deeper_stmt = None;
+             implicit_deep_exprstmt = None; implicit_ellipsis = None;
+             xml_singleton_loose_matching = None;
+             xml_attrs_implicit_ellipsis = None; xml_children_ordered = None;
+             cpp_parsing_pref = None; generic_engine = None;
+             generic_multiline = None; generic_braces = None;
+             generic_extra_braces = None;
+             generic_extra_word_characters = None; generic_caseless = None;
+             generic_ellipsis_max_span = None; generic_comment_style = None;
+             interfile = None; implicit_return = (Some false);
+             decorators_order_matters = None; max_match_per_file = (Some 10);
+             taint_fixpoint_timeout = (Some 0.5); timeout = (Some 1.5);
+             dynamic_timeout = (Some true);
+             dynamic_timeout_unit_kb = (Some 32);
+             dynamic_timeout_max_multiplier = (Some 4) });
+     metadata = None; min_version = None; max_version = None }
     ];
   missed = None }

@@ -111,16 +111,40 @@ let test_dump_config (caps : caps) : Testo.t =
       in
       Exit_code.Check.ok exit_code)
 
+let dump_rule_v2 (caps : caps) (options : string) : Exit_code.t =
+  let files = [ F.File ("rule.yml", eqeq_basic_content_v2 ^ options) ] in
+  Testutil_files.with_tempfiles ~chdir:true ~verbose:true files (fun _cwd ->
+      Show_subcommand.main caps
+        [| "opengrep-show"; "dump-rule-v2"; "rule.yml" |])
+
 let test_dump_rule_v2 (caps : caps) : Testo.t =
   t ~checked_output:(Testo.stdout ()) __FUNCTION__ (fun () ->
-      let files = [ F.File ("rule.yml", eqeq_basic_content_v2) ] in
-      let exit_code =
-        Testutil_files.with_tempfiles ~chdir:true ~verbose:true files
-          (fun _cwd ->
-            Show_subcommand.main caps
-              [| "opengrep-show"; "dump-rule-v2"; "rule.yml" |])
+      let options =
+        {|    options:
+      taint_match_on: source
+      taint_focus_on: sink
+      taint_intrafile: true
+      guarded_taint_signatures: true
+      taint_interfile: true
+      taint_interfile_depth: 3
+      symmetric_eq: true
+      unify_ids_strictly: false
+      implicit_return: false
+      max_match_per_file: 10
+      taint_fixpoint_timeout: 0.5
+      timeout: 1.5
+      dynamic_timeout: true
+      dynamic_timeout_unit_kb: 32
+      dynamic_timeout_max_multiplier: 4
+|}
       in
-      Exit_code.Check.ok exit_code)
+      Exit_code.Check.ok (dump_rule_v2 caps options))
+
+let test_dump_rule_v2_unknown_option (caps : caps) : Testo.t =
+  t __FUNCTION__ (fun () ->
+      match dump_rule_v2 caps "    options:\n      effect_guards: true\n" with
+      | exception Failure _ -> ()
+      | _ -> failwith "The v2 schema accepted the internal field effect_guards")
 
 (* less: could also test the dump-ast -json *)
 let test_dump_ast (caps : caps) : Testo.t =
@@ -1108,6 +1132,7 @@ let tests (caps : caps) =
       test_dump_ast_when_error caps;
       test_dump_config caps;
       test_dump_rule_v2 caps;
+      test_dump_rule_v2_unknown_option caps;
       test_dump_intrafile_graph_csv caps;
       test_dump_interfile_graph_structure caps;
       test_dump_intrafile_graph_no_site caps;

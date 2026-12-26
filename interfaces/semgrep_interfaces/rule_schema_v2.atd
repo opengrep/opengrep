@@ -236,6 +236,8 @@ type rule_options = {
   ?constant_propagation: bool option;
   ?symbolic_propagation: bool option;
 
+  ?taint_match_on: taint_match_on option;
+  ?taint_focus_on: taint_match_on option;
   ?taint_unify_mvars: bool option;
   ?taint_assume_safe_functions: bool option;
   ?taint_assume_safe_indexes: bool option;
@@ -243,15 +245,21 @@ type rule_options = {
   ?taint_assume_safe_booleans: bool option;
   ?taint_assume_safe_numbers: bool option;
   ?taint_only_propagate_through_assignments: bool option;
+  ?taint_intrafile: bool option;
+  ?effect_guards <json name="guarded_taint_signatures">: bool option;
+  ?taint_interfile: bool option;
+  ?taint_interfile_depth: int option;
 
   ?ac_matching: bool option;
   ?commutative_boolop: bool option;
   ?commutative_compop: bool option;
+  ?symmetric_eq: bool option;
 
   ?vardef_assign: bool option;
   ?flddef_assign: bool option;
 
   ?attr_expr: bool option;
+  ?unify_ids_strictly: bool option;
   ?arrow_is_function:  bool option;
   ?let_is_var:  bool option;
 
@@ -278,8 +286,20 @@ type rule_options = {
 
   ?interfile: bool option;
 
+  ?implicit_return: bool option;
   ?decorators_order_matters: bool option;
+  ?max_match_per_file: int option;
+  ?taint_fixpoint_timeout: float option;
+  ?timeout: float option;
+  ?dynamic_timeout: bool option;
+  ?dynamic_timeout_unit_kb: int option;
+  ?dynamic_timeout_max_multiplier: int option;
 }
+
+type taint_match_on = [
+  | Source <json name="source">
+  | Sink <json name="sink">
+]
 
 type generic_engine = [
   | Aliengrep <json name="aliengrep">
