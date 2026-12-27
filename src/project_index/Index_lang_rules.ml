@@ -703,10 +703,11 @@ let candidates_of_base (base_path : Fpath.t) : string list =
     List.map
       (fun (ext : string) -> chop ^ ext)
       (match Fpath.get_ext base_path with
-       | ".ts" | ".js" -> source_exts
-       | ".tsx" | ".jsx" -> [ ".tsx"; ".ts"; ".jsx"; ".js" ]
-       | ".mts" | ".mjs" -> [ ".mts"; ".mjs" ]
-       | ".cts" | ".cjs" -> [ ".cts"; ".cjs" ]
+       | (".ts" | ".tsx" | ".mts" | ".cts") as ext -> [ ext ]
+       | ".js" -> source_exts
+       | ".jsx" -> [ ".tsx"; ".ts"; ".jsx"; ".js" ]
+       | ".mjs" -> [ ".mts"; ".mjs" ]
+       | ".cjs" -> [ ".cts"; ".cjs" ]
        | _ -> [])
   in
   extensioned

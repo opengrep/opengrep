@@ -324,6 +324,36 @@ let specifier_tests : Testo.t list =
              (typescript_module_of_specifier
                 [ Fpath.v "/project/src/util.ts" ]
                 "/project/src/util")));
+    Testo.create
+      "typescript: a single-segment absolute specifier does not resolve \
+       relative to the importer"
+      (fun () ->
+        Alcotest.(check bool)
+          "/foo does not resolve to /project/src/foo.ts" false
+          (Option.is_some
+             (typescript_module_of_specifier
+                [ Fpath.v "/project/src/foo.ts" ]
+                "/foo"));
+        Alcotest.(check bool)
+          "/foo resolves to /foo.ts" true
+          (Option.is_some
+             (typescript_module_of_specifier [ Fpath.v "/foo.ts" ] "/foo")));
+    Testo.create
+      "typescript: an explicit .ts or .mts specifier refers to no .js or .mjs \
+       file"
+      (fun () ->
+        Alcotest.(check bool)
+          "./foo.ts resolves to foo.js" false
+          (Option.is_some
+             (typescript_module_of_specifier
+                [ Fpath.v "/project/src/foo.js" ]
+                "./foo.ts"));
+        Alcotest.(check bool)
+          "./foo.mts resolves to foo.mjs" false
+          (Option.is_some
+             (typescript_module_of_specifier
+                [ Fpath.v "/project/src/foo.mjs" ]
+                "./foo.mts")));
     Testo.create "typescript: paths wildcard with prefix and suffix resolves"
       (fun () ->
         Alcotest.(check bool)
@@ -358,6 +388,28 @@ let specifier_tests : Testo.t list =
              (lua_module_of_specifier
                 [ Fpath.v "/project/b.lua" ]
                 "a:b")));
+    Testo.create
+      "lua: relative ./ and ../ specifiers resolve from the importer directory"
+      (fun () ->
+        let resolve (files : Fpath.t list) (specifier : string) : bool =
+          Option.is_some
+            (module_of_specifier_for ~cfg:PI.Index_lang_rules.lua
+               ~paths:[ ("*", [ "/project/*" ]) ]
+               ~current_file:(Fpath.v "/project/sub/main.lua")
+               files specifier)
+        in
+        Alcotest.(check bool)
+          "./foo resolves to /project/sub/foo.lua" true
+          (resolve [ Fpath.v "/project/sub/foo.lua" ] "./foo");
+        Alcotest.(check bool)
+          "./foo does not resolve to /foo.lua" false
+          (resolve [ Fpath.v "/foo.lua" ] "./foo");
+        Alcotest.(check bool)
+          "../foo resolves to /project/foo.lua" true
+          (resolve [ Fpath.v "/project/foo.lua" ] "../foo");
+        Alcotest.(check bool)
+          "../foo does not resolve to /foo.lua" false
+          (resolve [ Fpath.v "/foo.lua" ] "../foo"));
     Testo.create "dart: dart: SDK scheme refers to no project file"
       (fun () ->
         Alcotest.(check bool)

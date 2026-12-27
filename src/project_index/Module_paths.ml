@@ -69,8 +69,13 @@ let host_segments ~(separators : char list) (specifier : string)
 
 let path_of_specifier ~(separators : char list) ~(dir : Fpath.t)
     (specifier : string) : Fpath.t option =
+  (* File paths never use '.' as a directory separator: '.' and '..' are
+     relative directory components. *)
+  let path_separators =
+    List.filter (fun (c : char) -> not (Char.equal c '.')) separators
+  in
   let base =
-    match Import_string.segments ~separators specifier with
+    match Import_string.segments ~separators:path_separators specifier with
     | "" :: _ :: _ ->
       let volume, _ = Fpath.split_volume dir in
       Fpath.v (volume ^ Fpath.dir_sep)
@@ -79,7 +84,7 @@ let path_of_specifier ~(separators : char list) ~(dir : Fpath.t)
   Option.map
     (fun (segments : string list) ->
       Fpath.normalize (List.fold_left Fpath.add_seg base segments))
-    (host_segments ~separators specifier)
+    (host_segments ~separators:path_separators specifier)
 
 let path_of_substituted_target ~(separators : char list)
     (target : path_pattern) (capture : string) : Fpath.t option =
