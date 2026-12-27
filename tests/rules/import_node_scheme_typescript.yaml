@@ -1,0 +1,7 @@
+rules:
+- id: import-node-scheme
+  languages: [typescript]
+  severity: INFO
+  message: >-
+    An import from node:child_process refers to the module child_process.
+  pattern: child_process.exec(...)

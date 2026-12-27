@@ -3,6 +3,7 @@ type t
 val empty : t
 
 val build :
+  separators:char list ->
   file_infos:Types.file_info list ->
   file_funcs_index:(string, Func_info.t list) Hashtbl.t ->
   t

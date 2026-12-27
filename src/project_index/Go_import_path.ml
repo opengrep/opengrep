@@ -8,7 +8,8 @@ let clean (segments : string list) : string list =
 
 let of_segments (segments : string list) : t = clean segments
 
-let of_string (path : string) : t = clean (String.split_on_char '/' path)
+let of_string (path : string) : t =
+  Import_string.path_segments ~separators:Import_string.slash path
 
 (* "/" here is the Go import-path separator (always forward slash,
    OS-independent), not an OS file-path separator; deliberately kept as

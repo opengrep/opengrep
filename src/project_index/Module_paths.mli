@@ -4,10 +4,15 @@ type specifier_resolution =
 
 and module_files
 
+(* The path that a specifier refers to, under [dir] or, after a leading
+   separator, under the root; [None] when one of its segments is not a file
+   name on this host. *)
+val path_of_specifier :
+  separators:char list -> dir:Fpath.t -> string -> Fpath.t option
+
 val module_of_specifier :
   module_files ->
-  uri:bool ->
-  relative_first:bool ->
+  kind:(string -> Index_lang_rules.specifier_kind) ->
   current_file:Fpath.t ->
   string ->
   Names.Module_qn.t option

@@ -43,16 +43,14 @@ let ends_with_segments ~(suffix : string list) (segments : string list) : bool =
   && List.equal String.equal
        (List.filteri (fun (index : int) _ -> index >= extra) segments) suffix
 
-let unique_suffix_match
+let unique_suffix_match ~(separators : char list)
     ~(by_basename : (string list * string) list Common.SMap.t)
     (specifier : string) : string option =
-  match Fpath.of_string specifier with
-  | Error _ -> None
-  | Ok (path : Fpath.t) -> (
-    let suffix = Fpath.segs (Fpath.normalize path) in
-    match List.rev suffix with
-    | [] -> None
-    | (basename : string) :: _ -> (
+  let suffix = Import_string.normalised_segments ~separators specifier in
+  match List.rev suffix with
+  | [] -> None
+  | (basename : string) :: _
+    when not (List.exists (String.equal "..") suffix) -> (
       match
         List.filter
           (fun ((segments : string list), _) ->
@@ -60,23 +58,28 @@ let unique_suffix_match
           (Option.value (Common.SMap.find_opt basename by_basename) ~default:[])
       with
       | [ (_, (file_key : string)) ] -> Some file_key
-      | _ -> None))
+      | _ -> None)
+  | _ -> None
 
-let direct_includes ~(by_path : string Common.SMap.t)
+let direct_includes ~(separators : char list)
+    ~(by_path : string Common.SMap.t)
     ~(by_basename : (string list * string) list Common.SMap.t)
     (fi : file_info) : string list =
   let own_key = Fpath.to_string fi.fi_file in
   let resolved (specifier : string) : string option =
     match include_form_of specifier with
-    | Angle_include (inner : string) -> unique_suffix_match ~by_basename inner
+    | Angle_include (inner : string) ->
+      unique_suffix_match ~separators ~by_basename inner
     | Quoted_include (relative : string) -> (
-      match Fpath.of_string relative with
-      | Error _ -> None
-      | Ok (path : Fpath.t) -> (
-        let joined = Fpath.append (Fpath.parent fi.fi_file) path in
+      match
+        Module_paths.path_of_specifier ~separators
+          ~dir:(Fpath.parent fi.fi_file) relative
+      with
+      | None -> None
+      | Some (joined : Fpath.t) -> (
         match Common.SMap.find_opt (normalised_key joined) by_path with
         | Some _ as found -> found
-        | None -> unique_suffix_match ~by_basename relative))
+        | None -> unique_suffix_match ~separators ~by_basename relative))
   in
   List.sort_uniq String.compare
     (List.filter
@@ -189,7 +192,7 @@ let visible_in_file (include_map : t) ~(closure : unit Common.SMap.t)
       merge_by_name bound (declared_in reached))
     closure (declared_in file)
 
-let build ~(file_infos : file_info list)
+let build ~(separators : char list) ~(file_infos : file_info list)
     ~(file_funcs_index : (string, Func_info.t list) Hashtbl.t) : t =
   let file_keys = List.map (fun (fi : file_info) -> Fpath.to_string fi.fi_file)
       file_infos
@@ -221,7 +224,7 @@ let build ~(file_infos : file_info list)
     List.fold_left
       (fun (direct : string list Common.SMap.t) (fi : file_info) ->
         Common.SMap.add (Fpath.to_string fi.fi_file)
-          (direct_includes ~by_path ~by_basename fi) direct)
+          (direct_includes ~separators ~by_path ~by_basename fi) direct)
       Common.SMap.empty file_infos
   in
   let exports =

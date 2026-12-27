@@ -68,6 +68,19 @@ type binding_kind =
   | Own_definition
   | Package_member
 
+type specifier_kind =
+  (* A file relative to the importing file. *)
+  | Relative_specifier
+  (* A module found through the module paths of the project. *)
+  | Bare_specifier
+  (* Never a file of the project: a module of the runtime (Node [node:fs]) or
+     a URL. *)
+  | External_specifier
+  (* A file relative to the importing file when there is one, otherwise a
+     module found through the module paths (Circom [include], Bash
+     [source]). *)
+  | Relative_then_bare_specifier
+
 type t = {
   is_init_file : Fpath.t -> bool;
   is_stub_file : Fpath.t -> bool;
@@ -77,9 +90,10 @@ type t = {
   normalize_import_specifier : string -> string;
   specifiers_name_files : bool;
   specifiers_are_uris : bool;
-  (* A specifier without a leading dot refers to a file relative to the
-     importing file before one on the library paths (Circom [include]). *)
-  bare_specifiers_relative_first : bool;
+  specifier_kind : string -> specifier_kind;
+  (* The characters that separate the segments of a specifier, on every host
+     (C [#include "dir\file.h"]). *)
+  specifier_separators : char list;
   (* The specifiers of the files that an expression statement runs in the
      current scope (Bash [source f], [. f]); each binds every top-level name
      of its file. *)
@@ -257,9 +271,7 @@ let extract_clojure_ns_decl (ast : G.program) : string option =
 
 let strip_c_header_ext (fname : string) : string =
   let exts = [".hpp"; ".hxx"; ".hh"; ".h"] in
-  match List.find_opt (fun ext -> Filename.check_suffix fname ext) exts with
-  | Some ext -> Filename.chop_suffix fname ext
-  | None -> fname
+  Import_string.without_extension ~extensions:exts fname
 
 let python_is_init_file (file : Fpath.t) : bool =
   Filename.basename (Fpath.to_string file) = "__init__.py"
@@ -356,6 +368,27 @@ let python_wrapper_dunders (wrapper : wrapper) : string list =
   let dunders = ["__init__"; "__replace__"] in
   if wrapper.w_frozen_default then dunders @ ["__hash__"] else dunders
 
+let leading_dot_specifier_kind (specifier : string) : specifier_kind =
+  if String.starts_with ~prefix:"." specifier then Relative_specifier
+  else Bare_specifier
+
+(* A specifier without a leading dot refers to a file relative to the
+   importing file before one on the library paths (Circom [include]). *)
+let relative_first_specifier_kind (specifier : string) : specifier_kind =
+  if String.starts_with ~prefix:"." specifier then Relative_specifier
+  else Relative_then_bare_specifier
+
+(* A URI without a scheme is relative to the importing file; [package:]
+   resolves through the package map, and any other scheme such as [dart:]
+   refers to no project file (Dart). *)
+let uri_specifier_kind (specifier : string) : specifier_kind =
+  if String.starts_with ~prefix:"." specifier then Relative_specifier
+  else
+    match Import_string.scheme_and_reference specifier with
+    | Some ("package", _) -> Bare_specifier
+    | Some (_, _) -> External_specifier
+    | None -> Relative_specifier
+
 let default : t = {
   is_init_file = (fun _ -> false);
   is_stub_file = (fun _ -> false);
@@ -365,7 +398,8 @@ let default : t = {
   normalize_import_specifier = (fun s -> s);
   specifiers_name_files = false;
   specifiers_are_uris = false;
-  bare_specifiers_relative_first = false;
+  specifier_kind = leading_dot_specifier_kind;
+  specifier_separators = Import_string.slash;
   file_imports_of_expr = (fun (_ : G.expr) -> []);
   library_parts_of_ast = (fun _ -> []);
   specifier_candidates = (fun (base : Fpath.t) -> [ Fpath.to_string base ]);
@@ -654,8 +688,7 @@ let typescript_class_constructor_synth_fields
 
 (* The extensions a specifier leaves out: the source extensions
    [candidates_of_base] probes. *)
-let source_exts : string list =
-  [ ".ts"; ".tsx"; ".mts"; ".cts"; ".js"; ".jsx"; ".mjs"; ".cjs" ]
+let source_exts : string list = [ ".ts"; ".tsx"; ".js"; ".jsx" ]
 
 let candidates_of_base (base_path : Fpath.t) : string list =
   let base = Fpath.to_string base_path in
@@ -664,19 +697,17 @@ let candidates_of_base (base_path : Fpath.t) : string list =
   in
   (* Extensioned specifiers: mandatory under NodeNext resolution, where
      './utils.js' refers to utils.ts on disk (and plain CJS requires
-     name the real file).  Try the literal path and the source-extension
-     swaps first; appending to an already-extensioned base can only
-     produce names like [utils.js.ts], which never exist. *)
+     refer to the real file). *)
   let extensioned =
     let chop = Fpath.to_string (Fpath.rem_ext base_path) in
-    match Fpath.get_ext base_path with
-    | ".js" -> [ base; chop ^ ".ts"; chop ^ ".tsx" ]
-    | ".jsx" -> [ base; chop ^ ".tsx" ]
-    | ".mjs" -> [ base; chop ^ ".mts"; chop ^ ".ts" ]
-    | ".cjs" -> [ base; chop ^ ".cts"; chop ^ ".ts" ]
-    | ".ts" | ".tsx" | ".mts" | ".cts" -> [ base ]
-    | "" -> []
-    | _ -> [ base ]
+    List.map
+      (fun (ext : string) -> chop ^ ext)
+      (match Fpath.get_ext base_path with
+       | ".ts" | ".js" -> source_exts
+       | ".tsx" | ".jsx" -> [ ".tsx"; ".ts"; ".jsx"; ".js" ]
+       | ".mts" | ".mjs" -> [ ".mts"; ".mjs" ]
+       | ".cts" | ".cjs" -> [ ".cts"; ".cjs" ]
+       | _ -> [])
   in
   extensioned
   @ List.map (fun (ext : string) -> base ^ ext) source_exts
@@ -686,6 +717,15 @@ let typescript : t = { default with
   walks_inheritance = true;
   include_anonymous_funcs = false;
   specifiers_name_files = true;
+  specifier_kind =
+    (fun (specifier : string) ->
+      match Js_import_specifier.of_string specifier with
+      | Js_import_specifier.Builtin { explicit_scheme = true; _ }
+      | Js_import_specifier.Url _ ->
+          External_specifier
+      | Js_import_specifier.Relative _ -> Relative_specifier
+      | Js_import_specifier.Builtin { explicit_scheme = false; _ }
+      | Js_import_specifier.Package _ -> Bare_specifier);
   specifier_candidates = candidates_of_base;
   discover_project =
     (fun ~(project_root : Fpath.t) ->
@@ -807,10 +847,15 @@ let kotlin : t = package_scoped
 let csharp : t = { package_scoped with
   namespaces_nest = true;
 }
+(* The compilers of Windows separate the segments of an include with '\' as
+   well as '/'; an include separates at both on every host. *)
+let c_include_separators : char list = '\\' :: Import_string.slash
+
 let cpp : t = { package_scoped with
   unqualified_scope = `Per_translation_unit;
   module_path_from_ast = namespace_decl_or_global;
   normalize_import_specifier = strip_c_header_ext;
+  specifier_separators = c_include_separators;
   parent_resolution = Parent_by_lexical_scope;
 }
 
@@ -819,6 +864,7 @@ let c : t = { default with
   package_directive_is_namespace = true;
   module_path_from_ast = namespace_decl_or_global;
   normalize_import_specifier = strip_c_header_ext;
+  specifier_separators = c_include_separators;
 }
 
 let clojure : t = { default with
@@ -845,17 +891,9 @@ let swift : t = { default with
 let lua_global_definition (ent : G.entity option) : bool =
   Option.is_some ent && not (Receiver.is_static ent)
 
-let lua_specifier_as_path (specifier : string) : string =
-  String.concat "/" (String.split_on_char '.' specifier)
-
 let lua_specifier_candidates (base_path : Fpath.t) : string list =
-  let base =
-    Fpath.append (Fpath.parent base_path)
-      (Fpath.v (lua_specifier_as_path (Fpath.basename base_path)))
-    |> Fpath.normalize |> Fpath.rem_empty_seg
-  in
-  [ Fpath.to_string base ^ ".lua";
-    Fpath.append base (Fpath.v "init.lua") |> Fpath.to_string ]
+  [ Fpath.to_string base_path ^ ".lua";
+    Fpath.add_seg base_path "init.lua" |> Fpath.to_string ]
 
 let lua : t = { default with
   unqualified_scope = `Per_project;
@@ -864,6 +902,7 @@ let lua : t = { default with
   module_is_returned_value = true;
   walks_inheritance = true;
   specifiers_name_files = true;
+  specifier_separators = '.' :: Import_string.slash;
   specifier_candidates = lua_specifier_candidates;
   rewrite_module_path = rewrite_init_module_path ~init_basename:"init";
   discover_project =
@@ -982,14 +1021,14 @@ let rec shell_source_imports (e : G.expr) : (string * Tok.t) list =
 
 let bash : t = { default with
   specifiers_name_files = true;
-  bare_specifiers_relative_first = true;
+  specifier_kind = relative_first_specifier_kind;
   file_imports_of_expr = shell_source_imports;
 }
 
 (* [include "path";] binds every template and function of the file. *)
 let circom : t = { default with
   specifiers_name_files = true;
-  bare_specifiers_relative_first = true;
+  specifier_kind = relative_first_specifier_kind;
 }
 
 let solidity : t = { default with
@@ -1043,6 +1082,7 @@ let dart : t = { default with
   superclass_position = Superclass_after_mixins;
   specifiers_name_files = true;
   specifiers_are_uris = true;
+  specifier_kind = uri_specifier_kind;
   discover_project = dart_discover;
 }
 

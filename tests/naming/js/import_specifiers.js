@@ -1,0 +1,55 @@
+import { f as relativePath } from './lib/util'
+import { f as relativeSourceExtension } from './lib/util.mjs'
+import { f as relativeOtherExtension } from './foo.service'
+import { f as normalisedParent } from './a/../b'
+import { f as parentPath } from '../x/y'
+import { f as extensionOnly } from './.ts'
+import { f as unicodePath } from './λ/α.js'
+import { f as unicodeNonScheme } from 'δ:foo'
+import { f as dottedPackage } from 'lodash.merge'
+import { f as packageWithSourceExtension } from 'highlight.js'
+import { f as packageSubpathFile } from 'pkg/dist/util.js'
+import { f as scopedPackageSubpath } from '@scope/pkg/sub'
+import { f as builtinSubpath } from 'node:fs/promises'
+import { f as emptyBuiltin } from 'node:'
+import { f as npmPackage } from 'npm:lodash@4/fp'
+import { f as scopedNpmPackage } from 'npm:@s/p@1'
+import { f as httpsUrl } from 'https://esm.sh/child_process'
+import { f as jsrUrl } from 'jsr:@std/path'
+import { f as otherScheme } from 'zzz:child_process'
+import { f as percentEncodedScheme } from 'n%6fde:fs'
+export { f as reexported } from './r'
+export * as reexportedNamespace from './r'
+import defaultBuiltin from 'node:fs'
+import defaultBareBuiltin from 'child_process'
+import defaultNodeOnlyTest from 'node:test'
+import defaultBareTest from 'test'
+import defaultPackage from 'pkg'
+
+relativePath()
+relativeSourceExtension()
+relativeOtherExtension()
+normalisedParent()
+parentPath()
+extensionOnly()
+unicodePath()
+unicodeNonScheme()
+dottedPackage()
+packageWithSourceExtension()
+packageSubpathFile()
+scopedPackageSubpath()
+builtinSubpath()
+emptyBuiltin()
+npmPackage()
+scopedNpmPackage()
+httpsUrl()
+jsrUrl()
+otherScheme()
+percentEncodedScheme()
+reexported()
+reexportedNamespace()
+defaultBuiltin()
+defaultBareBuiltin()
+defaultNodeOnlyTest()
+defaultBareTest()
+defaultPackage()

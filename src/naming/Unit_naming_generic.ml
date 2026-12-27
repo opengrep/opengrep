@@ -169,9 +169,72 @@ let check_single_binding ast name =
                (spf "all uses of '%s' share one binding" name)
                first sid)
 
+(* The canonical names of the imports that the uses of [name] resolve to. *)
+let imported_canonical_names (ast : AST_generic.program) (name : string) :
+    AST_generic.canonical_name list =
+  resolutions_of_name ast name
+  |> List.filter_map (function
+       | Some
+           ( ( AST_generic.ImportedEntity canonical
+             | AST_generic.ImportedModule canonical ),
+             _ ) ->
+           Some canonical
+       | Some _
+       | None ->
+           None)
+
+(* The local identifiers that the imports of tests/naming/js/import_specifiers.js
+   bind, each with the canonical names that its uses resolve to. *)
+let javascript_imports : (string * string list list) list =
+  [
+    ("relativePath", [ [ "lib"; "util"; "f" ] ]);
+    ("relativeSourceExtension", [ [ "lib"; "util"; "f" ] ]);
+    ("relativeOtherExtension", [ [ "foo"; "service"; "f" ] ]);
+    ("normalisedParent", [ [ "b"; "f" ] ]);
+    ("parentPath", [ [ ".."; "x"; "y"; "f" ] ]);
+    ("extensionOnly", [ [ "ts"; "f" ] ]);
+    ("unicodePath", [ [ "λ"; "α"; "f" ] ]);
+    ("unicodeNonScheme", [ [ "δ:foo"; "f" ] ]);
+    ("dottedPackage", [ [ "lodash"; "merge"; "f" ] ]);
+    ("packageWithSourceExtension", [ [ "highlight"; "js"; "f" ] ]);
+    ("packageSubpathFile", [ [ "pkg"; "dist"; "util"; "f" ] ]);
+    ("scopedPackageSubpath", [ [ "@scope"; "pkg"; "sub"; "f" ] ]);
+    ("builtinSubpath", [ [ "fs"; "promises"; "f" ] ]);
+    ("emptyBuiltin", [ [ "node:"; "f" ] ]);
+    ("npmPackage", [ [ "lodash"; "fp"; "f" ] ]);
+    ("scopedNpmPackage", [ [ "@s"; "p"; "f" ] ]);
+    ("httpsUrl", [ [ "https://esm.sh/child_process"; "f" ] ]);
+    ("jsrUrl", [ [ "jsr:@std/path"; "f" ] ]);
+    ("otherScheme", [ [ "zzz:child_process"; "f" ] ]);
+    ("percentEncodedScheme", [ [ "n%6fde:fs"; "f" ] ]);
+    ("defaultBuiltin", [ [ "fs" ] ]);
+    ("defaultBareBuiltin", [ [ "child_process" ] ]);
+    ("defaultNodeOnlyTest", [ [ "test" ] ]);
+    ("defaultBareTest", [ [ "test"; "default" ] ]);
+    ("defaultPackage", [ [ "pkg"; "default" ] ]);
+    ("reexported", []);
+    ("reexportedNamespace", []);
+  ]
+
+let javascript_import_tests parse_program : Testo.t list =
+  javascript_imports
+  |> List.map (fun ((local : string), (expected : string list list)) ->
+         t (spf "javascript import binding '%s' qualifies by its module" local)
+           (fun () ->
+             let file =
+               Fpath.v
+                 (Filename.concat tests_path "naming/js/import_specifiers.js")
+             in
+             let ast = parse_program file in
+             Naming_AST.resolve Lang.Js ast;
+             Alcotest.(check (list (list string)))
+               (spf "the canonical names of '%s'" local)
+               expected
+               (imported_canonical_names ast local)))
+
 let tests parse_program =
   Testo.categorize "naming generic"
-    [
+    ([
       t "switch value labels preserve the constant binding" (fun () ->
           [
             ("c", "c");
@@ -1149,4 +1212,30 @@ let tests parse_program =
                 "expected two definitions and a resolved parent Shape, found %d \
                  and %d"
                 (List.length definitions) (List.length parents));
+      t "go import of a major version directory qualifies by the version"
+        (fun () ->
+          let file =
+            Fpath.v
+              (Filename.concat tests_path "naming/go/import_major_version.go")
+          in
+          let ast = parse_program file in
+          Naming_AST.resolve Lang.Go ast;
+          Alcotest.(check (list (list string)))
+            "the canonical name of 'x'" [ [ "v2" ] ]
+            (imported_canonical_names ast "x"));
+      t "solidity aliased import strips .sol without applying go conventions"
+        (fun () ->
+          let file =
+            Fpath.v
+              (Filename.concat tests_path "naming/solidity/import_alias.sol")
+          in
+          let ast = parse_program file in
+          Naming_AST.resolve Lang.Solidity ast;
+          Alcotest.(check (list (list string)))
+            "the canonical name of 'V'" [ [ "v2" ] ]
+            (imported_canonical_names ast "V");
+          Alcotest.(check (list (list string)))
+            "the canonical name of 'F'" [ [ "foo-go" ] ]
+            (imported_canonical_names ast "F"));
     ]
+    @ javascript_import_tests parse_program)
