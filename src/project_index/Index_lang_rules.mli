@@ -75,13 +75,21 @@ type specifier_kind =
   | Relative_specifier
   (* A module found through the module paths of the project. *)
   | Bare_specifier
-  (* Never a file of the project: a module of the runtime (Node [node:fs]) or
-     a URL. *)
+  (* Never a file of the project: a module of the runtime (Node [node:fs],
+     Dart [dart:io]). *)
   | External_specifier
   (* A file relative to the importing file when there is one, otherwise a
      module found through the module paths (Circom [include], Bash
      [source]). *)
   | Relative_then_bare_specifier
+  (* A module found through the module paths first, otherwise a file path
+     (TypeScript [/...] which may match a [tsconfig.json] alias such as
+     ["/@/*"] before the file system root). *)
+  | Bare_then_relative_specifier
+  (* Matches explicit module path entries only, never a catch-all ["*"]
+     entry (TypeScript non-built-in scheme specifiers such as [app:util] or
+     [https://...]). *)
+  | Explicit_bare_specifier
 
 type t = {
   is_init_file : Fpath.t -> bool;

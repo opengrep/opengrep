@@ -25,3 +25,7 @@ val without_extension : extensions:string list -> string -> string
 (* The lowercased URL scheme (RFC 3986, section 3.1) and the raw text after
    its colon, when the string begins with a valid scheme and ":". *)
 val scheme_and_reference : string -> (string * string) option
+
+(* True when the segment is a two-character Windows drive prefix such as
+   "C:". *)
+val is_windows_drive : string -> bool

@@ -9,8 +9,11 @@ import { f as unicodeNonScheme } from 'δ:foo'
 import { f as dottedPackage } from 'lodash.merge'
 import { f as packageWithSourceExtension } from 'highlight.js'
 import { f as packageSubpathFile } from 'pkg/dist/util.js'
+import { f as scopedPackage } from '@actions/core'
 import { f as scopedPackageSubpath } from '@scope/pkg/sub'
+import { f as aliasAtPath } from '@/lib/util'
 import { f as builtinSubpath } from 'node:fs/promises'
+import { f as schemeOnlyBuiltin } from 'node:sqlite'
 import { f as emptyBuiltin } from 'node:'
 import { f as npmPackage } from 'npm:lodash@4/fp'
 import { f as scopedNpmPackage } from 'npm:@s/p@1'
@@ -25,6 +28,9 @@ import defaultBareBuiltin from 'child_process'
 import defaultNodeOnlyTest from 'node:test'
 import defaultBareTest from 'test'
 import defaultPackage from 'pkg'
+const { exec: requireRelativeBuiltin } = require('./child_process')
+const { exec: requireNodeBuiltin } = require('node:child_process')
+const { backup: requireSchemeOnlyBuiltin } = require('node:sqlite')
 
 relativePath()
 relativeSourceExtension()
@@ -37,8 +43,11 @@ unicodeNonScheme()
 dottedPackage()
 packageWithSourceExtension()
 packageSubpathFile()
+scopedPackage()
 scopedPackageSubpath()
+aliasAtPath()
 builtinSubpath()
+schemeOnlyBuiltin()
 emptyBuiltin()
 npmPackage()
 scopedNpmPackage()
@@ -53,3 +62,6 @@ defaultBareBuiltin()
 defaultNodeOnlyTest()
 defaultBareTest()
 defaultPackage()
+requireRelativeBuiltin()
+requireNodeBuiltin()
+requireSchemeOnlyBuiltin()

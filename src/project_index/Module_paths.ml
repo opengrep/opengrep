@@ -56,35 +56,68 @@ let module_of_candidates (files : module_files) (candidates : string list)
     (fun (candidate : string) -> Common.SMap.find_opt candidate files.mf_modules)
     candidates
 
-let ends_with_dir_sep (str : string) : bool =
-  String.ends_with ~suffix:Fpath.dir_sep str
-  || String.ends_with ~suffix:"/" str
+let host_separators : char list =
+  if String.equal Fpath.dir_sep "/" then Import_string.slash
+  else '\\' :: Import_string.slash
 
-(* A segment that is not a file name on this host refers to no file, so the
-   files that a specifier refers to are the same on every host. *)
-let host_segments ~(separators : char list) (specifier : string)
-    : string list option =
-  let segments = Import_string.path_segments ~separators specifier in
-  if List.for_all Fpath.is_seg segments then Some segments else None
+let is_catch_all (pattern : path_pattern) : bool =
+  match pattern with
+  | Pattern_wildcard { before = ""; after = "" } -> true
+  | Pattern_exact _
+  | Pattern_wildcard _ -> false
+
+(* Concatenate two segment lists as if their source strings were joined,
+   merging the last segment of [left] with the first of [right]. *)
+let join_segments (left : string list) (right : string list) : string list =
+  match (List_.init_and_last_opt left, right) with
+  | Some ((init : string list), (last : string)),
+    (first : string) :: (rest : string list) ->
+    init @ ((last ^ first) :: rest)
+  | None, _ -> right
+  | _, [] -> left
+
+(* Split leading "./" and "../" components using non-dot separators so that
+   languages with '.' as a module separator (Lua [require("./lib.util")])
+   preserve the relative prefix while splitting the module path on '.'. *)
+let split_relative_prefix ~(path_separators : char list)
+    ~(separators : char list) (specifier : string) : string list =
+  let rec peel (acc : string list) (parts : string list) : string list =
+    match parts with
+    | (("." | "..") as dot) :: rest -> peel (dot :: acc) rest
+    | [] -> List.rev acc
+    | rest ->
+      List.rev acc
+      @ List.concat_map (Import_string.segments ~separators) rest
+  in
+  peel [] (Import_string.segments ~separators:path_separators specifier)
 
 let path_of_specifier ~(separators : char list) ~(dir : Fpath.t)
     (specifier : string) : Fpath.t option =
-  (* File paths never use '.' as a directory separator: '.' and '..' are
-     relative directory components. *)
   let path_separators =
     List.filter (fun (c : char) -> not (Char.equal c '.')) separators
   in
-  let base =
+  let base, raw_segments =
     match Import_string.segments ~separators:path_separators specifier with
-    | "" :: _ :: _ ->
+    | "" :: _ :: _ as segs ->
       let volume, _ = Fpath.split_volume dir in
-      Fpath.v (volume ^ Fpath.dir_sep)
-    | _ -> dir
+      ( Fpath.v (volume ^ Fpath.dir_sep),
+        List.concat_map (Import_string.segments ~separators) segs )
+    | drive :: (_ :: _ as rest)
+      when (not (String.equal Fpath.dir_sep "/"))
+           && Import_string.is_windows_drive drive ->
+      ( Fpath.v (drive ^ Fpath.dir_sep),
+        List.concat_map (Import_string.segments ~separators) rest )
+    | _ -> (dir, split_relative_prefix ~path_separators ~separators specifier)
   in
-  Option.map
-    (fun (segments : string list) ->
-      Fpath.normalize (List.fold_left Fpath.add_seg base segments))
-    (host_segments ~separators:path_separators specifier)
+  let segments =
+    List.filter
+      (fun (segment : string) ->
+        not (String.equal segment "" || String.equal segment "."))
+      raw_segments
+  in
+  if List.for_all Fpath.is_seg segments then
+    Some (Fpath.normalize (List.fold_left Fpath.add_seg base segments))
+  else None
 
 let path_of_substituted_target ~(separators : char list)
     (target : path_pattern) (capture : string) : Fpath.t option =
@@ -92,50 +125,37 @@ let path_of_substituted_target ~(separators : char list)
   | Pattern_exact (exact : string) ->
     Some (Fpath.v exact |> Fpath.normalize |> Fpath.rem_empty_seg)
   | Pattern_wildcard { before; after } ->
-    let host_seps =
-      if String.equal Fpath.dir_sep "/" then Import_string.slash
-      else '\\' :: Import_string.slash
-    in
-    let capture_segments = Import_string.path_segments ~separators capture in
-    let after_segments = Import_string.segments ~separators:host_seps after in
-    let base, head_prefix =
+    let base, before_rel =
       if String.equal before "" then (Fpath.v ".", "")
-      else if ends_with_dir_sep before then (Fpath.v before, "")
       else
         let p = Fpath.v before in
-        let b = Fpath.basename p in
-        if String.equal b "" then (p, "") else (Fpath.parent p, b)
+        let volume, without_vol = Fpath.split_volume p in
+        if Fpath.is_abs p then
+          let rest = Fpath.to_string without_vol in
+          let stripped =
+            if String.starts_with ~prefix:Fpath.dir_sep rest then
+              String.sub rest (String.length Fpath.dir_sep)
+                (String.length rest - String.length Fpath.dir_sep)
+            else rest
+          in
+          (Fpath.v (volume ^ Fpath.dir_sep), stripped)
+        else (Fpath.v ".", before)
     in
-    let non_trivial (segs : string list) : string list =
-      List.filter
-        (fun (seg : string) ->
-          not (String.equal seg "" || String.equal seg "."))
-        segs
+    let before_segs =
+      Import_string.segments ~separators:host_separators before_rel
     in
-    let combined =
-      match (capture_segments, after_segments) with
-      | [], [] ->
-        if String.equal head_prefix "" then [] else [ head_prefix ]
-      | [], (after_head : string) :: (after_tail : string list) ->
-        let merged = head_prefix ^ after_head in
-        (if String.equal merged "" then [] else [ merged ])
-        @ non_trivial after_tail
-      | (first : string) :: (rest : string list), [] ->
-        (head_prefix ^ first) :: rest
-      | (first : string) :: (rest : string list),
-        (after_head : string) :: (after_tail : string list) ->
-        let with_head = (head_prefix ^ first) :: rest in
-        let with_after_head =
-          match List_.init_and_last_opt with_head with
-          | None -> []
-          | Some ((init : string list), (last : string)) ->
-            init @ [ last ^ after_head ]
-        in
-        with_after_head @ non_trivial after_tail
+    let capture_segs = Import_string.segments ~separators capture in
+    let after_segs =
+      Import_string.segments ~separators:host_separators after
     in
-    if List.for_all Fpath.is_seg combined then
+    let segments =
+      join_segments (join_segments before_segs capture_segs) after_segs
+      |> List.filter (fun (seg : string) ->
+             not (String.equal seg "" || String.equal seg "."))
+    in
+    if List.for_all Fpath.is_seg segments then
       Some
-        (List.fold_left Fpath.add_seg base combined
+        (List.fold_left Fpath.add_seg base segments
          |> Fpath.normalize |> Fpath.rem_empty_seg)
     else None
 
@@ -148,21 +168,23 @@ let module_of_relative (files : module_files) ~(current_file : Fpath.t)
       module_of_candidates files
         (files.mf_candidates (Fpath.rem_empty_seg path)))
 
-let module_of_bare (files : module_files) (specifier : string)
-    : Names.Module_qn.t option =
+let module_of_bare ~(allow_catch_all : bool) (files : module_files)
+    (specifier : string) : Names.Module_qn.t option =
   List.find_map
     (fun (entry : path_entry) ->
-      match matched entry.pe_pattern specifier with
-      | None -> None
-      | Some (capture : string) ->
-        List.find_map
-          (fun (target : path_pattern) ->
-            Option.bind
-              (path_of_substituted_target ~separators:files.mf_separators
-                 target capture)
-              (fun (path : Fpath.t) ->
-                module_of_candidates files (files.mf_candidates path)))
-          entry.pe_targets)
+      if (not allow_catch_all) && is_catch_all entry.pe_pattern then None
+      else
+        match matched entry.pe_pattern specifier with
+        | None -> None
+        | Some (capture : string) ->
+          List.find_map
+            (fun (target : path_pattern) ->
+              Option.bind
+                (path_of_substituted_target ~separators:files.mf_separators
+                   target capture)
+                (fun (path : Fpath.t) ->
+                  module_of_candidates files (files.mf_candidates path)))
+            entry.pe_targets)
     files.mf_paths
 
 let module_of_specifier (files : module_files)
@@ -175,11 +197,18 @@ let module_of_specifier (files : module_files)
     | Index_lang_rules.External_specifier -> None
     | Index_lang_rules.Relative_specifier ->
       module_of_relative files ~current_file specifier
-    | Index_lang_rules.Bare_specifier -> module_of_bare files specifier
+    | Index_lang_rules.Bare_specifier ->
+      module_of_bare ~allow_catch_all:true files specifier
+    | Index_lang_rules.Explicit_bare_specifier ->
+      module_of_bare ~allow_catch_all:false files specifier
     | Index_lang_rules.Relative_then_bare_specifier -> (
       match module_of_relative files ~current_file specifier with
       | Some _ as found -> found
-      | None -> module_of_bare files specifier)
+      | None -> module_of_bare ~allow_catch_all:true files specifier)
+    | Index_lang_rules.Bare_then_relative_specifier -> (
+      match module_of_bare ~allow_catch_all:false files specifier with
+      | Some _ as found -> found
+      | None -> module_of_relative files ~current_file specifier)
 
 let module_qn_of_file ~(cfg : Index_lang_rules.t)
     ~(go_modules : Go_modules.t) ~(rust_crates : Rust_crates.t)

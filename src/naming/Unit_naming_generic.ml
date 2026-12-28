@@ -187,33 +187,42 @@ let imported_canonical_names (ast : AST_generic.program) (name : string) :
    bind, each with the canonical names that its uses resolve to. *)
 let javascript_imports : (string * string list list) list =
   [
-    ("relativePath", [ [ "lib"; "util"; "f" ] ]);
-    ("relativeSourceExtension", [ [ "lib"; "util"; "f" ] ]);
+    ("relativePath", [ [ "util"; "f" ] ]);
+    ("relativeSourceExtension", [ [ "util"; "f" ] ]);
     ("relativeOtherExtension", [ [ "foo"; "service"; "f" ] ]);
     ("normalisedParent", [ [ "b"; "f" ] ]);
-    ("parentPath", [ [ ".."; "x"; "y"; "f" ] ]);
+    ("parentPath", [ [ "y"; "f" ] ]);
     ("extensionOnly", [ [ "ts"; "f" ] ]);
-    ("unicodePath", [ [ "λ"; "α"; "f" ] ]);
+    ("unicodePath", [ [ "α"; "f" ] ]);
     ("unicodeNonScheme", [ [ "δ:foo"; "f" ] ]);
     ("dottedPackage", [ [ "lodash"; "merge"; "f" ] ]);
     ("packageWithSourceExtension", [ [ "highlight"; "js"; "f" ] ]);
-    ("packageSubpathFile", [ [ "pkg"; "dist"; "util"; "f" ] ]);
-    ("scopedPackageSubpath", [ [ "@scope"; "pkg"; "sub"; "f" ] ]);
-    ("builtinSubpath", [ [ "fs"; "promises"; "f" ] ]);
+    ("packageSubpathFile", [ [ "util"; "f" ] ]);
+    ("scopedPackage", [ [ "core"; "f" ] ]);
+    ("scopedPackageSubpath", [ [ "sub"; "f" ] ]);
+    ("aliasAtPath", [ [ "util"; "f" ] ]);
+    ("builtinSubpath", [ [ "promises"; "f" ] ]);
+    ("schemeOnlyBuiltin", [ [ "node:sqlite"; "f" ] ]);
     ("emptyBuiltin", [ [ "node:"; "f" ] ]);
-    ("npmPackage", [ [ "lodash"; "fp"; "f" ] ]);
-    ("scopedNpmPackage", [ [ "@s"; "p"; "f" ] ]);
+    ("npmPackage", [ [ "fp"; "f" ] ]);
+    ("scopedNpmPackage", [ [ "p"; "f" ] ]);
     ("httpsUrl", [ [ "https://esm.sh/child_process"; "f" ] ]);
     ("jsrUrl", [ [ "jsr:@std/path"; "f" ] ]);
     ("otherScheme", [ [ "zzz:child_process"; "f" ] ]);
     ("percentEncodedScheme", [ [ "n%6fde:fs"; "f" ] ]);
     ("defaultBuiltin", [ [ "fs" ] ]);
     ("defaultBareBuiltin", [ [ "child_process" ] ]);
-    ("defaultNodeOnlyTest", [ [ "test" ] ]);
+    ("defaultNodeOnlyTest", [ [ "node:test" ] ]);
     ("defaultBareTest", [ [ "test"; "default" ] ]);
     ("defaultPackage", [ [ "pkg"; "default" ] ]);
     ("reexported", []);
     ("reexportedNamespace", []);
+    ( "requireRelativeBuiltin",
+      [ [ "./child_process"; "exec" ]; [ "./child_process"; "exec" ] ] );
+    ( "requireNodeBuiltin",
+      [ [ "child_process"; "exec" ]; [ "child_process"; "exec" ] ] );
+    ( "requireSchemeOnlyBuiltin",
+      [ [ "node:sqlite"; "backup" ]; [ "node:sqlite"; "backup" ] ] );
   ]
 
 let javascript_import_tests parse_program : Testo.t list =

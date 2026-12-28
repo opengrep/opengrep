@@ -9,6 +9,7 @@ const { exec: execDestructured } = require('node:child_process')
 import { exec as execOtherScheme } from 'zzz:child_process'
 import { exec as execOtherModule } from 'node:fs'
 const cpRelative = require('./vendor/child_process')
+const { exec: execLocal } = require('./child_process')
 const { exec: execSubpath } = require('somepkg/child_process')
 
 // ruleid: import-node-scheme
@@ -33,5 +34,7 @@ execOtherScheme('ls')
 execOtherModule('ls')
 // ok: import-node-scheme
 cpRelative.exec('ls')
+// ok: import-node-scheme
+execLocal('ls')
 // ok: import-node-scheme
 execSubpath('ls')

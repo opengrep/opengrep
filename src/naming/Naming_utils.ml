@@ -68,3 +68,9 @@ let module_of_import_string (lang : Lang.t)
     | _ -> [ Import_string.last_segment ~separators:Import_string.slash str ]
   in
   List.map (fun (identifier : string) -> (identifier, tok)) module_
+
+let module_of_require_string ((str, tok) : string AST_generic.wrap) :
+    AST_generic.ident list =
+  List.map
+    (fun (identifier : string) -> (identifier, tok))
+    (Js_import_specifier.require_module_name str)

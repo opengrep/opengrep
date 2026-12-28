@@ -56,3 +56,8 @@ let scheme_and_reference (str : string) : (string * string) option =
   | Some _
   | None ->
       None
+
+let is_windows_drive (segment : string) : bool =
+  Int.equal (String.length segment) 2
+  && Char.Ascii.is_letter segment.[0]
+  && Char.equal segment.[1] ':'

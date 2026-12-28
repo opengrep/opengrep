@@ -1,9 +1,7 @@
 import { run } from "./sinks.mjs";
-import { other } from "lib/other.mjs";
-import { unresolved } from "lib/unresolved";
+import { other } from "lib/other";
 const cjs = require("./lib.cjs");
 
 run(source());
 other(source());
-unresolved(source());
 cjs.fromRequire(source());

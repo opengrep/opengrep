@@ -1,5 +1,9 @@
 type t =
-  | Builtin of { explicit_scheme : bool; path : string }
+  | Builtin of {
+      explicit_scheme : bool;
+      unprefixed_alias : bool;
+      path : string;
+    }
   | Relative of string
   | Package of string
   | Url of string
@@ -114,12 +118,22 @@ let of_string (str : string) : t =
     match Import_string.scheme_and_reference str with
     | Some (_, "") -> Url str
     | Some ("node", after_scheme) ->
-        Builtin { explicit_scheme = true; path = after_scheme }
+        Builtin
+          {
+            explicit_scheme = true;
+            unprefixed_alias = Common.SSet.mem after_scheme builtin_modules;
+            path = after_scheme;
+          }
     | Some ("npm", after_scheme) -> Package (without_npm_version after_scheme)
     | Some (_, _) -> Url str
     | None ->
         if Common.SSet.mem str builtin_modules then
-          Builtin { explicit_scheme = false; path = str }
+          Builtin
+            {
+              explicit_scheme = false;
+              unprefixed_alias = true;
+              path = str;
+            }
         else Package str
 
 let without_source_extension (file : string) : string =
@@ -128,21 +142,18 @@ let without_source_extension (file : string) : string =
     file
 
 (* The last segment of a path that refers to a file loses its source
-   extension. *)
-let path_identifiers ~(is_file : bool) (segments : string list) :
+   extension and is split at '.' into pattern identifiers. *)
+let last_segment_identifiers ~(is_file : bool) (segments : string list) :
     string list =
-  let identifiers (segment : string) : string list =
-    if String.equal segment ".." then [ segment ]
-    else
-      List.filter
-        (fun (part : string) -> not (String.equal part ""))
-        (String.split_on_char '.' segment)
-  in
-  match List_.init_and_last_opt segments with
+  match List_.last_opt segments with
   | None -> []
-  | Some ((init : string list), (last : string)) ->
-      List.concat_map identifiers init
-      @ identifiers (if is_file then without_source_extension last else last)
+  | Some (last : string) ->
+      if String.equal last ".." then [ last ]
+      else
+        let stem = if is_file then without_source_extension last else last in
+        List.filter
+          (fun (part : string) -> not (String.equal part ""))
+          (String.split_on_char '.' stem)
 
 let module_name (specifier : t) : string list =
   let or_whole (str : string) (identifiers : string list) : string list =
@@ -151,18 +162,31 @@ let module_name (specifier : t) : string list =
     | _ :: _ -> identifiers
   in
   match specifier with
-  | Builtin { path; _ }
+  | Builtin { unprefixed_alias = false; path; _ } -> [ "node:" ^ path ]
+  | Builtin { unprefixed_alias = true; path; _ } ->
+      Import_string.normalised_segments ~separators path
+      |> last_segment_identifiers ~is_file:false
+      |> or_whole path
   | Package path ->
       let segments = Import_string.normalised_segments ~separators path in
-      path_identifiers
+      last_segment_identifiers
         ~is_file:(List.length segments > package_name_length segments)
         segments
       |> or_whole path
   | Relative path ->
-      path_identifiers ~is_file:true
-        (Import_string.normalised_segments ~separators path)
+      Import_string.normalised_segments ~separators path
+      |> last_segment_identifiers ~is_file:true
       |> or_whole path
   | Url url -> [ url ]
+
+let require_module_name (str : string) : string list =
+  match of_string str with
+  | Builtin { unprefixed_alias = true; path; _ } -> [ path ]
+  | Builtin { unprefixed_alias = false; _ }
+  | Relative _
+  | Package _
+  | Url _ ->
+      [ str ]
 
 let default_import_binds_module (specifier : t) : bool =
   match specifier with

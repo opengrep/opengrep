@@ -1385,7 +1385,7 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
         when Lang.is_js lang ->
           let sid = SId.of_tok ~binding:(fresh_binding env) ~file:env.file (snd id) in
           let canonical =
-            dotted_to_canonical (module_of_import_string lang file)
+            dotted_to_canonical (module_of_require_string file)
           in
           let resolved = untyped_ent (ImportedModule canonical, sid) in
           set_resolved env id_info resolved;
@@ -1441,7 +1441,7 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
                   let sid = SId.of_tok ~binding:(fresh_binding env) ~file:env.file (snd local_id) in
                   let canonical =
                     dotted_to_canonical
-                      (module_of_import_string lang file @ [ imported_id ])
+                      (module_of_require_string file @ [ imported_id ])
                   in
                   let resolved =
                     untyped_ent (ImportedEntity canonical, sid)
@@ -1687,7 +1687,7 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
             (function
               | id, None
                 when Lang.is_js lang && fst id <> Ast_js.default_entity ->
-                  (* for JS we consider import { x } from 'a/b/foo' as a.b.foo.x.
+                  (* for JS we consider import { x } from 'a/b/foo' as foo.x.
                    * Note that we guard this code with is_js lang, because Python
                    * uses also Filename in 'from ...conf import x'.
                    *)

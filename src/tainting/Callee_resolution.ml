@@ -1311,9 +1311,11 @@ let class_qn_of_type_name ~(func_lookup : Func_lookup.t)
     ~(caller_parent_path : IL.name option list)
     ~(owner : Names.Class_qn.t option) (name : G.name)
     : Names.Class_qn.t option =
-  match class_qn_of_resolution ~func_lookup name with
-  | Some _ as resolved -> resolved
-  | None -> (
+  (* Prefer the file-scoped project-index binding over [Naming_AST]'s
+     per-file [ImportedEntity] path, which does not carry the importing
+     file's directory and can collide with a module of the same name at the
+     project root. *)
+  let from_scope =
     match name with
     | G.IdQualified { G.name_middle = Some (G.QDots (_ :: _)); _ } ->
       Option.bind (dotted_chain_of_name name)
@@ -1342,7 +1344,11 @@ let class_qn_of_type_name ~(func_lookup : Func_lookup.t)
                 (constant_in_nesting ~func_lookup ~caller_parent_path)
             with
             | Some _ as resolved -> resolved
-            | None -> class_in_scope ~func_lookup ~caller_parent_path bare_name)))
+            | None -> class_in_scope ~func_lookup ~caller_parent_path bare_name))
+  in
+  match from_scope with
+  | Some _ as resolved -> resolved
+  | None -> class_qn_of_resolution ~func_lookup name
 
 let declared_class_name_of_ty (ty : G.type_) : G.name option =
   match Ty_bare_name.dotted_class_name_of_ty ty with

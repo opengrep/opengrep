@@ -4,8 +4,15 @@
 type t =
   (* A built-in module of Node: [node:X] ([explicit_scheme = true]) or an
      unprefixed built-in specifier such as [child_process] or [fs/promises]
-     ([explicit_scheme = false]). Carries X. *)
-  | Builtin of { explicit_scheme : bool; path : string }
+     ([explicit_scheme = false]). [unprefixed_alias] is true when Node also
+     loads the module without [node:] (i.e. [path] is in
+     [module.builtinModules]); scheme-only modules such as [node:sqlite] and
+     [node:test] have [unprefixed_alias = false]. *)
+  | Builtin of {
+      explicit_scheme : bool;
+      unprefixed_alias : bool;
+      path : string;
+    }
   (* [./x], [../x], [/x], [.], [..]: a file, relative to the importing file
      or to the root of the file system. *)
   | Relative of string
@@ -19,13 +26,18 @@ type t =
 
 val of_string : string -> t
 
-(* The module that an import of the string refers to, as the identifiers by
-   which name resolution qualifies the identifiers that the import binds: the
-   name of a package followed by its subpath, or the path of a relative
-   import, each segment split at '.' as a pattern writes it, and without the
-   JavaScript or TypeScript extension of a file; the whole string for a URL.
-   [node:X] and [X] give the same module. *)
+(* The module that an [import] declaration refers to, as the identifiers by
+   which name resolution qualifies bound identifiers: the last normalised
+   segment split at '.', without the JS/TS extension when it refers to a
+   file; the whole string for a URL or a scheme-only built-in ([node:sqlite]).
+   [node:X] and [X] give the same module when [X] is in
+   [module.builtinModules]. *)
 val module_name : t -> string list
+
+(* The module that a CommonJS [require] call refers to: keeps the specifier
+   as written, except that [node:X] maps to [X] when [X] is in
+   [module.builtinModules]. *)
+val require_module_name : string -> string list
 
 (* A default import binds the module itself, and not its export [default],
    for a module of Node, whose default export is its [module.exports]. *)

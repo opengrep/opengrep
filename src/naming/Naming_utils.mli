@@ -9,3 +9,8 @@ val go_package_alias : string -> string
    which name resolution qualifies the identifiers that the import binds. *)
 val module_of_import_string :
   Lang.t -> string AST_generic.wrap -> AST_generic.ident list
+
+(* The module that a CommonJS [require] call refers to, keeping non-built-in
+   specifiers as written. *)
+val module_of_require_string :
+  string AST_generic.wrap -> AST_generic.ident list

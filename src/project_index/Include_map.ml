@@ -46,20 +46,25 @@ let ends_with_segments ~(suffix : string list) (segments : string list) : bool =
 let unique_suffix_match ~(separators : char list)
     ~(by_basename : (string list * string) list Common.SMap.t)
     (specifier : string) : string option =
-  let suffix = Import_string.normalised_segments ~separators specifier in
-  match List.rev suffix with
-  | [] -> None
-  | (basename : string) :: _
-    when not (List.exists (String.equal "..") suffix) -> (
-      match
-        List.filter
-          (fun ((segments : string list), _) ->
-            ends_with_segments ~suffix segments)
-          (Option.value (Common.SMap.find_opt basename by_basename) ~default:[])
-      with
-      | [ (_, (file_key : string)) ] -> Some file_key
-      | _ -> None)
-  | _ -> None
+  match Import_string.segments ~separators specifier with
+  | "" :: _ :: _ -> None
+  | drive :: _ :: _ when Import_string.is_windows_drive drive -> None
+  | _ -> (
+    let suffix = Import_string.normalised_segments ~separators specifier in
+    match List.rev suffix with
+    | [] -> None
+    | (basename : string) :: _
+      when not (List.exists (String.equal "..") suffix) -> (
+        match
+          List.filter
+            (fun ((segments : string list), _) ->
+              ends_with_segments ~suffix segments)
+            (Option.value (Common.SMap.find_opt basename by_basename)
+               ~default:[])
+        with
+        | [ (_, (file_key : string)) ] -> Some file_key
+        | _ -> None)
+    | _ -> None)
 
 let direct_includes ~(separators : char list)
     ~(by_path : string Common.SMap.t)

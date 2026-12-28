@@ -73,13 +73,21 @@ type specifier_kind =
   | Relative_specifier
   (* A module found through the module paths of the project. *)
   | Bare_specifier
-  (* Never a file of the project: a module of the runtime (Node [node:fs]) or
-     a URL. *)
+  (* Never a file of the project: a module of the runtime (Node [node:fs],
+     Dart [dart:io]). *)
   | External_specifier
   (* A file relative to the importing file when there is one, otherwise a
      module found through the module paths (Circom [include], Bash
      [source]). *)
   | Relative_then_bare_specifier
+  (* A module found through the module paths first, otherwise a file path
+     (TypeScript [/...] which may match a [tsconfig.json] alias such as
+     ["/@/*"] before the file system root). *)
+  | Bare_then_relative_specifier
+  (* Matches explicit module path entries only, never a catch-all ["*"]
+     entry (TypeScript non-built-in scheme specifiers such as [app:util] or
+     [https://...]). *)
+  | Explicit_bare_specifier
 
 type t = {
   is_init_file : Fpath.t -> bool;
@@ -686,9 +694,13 @@ let typescript_class_constructor_synth_fields
       when List.exists is_param_property_attr pattrs -> Some (pn, pty)
     | _ -> None)
 
-(* The extensions a specifier leaves out: the source extensions
-   [candidates_of_base] probes. *)
-let source_exts : string list = [ ".ts"; ".tsx"; ".js"; ".jsx" ]
+let js_ts_exts : string list = [ ".ts"; ".tsx"; ".js"; ".jsx" ]
+
+(* The extensions a specifier leaves out: TypeScript extensions first,
+   followed by ESM/CJS extensions that bundlers such as Vite and webpack
+   resolve without an explicit extension. *)
+let source_exts : string list =
+  js_ts_exts @ [ ".mts"; ".cts"; ".mjs"; ".cjs" ]
 
 let candidates_of_base (base_path : Fpath.t) : string list =
   let base = Fpath.to_string base_path in
@@ -704,7 +716,7 @@ let candidates_of_base (base_path : Fpath.t) : string list =
       (fun (ext : string) -> chop ^ ext)
       (match Fpath.get_ext base_path with
        | (".ts" | ".tsx" | ".mts" | ".cts") as ext -> [ ext ]
-       | ".js" -> source_exts
+       | ".js" -> js_ts_exts
        | ".jsx" -> [ ".tsx"; ".ts"; ".jsx"; ".js" ]
        | ".mjs" -> [ ".mts"; ".mjs" ]
        | ".cjs" -> [ ".cts"; ".cjs" ]
@@ -721,9 +733,12 @@ let typescript : t = { default with
   specifier_kind =
     (fun (specifier : string) ->
       match Js_import_specifier.of_string specifier with
-      | Js_import_specifier.Builtin { explicit_scheme = true; _ }
-      | Js_import_specifier.Url _ ->
+      | Js_import_specifier.Builtin { explicit_scheme = true; _ } ->
           External_specifier
+      | Js_import_specifier.Url _ -> Explicit_bare_specifier
+      | Js_import_specifier.Relative path
+        when String.starts_with ~prefix:"/" path ->
+          Bare_then_relative_specifier
       | Js_import_specifier.Relative _ -> Relative_specifier
       | Js_import_specifier.Builtin { explicit_scheme = false; _ }
       | Js_import_specifier.Package _ -> Bare_specifier);
