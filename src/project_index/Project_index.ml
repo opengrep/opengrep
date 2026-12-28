@@ -1213,7 +1213,7 @@ let run_pipeline (type structure) (caps : < Cap.fork >)
     | None -> Rust_crates.empty
   in
   let resolution =
-    if cfg.Index_lang_rules.specifiers_name_files then
+    if Lang_config.import_specifiers_refer_to_files lang then
       timed "specifier resolution" @@ fun () ->
       Module_paths.specifier_resolution_of_files ~cfg
         ~project_root:project_root_abs

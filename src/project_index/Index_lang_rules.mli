@@ -98,7 +98,6 @@ type t = {
   rewrite_module_path : string -> string;
   module_path_from_ast : G.program -> string option;
   normalize_import_specifier : string -> string;
-  specifiers_name_files : bool;
   specifiers_are_uris : bool;
   specifier_kind : string -> specifier_kind;
   (* The characters that separate the segments of a specifier, on every host

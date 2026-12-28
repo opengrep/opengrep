@@ -26,12 +26,11 @@ type t =
 
 val of_string : string -> t
 
-(* The module that an [import] declaration refers to, as the identifiers by
+(* The module that an [import] declaration refers to, as the identifier by
    which name resolution qualifies bound identifiers: the last normalised
-   segment split at '.', without the JS/TS extension when it refers to a
-   file; the whole string for a URL or a scheme-only built-in ([node:sqlite]).
-   [node:X] and [X] give the same module when [X] is in
-   [module.builtinModules]. *)
+   segment without a trailing [.<ext>] suffix; the whole string for a URL or
+   a scheme-only built-in ([node:sqlite]). [node:X] and [X] give the same
+   module when [X] is in [module.builtinModules]. *)
 val module_name : t -> string list
 
 (* The module that a CommonJS [require] call refers to: keeps the specifier

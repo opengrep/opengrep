@@ -1,0 +1,12 @@
+rules:
+  - id: import-shadows-same-package
+    languages: [php]
+    message: An explicit use import shadows a class of the same identifier in the importing namespace.
+    severity: ERROR
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: $_GET[...]
+    pattern-sinks:
+      - pattern: sink(...)

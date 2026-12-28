@@ -136,24 +136,29 @@ let of_string (str : string) : t =
             }
         else Package str
 
-let without_source_extension (file : string) : string =
-  Import_string.without_extension
-    ~extensions:(Lang.ext_of_lang Lang.Js @ Lang.ext_of_lang Lang.Ts)
-    file
+(* Drop a trailing [.<ext>] suffix of ASCII identifier characters, leaving
+   leading dots intact (so [".ts"] and [".."] stay as written). *)
+let without_trailing_extension (segment : string) : string =
+  match String.rindex_opt segment '.' with
+  | Some (dot : int) when dot > 0 ->
+      let len = String.length segment in
+      let rec is_ext (i : int) : bool =
+        if i >= len then true
+        else
+          let c = segment.[i] in
+          (Char.Ascii.is_alphanum c || Char.equal c '_') && is_ext (i + 1)
+      in
+      if is_ext (dot + 1) then String.sub segment 0 dot else segment
+  | Some _
+  | None ->
+      segment
 
-(* The last segment of a path that refers to a file loses its source
-   extension and is split at '.' into pattern identifiers. *)
-let last_segment_identifiers ~(is_file : bool) (segments : string list) :
-    string list =
+let last_segment_name (segments : string list) : string list =
   match List_.last_opt segments with
   | None -> []
   | Some (last : string) ->
       if String.equal last ".." then [ last ]
-      else
-        let stem = if is_file then without_source_extension last else last in
-        List.filter
-          (fun (part : string) -> not (String.equal part ""))
-          (String.split_on_char '.' stem)
+      else [ without_trailing_extension last ]
 
 let module_name (specifier : t) : string list =
   let or_whole (str : string) (identifiers : string list) : string list =
@@ -163,19 +168,11 @@ let module_name (specifier : t) : string list =
   in
   match specifier with
   | Builtin { unprefixed_alias = false; path; _ } -> [ "node:" ^ path ]
-  | Builtin { unprefixed_alias = true; path; _ } ->
-      Import_string.normalised_segments ~separators path
-      |> last_segment_identifiers ~is_file:false
-      |> or_whole path
-  | Package path ->
-      let segments = Import_string.normalised_segments ~separators path in
-      last_segment_identifiers
-        ~is_file:(List.length segments > package_name_length segments)
-        segments
-      |> or_whole path
+  | Builtin { unprefixed_alias = true; path; _ }
+  | Package path
   | Relative path ->
       Import_string.normalised_segments ~separators path
-      |> last_segment_identifiers ~is_file:true
+      |> last_segment_name
       |> or_whole path
   | Url url -> [ url ]
 

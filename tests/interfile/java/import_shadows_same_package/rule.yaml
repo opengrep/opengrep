@@ -1,0 +1,12 @@
+rules:
+  - id: import-shadows-same-package
+    languages: [java]
+    message: An explicit single-type import shadows a class of the same identifier in the importing package.
+    severity: ERROR
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

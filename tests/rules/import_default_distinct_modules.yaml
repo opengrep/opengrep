@@ -1,0 +1,13 @@
+rules:
+- id: useless-ternary-default-import
+  languages: [typescript]
+  severity: INFO
+  message: >-
+    Two default imports from distinct files do not unify under one metavariable.
+  pattern: "$C ? $X : $X"
+- id: qualified-call-default-import
+  languages: [typescript]
+  severity: INFO
+  message: >-
+    A call of a non-built-in default import is not a qualified module call.
+  pattern: $M.$F(...)

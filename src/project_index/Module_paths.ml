@@ -56,25 +56,11 @@ let module_of_candidates (files : module_files) (candidates : string list)
     (fun (candidate : string) -> Common.SMap.find_opt candidate files.mf_modules)
     candidates
 
-let host_separators : char list =
-  if String.equal Fpath.dir_sep "/" then Import_string.slash
-  else '\\' :: Import_string.slash
-
 let is_catch_all (pattern : path_pattern) : bool =
   match pattern with
   | Pattern_wildcard { before = ""; after = "" } -> true
   | Pattern_exact _
   | Pattern_wildcard _ -> false
-
-(* Concatenate two segment lists as if their source strings were joined,
-   merging the last segment of [left] with the first of [right]. *)
-let join_segments (left : string list) (right : string list) : string list =
-  match (List_.init_and_last_opt left, right) with
-  | Some ((init : string list), (last : string)),
-    (first : string) :: (rest : string list) ->
-    init @ ((last ^ first) :: rest)
-  | None, _ -> right
-  | _, [] -> left
 
 (* Split leading "./" and "../" components using non-dot separators so that
    languages with '.' as a module separator (Lua [require("./lib.util")])
@@ -121,42 +107,18 @@ let path_of_specifier ~(separators : char list) ~(dir : Fpath.t)
 
 let path_of_substituted_target ~(separators : char list)
     (target : path_pattern) (capture : string) : Fpath.t option =
+  let of_path_string (path : string) : Fpath.t option =
+    match Fpath.of_string path with
+    | Ok (p : Fpath.t) -> Some (p |> Fpath.normalize |> Fpath.rem_empty_seg)
+    | Error _ -> None
+  in
   match target with
-  | Pattern_exact (exact : string) ->
-    Some (Fpath.v exact |> Fpath.normalize |> Fpath.rem_empty_seg)
+  | Pattern_exact (exact : string) -> of_path_string exact
   | Pattern_wildcard { before; after } ->
-    let base, before_rel =
-      if String.equal before "" then (Fpath.v ".", "")
-      else
-        let p = Fpath.v before in
-        let volume, without_vol = Fpath.split_volume p in
-        if Fpath.is_abs p then
-          let rest = Fpath.to_string without_vol in
-          let stripped =
-            if String.starts_with ~prefix:Fpath.dir_sep rest then
-              String.sub rest (String.length Fpath.dir_sep)
-                (String.length rest - String.length Fpath.dir_sep)
-            else rest
-          in
-          (Fpath.v (volume ^ Fpath.dir_sep), stripped)
-        else (Fpath.v ".", before)
-    in
-    let before_segs =
-      Import_string.segments ~separators:host_separators before_rel
-    in
-    let capture_segs = Import_string.segments ~separators capture in
-    let after_segs =
-      Import_string.segments ~separators:host_separators after
-    in
-    let segments =
-      join_segments (join_segments before_segs capture_segs) after_segs
-      |> List.filter (fun (seg : string) ->
-             not (String.equal seg "" || String.equal seg "."))
-    in
+    let segments = Import_string.segments ~separators capture in
     if List.for_all Fpath.is_seg segments then
-      Some
-        (List.fold_left Fpath.add_seg base segments
-         |> Fpath.normalize |> Fpath.rem_empty_seg)
+      of_path_string
+        (before ^ String.concat Fpath.dir_sep segments ^ after)
     else None
 
 let module_of_relative (files : module_files) ~(current_file : Fpath.t)

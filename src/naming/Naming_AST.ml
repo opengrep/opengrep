@@ -1713,23 +1713,21 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
                   in
                   set_resolved env id_info resolved;
                   bind env import add alias resolved
-              (* JS: [import x from 'a'] binds the export [default] of [a], and
-                 the module itself for a built-in module of Node ([node:a] or
-                 an unprefixed built-in such as [child_process]). *)
-              | id, Some (alias, id_info) when Lang.is_js lang ->
+              (* JS: [import cp from 'node:child_process'] and
+                 [import cp from 'child_process'] bind the built-in module
+                 itself, whose default export is its [module.exports]. Other
+                 default imports stay unresolved so distinct files sharing a
+                 basename do not share one canonical name. *)
+              | _, Some (alias, id_info)
+                when Lang.is_js lang
+                     && Js_import_specifier.default_import_binds_module
+                          (Js_import_specifier.of_string s) ->
                   let sid = SId.of_tok ~binding:(fresh_binding env) ~file:env.file (snd alias) in
-                  let module_ = module_of_import_string lang (s, tok) in
+                  let canonical =
+                    dotted_to_canonical (module_of_import_string lang (s, tok))
+                  in
                   let resolved =
-                    if
-                      Js_import_specifier.default_import_binds_module
-                        (Js_import_specifier.of_string s)
-                    then
-                      untyped_ent
-                        (ImportedModule (dotted_to_canonical module_), sid)
-                    else
-                      untyped_ent
-                        ( ImportedEntity (dotted_to_canonical (module_ @ [ id ])),
-                          sid )
+                    untyped_ent (ImportedModule canonical, sid)
                   in
                   set_resolved env id_info resolved;
                   bind env import add alias resolved

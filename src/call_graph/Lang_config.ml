@@ -719,6 +719,21 @@ let xml_elements_are_calls (lang : Lang.t) : bool =
   | Lang.Scala -> false
   | _ -> true
 
+(* Languages whose import specifiers refer to files relative to the importing
+   file or to project module paths, so a per-file resolved import does not
+   carry a project-qualified module path. *)
+let import_specifiers_refer_to_files (lang : Lang.t) : bool =
+  match lang with
+  | Lang.Js
+  | Lang.Ts
+  | Lang.Lua
+  | Lang.Bash
+  | Lang.Circom
+  | Lang.Solidity
+  | Lang.Dart ->
+      true
+  | _ -> false
+
 let hof_method_names (lang : Lang.t) : string list =
   (get lang).hof_configs |> List.concat_map (function
     | MethodHOF { methods; _ }

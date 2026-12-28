@@ -96,7 +96,6 @@ type t = {
   rewrite_module_path : string -> string;
   module_path_from_ast : G.program -> string option;
   normalize_import_specifier : string -> string;
-  specifiers_name_files : bool;
   specifiers_are_uris : bool;
   specifier_kind : string -> specifier_kind;
   (* The characters that separate the segments of a specifier, on every host
@@ -404,7 +403,6 @@ let default : t = {
   rewrite_module_path = (fun s -> s);
   module_path_from_ast = (fun _ -> None);
   normalize_import_specifier = (fun s -> s);
-  specifiers_name_files = false;
   specifiers_are_uris = false;
   specifier_kind = leading_dot_specifier_kind;
   specifier_separators = Import_string.slash;
@@ -729,7 +727,6 @@ let candidates_of_base (base_path : Fpath.t) : string list =
 let typescript : t = { default with
   walks_inheritance = true;
   include_anonymous_funcs = false;
-  specifiers_name_files = true;
   specifier_kind =
     (fun (specifier : string) ->
       match Js_import_specifier.of_string specifier with
@@ -917,7 +914,6 @@ let lua : t = { default with
   dict_literal_is_object_definition = true;
   module_is_returned_value = true;
   walks_inheritance = true;
-  specifiers_name_files = true;
   specifier_separators = '.' :: Import_string.slash;
   specifier_candidates = lua_specifier_candidates;
   rewrite_module_path = rewrite_init_module_path ~init_basename:"init";
@@ -1036,14 +1032,12 @@ let rec shell_source_imports (e : G.expr) : (string * Tok.t) list =
   | _ -> []
 
 let bash : t = { default with
-  specifiers_name_files = true;
   specifier_kind = relative_first_specifier_kind;
   file_imports_of_expr = shell_source_imports;
 }
 
 (* [include "path";] binds every template and function of the file. *)
 let circom : t = { default with
-  specifiers_name_files = true;
   specifier_kind = relative_first_specifier_kind;
 }
 
@@ -1051,7 +1045,6 @@ let solidity : t = { default with
   walks_inheritance = true;
   method_member_scope = Members_in_class_scope;
   bases_listed_most_base_first = true;
-  specifiers_name_files = true;
   path_import_binds_all_names = true;
 }
 
@@ -1096,7 +1089,6 @@ let dart : t = { default with
       String.length name > 0 && not (String.starts_with ~prefix:"_" name));
   class_body_extra_parents = mixins_last_applied_first;
   superclass_position = Superclass_after_mixins;
-  specifiers_name_files = true;
   specifiers_are_uris = true;
   specifier_kind = uri_specifier_kind;
   discover_project = dart_discover;

@@ -189,14 +189,17 @@ let javascript_imports : (string * string list list) list =
   [
     ("relativePath", [ [ "util"; "f" ] ]);
     ("relativeSourceExtension", [ [ "util"; "f" ] ]);
-    ("relativeOtherExtension", [ [ "foo"; "service"; "f" ] ]);
+    ("relativeOtherExtension", [ [ "foo"; "f" ] ]);
+    ("userModel", [ [ "user"; "f" ] ]);
     ("normalisedParent", [ [ "b"; "f" ] ]);
     ("parentPath", [ [ "y"; "f" ] ]);
-    ("extensionOnly", [ [ "ts"; "f" ] ]);
+    ("extensionOnly", [ [ ".ts"; "f" ] ]);
     ("unicodePath", [ [ "α"; "f" ] ]);
     ("unicodeNonScheme", [ [ "δ:foo"; "f" ] ]);
-    ("dottedPackage", [ [ "lodash"; "merge"; "f" ] ]);
-    ("packageWithSourceExtension", [ [ "highlight"; "js"; "f" ] ]);
+    ("dottedPackage", [ [ "lodash"; "f" ] ]);
+    ("packageWithSourceExtension", [ [ "highlight"; "f" ] ]);
+    ("chartJs", [ [ "chart"; "Chart" ] ]);
+    ("socketIo", [ [ "socket"; "Server" ] ]);
     ("packageSubpathFile", [ [ "util"; "f" ] ]);
     ("scopedPackage", [ [ "core"; "f" ] ]);
     ("scopedPackageSubpath", [ [ "sub"; "f" ] ]);
@@ -213,8 +216,8 @@ let javascript_imports : (string * string list list) list =
     ("defaultBuiltin", [ [ "fs" ] ]);
     ("defaultBareBuiltin", [ [ "child_process" ] ]);
     ("defaultNodeOnlyTest", [ [ "node:test" ] ]);
-    ("defaultBareTest", [ [ "test"; "default" ] ]);
-    ("defaultPackage", [ [ "pkg"; "default" ] ]);
+    ("defaultBareTest", []);
+    ("defaultPackage", []);
     ("reexported", []);
     ("reexportedNamespace", []);
     ( "requireRelativeBuiltin",

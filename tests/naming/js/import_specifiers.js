@@ -1,6 +1,7 @@
 import { f as relativePath } from './lib/util'
 import { f as relativeSourceExtension } from './lib/util.mjs'
 import { f as relativeOtherExtension } from './foo.service'
+import { f as userModel } from './user.model'
 import { f as normalisedParent } from './a/../b'
 import { f as parentPath } from '../x/y'
 import { f as extensionOnly } from './.ts'
@@ -8,6 +9,8 @@ import { f as unicodePath } from './λ/α.js'
 import { f as unicodeNonScheme } from 'δ:foo'
 import { f as dottedPackage } from 'lodash.merge'
 import { f as packageWithSourceExtension } from 'highlight.js'
+import { Chart as chartJs } from 'chart.js'
+import { Server as socketIo } from 'socket.io'
 import { f as packageSubpathFile } from 'pkg/dist/util.js'
 import { f as scopedPackage } from '@actions/core'
 import { f as scopedPackageSubpath } from '@scope/pkg/sub'
@@ -35,6 +38,7 @@ const { backup: requireSchemeOnlyBuiltin } = require('node:sqlite')
 relativePath()
 relativeSourceExtension()
 relativeOtherExtension()
+userModel()
 normalisedParent()
 parentPath()
 extensionOnly()
@@ -42,6 +46,8 @@ unicodePath()
 unicodeNonScheme()
 dottedPackage()
 packageWithSourceExtension()
+chartJs()
+socketIo()
 packageSubpathFile()
 scopedPackage()
 scopedPackageSubpath()
