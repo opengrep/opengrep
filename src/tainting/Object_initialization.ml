@@ -101,6 +101,33 @@ let rec match_rust_struct rval_expr class_names =
   | G.Ref (_, inner) -> match_rust_struct inner class_names
   | _ -> None
 
+(* Matcher: Zig Struct{}, Struct.init(args) and lib.Struct.init(args), the
+   constructor of the std containers. [try], [catch] and [orelse] unwrap the
+   result of a constructor that can fail. *)
+let rec match_zig (rval_expr : G.expr) (class_names : class_names) :
+    G.name option =
+  match rval_expr.G.e with
+  | G.Constructor (name, _)
+  | G.Call
+      ({ G.e = G.DotAccess ({ G.e = G.N name; _ }, _,
+                            G.FN (G.Id (("init", _), _))); _ }, _)
+    when is_known_class name class_names -> Some name
+  | G.Call
+      ({ G.e = G.DotAccess (({ G.e = G.DotAccess _; _ } as container), _,
+                            G.FN (G.Id (("init", _), _))); _ }, _) -> (
+      match
+        Ty_bare_name.dotted_class_name_of_ty (G.t (G.TyExpr container))
+      with
+      | Some name when is_known_class name class_names -> Some name
+      | Some _
+      | None -> None)
+  | G.OtherExpr (("Try", _), [ G.E inner ])
+  | G.OtherExpr (("Catch", _), G.E inner :: _)
+  | G.Call
+      ({ G.e = G.IdSpecial (G.Op G.Elvis, _); _ }, (_, G.Arg inner :: _, _)) ->
+      match_zig inner class_names
+  | _ -> None
+
 (* Matcher: Go &Struct{} or Struct{} *)
 let match_go_struct rval_expr class_names =
   match rval_expr.G.e with
@@ -143,6 +170,7 @@ let get_matcher (lang : Lang.t) : matcher option =
   | Lang.Rust -> Some (combine [match_dot_new; match_rust_struct])
   | Lang.Go -> Some match_go_struct
   | Lang.Apex -> Some match_apex
+  | Lang.Zig -> Some match_zig
   | Lang.Kotlin | Lang.Cpp -> Some (combine [match_new_basic; match_call_uppercase])
   | Lang.Scala | Lang.Js | Lang.Ts | Lang.Dart -> Some (combine [match_new_with_tyexpr; match_call_uppercase])
   | _ -> None
@@ -194,6 +222,30 @@ let extract_class_name_from_constructor (rval_expr : G.expr) (lang : Lang.t)
   match get_matcher lang with
   | Some matcher -> matcher rval_expr class_names
   | None -> None
+
+(* The front end gives a Zig function a receiver when its first parameter has
+   the type of the container, which the code can write as an alias of
+   [@This()]. *)
+let zig_receivers (container : G.name) (cdef : G.class_definition) :
+    object_mapping list =
+  let _, (fields : G.field list), _ = cdef.G.cbody in
+  List.filter_map
+    (fun (field : G.field) ->
+      match field with
+      | G.F
+          { G.s =
+              G.DefStmt
+                ( _,
+                  G.FuncDef
+                    { G.fparams =
+                        ( _,
+                          G.ParamReceiver { G.pname = Some id; pinfo; _ } :: _,
+                          _ );
+                      _ } );
+            _ } ->
+          Some (G.Id (id, pinfo), container)
+      | _ -> None)
+    fields
 
 (* [extra_class_names] supplies project-wide/interfile classes, deduped. *)
 let detect_object_initialization
@@ -328,6 +380,9 @@ let detect_object_initialization
                     object_mappings := (var_name, cls) :: !object_mappings
                 | _ -> ())
             | _ -> ())
+        | { G.name = G.EN container; _ }, G.ClassDef cdef
+          when Lang.equal lang Lang.Zig ->
+            object_mappings := zig_receivers container cdef @ !object_mappings
         | _ -> ());
         super#visit_definition () def
     end

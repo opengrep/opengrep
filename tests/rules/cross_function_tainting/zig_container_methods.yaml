@@ -1,0 +1,14 @@
+rules:
+  - id: zig-container-methods
+    languages: [zig]
+    severity: ERROR
+    message: >
+      A std container is tainted by the value that is added to it, not by the
+      allocator or by the index.
+    mode: taint
+    options:
+      taint_intrafile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

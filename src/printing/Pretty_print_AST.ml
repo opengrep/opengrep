@@ -214,6 +214,7 @@ and if_stmt env (tok, e, s, sopt) =
   let format_cond, elseif_str, format_block =
     match env.lang with
     | Lang.Circom
+    | Lang.Zig
     | Lang.Cairo
     | Lang.Xml
     | Lang.Dart
@@ -297,6 +298,7 @@ and while_stmt env (tok, e, s) =
   let while_format =
     match env.lang with
     | Lang.Circom
+    | Lang.Zig
     | Lang.Cairo
     | Lang.Xml
     | Lang.Dart
@@ -355,6 +357,7 @@ and do_while stmt env (s, e) =
   let do_while_format =
     match env.lang with
     | Lang.Circom
+    | Lang.Zig
     | Lang.Cairo
     | Lang.Xml
     | Lang.Dart
@@ -411,6 +414,7 @@ and for_stmt env (for_tok, hdr, s) =
   let for_format =
     match env.lang with
     | Lang.Circom
+    | Lang.Zig
     | Lang.Cairo
     | Lang.Xml
     | Lang.Dart
@@ -515,6 +519,7 @@ and def_stmt env (entity, def_kind) =
     let no_val, with_val =
       match env.lang with
       | Lang.Circom
+      | Lang.Zig
       | Lang.Cairo
       | Lang.Xml
       | Lang.Dart

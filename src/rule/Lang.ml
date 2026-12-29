@@ -87,6 +87,7 @@ type t = Language.t =
   | Vue
   | Xml
   | Yaml
+  | Zig
 [@@deriving show { with_path = false }, eq, hash, yojson]
 
 let is_js lang =
@@ -158,6 +159,7 @@ let langs_of_filename filename =
   | FT.PL (FT.C "h") -> [ C; Cpp ]
   | FT.PL (FT.Cplusplus _) -> [ Cpp ]
   | FT.PL FT.Crystal -> [ Crystal ]
+  | FT.PL FT.Zig -> [ Zig ]
   | FT.PL (FT.OCaml ("ml" | "mli")) -> [ Ocaml ]
   | FT.PL FT.Java -> [ Java ]
   | FT.PL FT.Go -> [ Go ]

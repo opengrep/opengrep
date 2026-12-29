@@ -41,6 +41,7 @@
    parser_dart.ast_generic
    parser_cairo.ast_generic
    parser_crystal.ast_generic
+   parser_zig.ast_generic
    parser_lisp.tree_sitter
    parser_solidity.ast_generic
    parser_csharp.ast_generic

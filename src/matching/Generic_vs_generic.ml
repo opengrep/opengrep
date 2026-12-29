@@ -1157,6 +1157,10 @@ and m_expr ?(is_root = false) ?(arguments_have_changed = true) a b =
   | ( G.Container (((G.Set | G.Dict) as a1), (_, a2, _)),
       B.Container (((B.Set | B.Dict) as b1), (_, b2, _)) ) ->
       m_container_set_or_dict_unordered_elements (a1, a2) (b1, b2)
+  (* Zig: `.{ ... }` and `T{ ... }` also match a literal with fields. *)
+  | G.Container (G.Tuple, (_, [ { e = G.Ellipsis _; _ } ], _)), B.Record _ ->
+      with_lang (fun lang ->
+          if lang =*= Lang.Zig then return () else fail ())
   (* dots: equivalence: Container and Comprehension *)
   | ( G.Container (akind, (_, [ { e = G.Ellipsis _; _ } ], _)),
       B.Comprehension (bkind, _) ) ->
@@ -2911,6 +2915,15 @@ and m_stmt a b =
       (* less-is-more: *)
       m_option_none_can_match_some m_block a3 b3
   | G.While (a0, a1, a2), B.While (b0, b1, b2) ->
+      (* Zig: `while (c) : (step) body` keeps the step around the body. A
+       * pattern without a step matches a loop with one. *)
+      let b2 =
+        match (a2.s, b2.s) with
+        | G.OtherStmtWithStmt (G.OSWS_Block ("WhileContinue", _), _, _), _ -> b2
+        | _, B.OtherStmtWithStmt (B.OSWS_Block ("WhileContinue", _), _, body) ->
+            body
+        | _ -> b2
+      in
       m_tok a0 b0 >>= fun () ->
       m_condition a1 b1 >>= fun () -> m_stmt a2 b2
   | G.DefStmt a1, B.DefStmt b1 -> m_definition a1 b1
@@ -3737,6 +3750,11 @@ and m_parameter a b =
   | G.ParamPattern (a1, a2), B.ParamPattern (b1, b2) ->
       m_pattern a1 b1 >>= fun () -> m_parameter_classic a2 b2
   | G.ParamReceiver a1, B.ParamReceiver b1 -> m_parameter_classic a1 b1
+  (* Zig: a receiver is written as an ordinary parameter, and only its
+   * container tells that it is one. *)
+  | G.Param a1, B.ParamReceiver b1 ->
+      with_lang (fun lang ->
+          if lang =*= Lang.Zig then m_parameter_classic a1 b1 else fail ())
   | G.OtherParam (a1, a2), B.OtherParam (b1, b2) ->
       m_todo_kind a1 b1 >>= fun () -> (m_list m_any) a2 b2
   | G.ParamEllipsis a1, B.ParamEllipsis b1 -> m_tok a1 b1

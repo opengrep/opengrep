@@ -1,0 +1,14 @@
+rules:
+  - id: receiver-annotated-with-dotted-module
+    languages: [python]
+    severity: ERROR
+    message: >
+      A parameter annotated with a class of a module in a package is an
+      instance of that class.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

@@ -320,6 +320,7 @@ let langs_with_error_tolerance =
     (Lang.Elixir, Strict);
     (Lang.Csharp, Strict);
     (Lang.Crystal, Strict);
+    (Lang.Zig, Strict);
     (Lang.Dockerfile, Strict);
     (Lang.Lua, Strict);
     (Lang.Lua, Todo);

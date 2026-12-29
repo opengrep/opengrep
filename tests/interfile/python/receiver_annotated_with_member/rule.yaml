@@ -1,0 +1,14 @@
+rules:
+  - id: receiver-annotated-with-member
+    languages: [python]
+    severity: ERROR
+    message: >
+      A parameter annotated with a member of an imported module is an
+      instance of the class that the member refers to.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

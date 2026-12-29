@@ -195,6 +195,7 @@ type language = [
   | Vue          <json name="vue">
   | Vb           <json name="vb">
   | Yaml         <json name="yaml">
+  | Zig          <json name="zig">
 
   (* a.k.a., spacegrep and aliengrep
    * TODO? remove and replace with 'generic:' in formula?

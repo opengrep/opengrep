@@ -82,6 +82,9 @@ type t = {
   (* A specifier without a leading dot refers to a file relative to the
      importing file before one on the library paths (Circom [include]). *)
   bare_specifiers_relative_first : bool;
+  (* [const X = @import("y.zig").X] binds [X] as a named import does: every
+     member of a required file is a declaration of that file. *)
+  required_member_is_import : bool;
   (* The specifiers of the files that an expression statement runs in the
      current scope (Bash [source f], [. f]); each binds every top-level name
      of its file. *)

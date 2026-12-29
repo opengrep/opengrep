@@ -118,7 +118,9 @@ let build_fields_by_class_index
   let process_field_list ~def_file cls fields =
     List.iter (fun (G.F stmt) ->
       match stmt.G.s with
-      | G.DefStmt (ent, G.VarDef { G.vtype = Some ty; _ }) ->
+      | G.DefStmt
+          (ent, (G.VarDef { G.vtype = Some ty; _ }
+                | G.FieldDefColon { G.vtype = Some ty; _ })) ->
         (match Index_lang_rules.entity_simple_name ent with
          | Some fname ->
            add_field ~def_file cls

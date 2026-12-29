@@ -410,6 +410,20 @@ let lua = {
   skip_nested_in_extract_calls = false;
 }
 
+let zig = {
+  empty with
+  collection_configs = [
+    (* The std containers take the allocator as a first argument, except the
+       managed ones and the methods that never allocate. *)
+    ArgTaintsThis { methods = ["append"; "appendSlice"; "appendAssumeCapacity"; "appendSliceAssumeCapacity"]; arity = 1; taint_arg_index = 0; returns_this = false };
+    ArgTaintsThis { methods = ["append"; "appendSlice"]; arity = 2; taint_arg_index = 1; returns_this = false };
+    ArgTaintsThis { methods = ["insert"; "put"; "putNoClobber"; "putAssumeCapacity"]; arity = 2; taint_arg_index = 1; returns_this = false };
+    ArgTaintsThis { methods = ["insert"; "put"; "putNoClobber"]; arity = 3; taint_arg_index = 2; returns_this = false };
+    ThisTaintsReturn { methods = ["pop"; "getLast"; "toOwnedSlice"]; arity = 0 };
+    ThisTaintsReturn { methods = ["get"; "getPtr"; "orderedRemove"; "swapRemove"; "toOwnedSlice"]; arity = 1 };
+  ];
+}
+
 let dart = {
   hof_configs = [
     MethodHOF {
@@ -566,6 +580,7 @@ let get (lang : Lang.t) : t =
   | Lang.Clojure -> clojure
   | Lang.Apex -> apex
   | Lang.Vb -> vb
+  | Lang.Zig -> zig
   | _ -> empty
 
 let uses_new_keyword (lang : Lang.t) : bool =

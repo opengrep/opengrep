@@ -1,0 +1,14 @@
+rules:
+  - id: zig-unwrapped-constructor
+    languages: [zig]
+    severity: ERROR
+    message: >
+      A variable is an instance of the struct whose constructor returns it, also
+      when the error union or the optional is unwrapped first.
+    mode: taint
+    options:
+      taint_intrafile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

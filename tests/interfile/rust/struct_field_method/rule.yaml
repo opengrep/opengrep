@@ -1,0 +1,14 @@
+rules:
+  - id: struct-field-method
+    languages: [rust]
+    severity: ERROR
+    message: >
+      A method called on a struct field resolves to the method of the type of
+      that field.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

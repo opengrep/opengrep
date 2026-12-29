@@ -1,0 +1,14 @@
+rules:
+  - id: constructor-of-import
+    languages: [zig]
+    severity: ERROR
+    message: >
+      The result of a constructor called through an import is an instance of the
+      struct in the imported file.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

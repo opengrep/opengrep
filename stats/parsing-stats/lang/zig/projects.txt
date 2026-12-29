@@ -1,0 +1,8 @@
+# Git URLs of publicly-accessible projects to be used for Zig parsing stats,
+# one per line.
+
+https://github.com/zigtools/zls
+https://github.com/ghostty-org/ghostty
+https://github.com/tigerbeetle/tigerbeetle
+https://github.com/mitchellh/libxev
+https://github.com/karlseguin/http.zig

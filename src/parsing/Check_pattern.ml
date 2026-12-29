@@ -30,7 +30,8 @@ let lang_has_no_dollar_ids =
     | Terraform
     | Vb
     | Xml
-    | Yaml ->
+    | Yaml
+    | Zig ->
         true
     | Bash
     | Cairo

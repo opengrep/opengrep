@@ -357,6 +357,12 @@ let collect_imports ~(cfg : Index_lang_rules.t)
           match extract_require_spec inner with
           | None -> st
           | Some (spec : string) -> bind_names spec (record_field_names pattern))
+        | G.DotAccess ((required : G.expr), _, G.FN (G.Id ((key : G.ident), _)))
+          when cfg.required_member_is_import -> (
+          match (extract_require_spec required, ent.G.name) with
+          | Some (spec : string), G.EN (G.Id ((local, _), _)) ->
+            bind_names spec [ (key, local) ]
+          | _ -> st)
         | _ -> st)
       | Some _, _ -> st
   in

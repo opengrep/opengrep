@@ -884,6 +884,7 @@ $defs:
             - vb
             - vue
             - yaml
+            - zig
 required:
   - rules
 properties:

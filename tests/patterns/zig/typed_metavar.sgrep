@@ -1,0 +1,1 @@
+consume(($X : []const u8))

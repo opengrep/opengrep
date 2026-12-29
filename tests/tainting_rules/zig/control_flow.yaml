@@ -1,0 +1,10 @@
+rules:
+  - id: control_flow
+    languages: [zig]
+    severity: ERROR
+    message: tainted value reaches sink
+    mode: taint
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

@@ -58,6 +58,7 @@ and pl_type =
   | Kotlin
   | Csharp
   | Crystal
+  | Zig
   | Vb
   | ObjectiveC of string
   | Swift
@@ -199,6 +200,7 @@ let file_type_of_file file =
   | "kt" -> PL Kotlin
   | "cs" -> PL Csharp
   | "cr" -> PL Crystal
+  | "zig" -> PL Zig
   | "p" -> PL Pascal
   | "thrift" -> PL (IDL Thrift)
   | "atd" -> PL (IDL ATD)

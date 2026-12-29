@@ -1,0 +1,14 @@
+rules:
+  - id: container-function
+    languages: [zig]
+    severity: ERROR
+    message: >
+      A call through a container, or through a parameter whose type is a pointer
+      to it, resolves to the function of that container.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)
