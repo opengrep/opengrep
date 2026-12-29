@@ -346,6 +346,98 @@ let yaml_unicode_tests () =
         | _ -> Alcotest.fail "Expected a sequence of two elements")
   in
   [
+    yaml "YAML preserves tag identity during Unicode anchor recovery" (fun () ->
+        let open AST_generic in
+        let check (source : string) (expected : string) =
+          let check_tag (expr : AST_generic.expr) =
+            match expr.e with
+            | Cast ({ t = TyN (Id ((tag, _), _)); _ }, _, _) ->
+                Alcotest.(check string) "tag" expected tag
+            | _ -> Alcotest.fail "Expected a tagged node"
+          in
+          UTmp.with_temp_file ~contents:source ~suffix:".yaml"
+            (fun (file : Fpath.t) ->
+              match program file with
+              | [ { s = ExprStmt (expr, _); _ } ] -> check_tag expr
+              | _ -> Alcotest.fail "Expected a YAML target");
+          match
+            Yaml_to_generic.any ~max_expansion_ratio ~max_expansion_difference
+              source
+          with
+          | E expr -> check_tag expr
+          | _ -> Alcotest.fail "Expected a YAML pattern"
+        in
+        check "!α &β \"é\"" "α";
+        check "&größe !α [é]" "α";
+        check "!α {key: é}" "α";
+        check "!0r &β value" "0r";
+        check "!!π &β value" "tag:yaml.org,2002:π";
+        check "!foo%3Aα &β value" "foo:α";
+        check "%TAG !α! tag:e,1:\n---\n!α!test &β value" "tag:e,1:test";
+        check "!%CE%B1 &β value" "α";
+        check "!<tag:example.org,2026:α> &β value" "tag:example.org,2026:α";
+        check "%TAG !t! tag:e,1:α\n---\n!t!β &größe value" "tag:e,1:αβ");
+    yaml "YAML rejects undeclared tag handles with identical masks" (fun () ->
+        List.iter
+          (fun (contents : string) ->
+            UTmp.with_temp_file ~contents ~suffix:".yaml"
+              (fun (file : Fpath.t) ->
+                match program file with
+                | exception Parsing_error.Other_error _ -> ()
+                | _ -> Alcotest.fail "Expected an undefined tag handle"))
+          [
+            "%TAG !α! tag:a:\n---\n!β!a value";
+            "%TAG !xx! tag:a:\n---\n!α!a value";
+            "%TAG !α! tag:a:\n---\n!xx!a value";
+          ]);
+    yaml "YAML locates the source tag and its scalar independently" (fun () ->
+        let open AST_generic in
+        let check (properties : string) (raw : string) (offset : int) =
+          let contents = properties ^ "ok\n" in
+          let location (t : Tok.t) =
+            let loc = Tok.unsafe_loc_of_tok t in
+            (loc.str, loc.pos.bytepos)
+          in
+          let check_token = Alcotest.(check (pair string int)) in
+          UTmp.with_temp_file ~contents ~suffix:".yaml" (fun (file : Fpath.t) ->
+              match program file with
+              | [ { s = ExprStmt ({ e = Cast (_, token, value); _ }, _); _ } ]
+                -> (
+                  check_token "source tag" (raw, offset) (location token);
+                  match value.e with
+                  | L (String (_, ("ok", t), _)) ->
+                      check_token "value"
+                        ("ok", String.length properties)
+                        (location t)
+                  | _ -> Alcotest.fail "Expected a plain string")
+              | _ -> Alcotest.fail "Expected one tagged scalar")
+        in
+        check "!!str &β " "!!str" 0;
+        check "!%CE%B1 &β " "!%CE%B1" 0;
+        check "&β !α " "!α" 4;
+        check "&β # α\n\u{feff}  !α " "!α" (String.length "&β # α\n\u{feff}  "));
+    yaml "YAML preserves a long tagged mapping key" (fun () ->
+        let open AST_generic in
+        let tag = String.concat "" (List.init 200 (fun (_ : int) -> "α")) in
+        let contents = "!" ^ tag ^ " key: value\n" in
+        UTmp.with_temp_file ~contents ~suffix:".yaml" (fun (file : Fpath.t) ->
+            match program file with
+            | [
+             {
+               s = ExprStmt ({ e = Container (Dict, (_, [ entry ], _)); _ }, _);
+               _;
+             };
+            ] -> (
+                match entry.e with
+                | Container (Tuple, (_, [ key; _ ], _)) -> (
+                    match key.e with
+                    | Cast ({ t = TyN (Id ((actual, _), _)); _ }, _, _) ->
+                        Alcotest.(check string) "tag on key" tag actual
+                    | _ -> Alcotest.fail "Expected a tagged key")
+                | _ -> Alcotest.fail "Expected a key and a value")
+            | _ -> Alcotest.fail "Expected a mapping"));
+    yaml "YAML container ranges after a Unicode tag" (fun () ->
+        check_containers "- !α &β \"é\"\n");
     yaml "YAML container ranges after a Unicode anchor and alias" (fun () ->
         check_containers "- [&α x, *α]\n");
     yaml "YAML container ranges after a Latin-1 byte" (fun () ->

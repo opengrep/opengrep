@@ -1,0 +1,8 @@
+entries:
+  # MATCH:
+  - key: !α &β "é"
+  # MATCH:
+  - key: &größe !α "é"
+  - key: !0r &β "é"
+  - key: !xx "é"
+  - key: !α "other"
