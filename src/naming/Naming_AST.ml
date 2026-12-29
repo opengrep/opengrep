@@ -1694,7 +1694,9 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
                   let sid = SId.of_tok ~binding:(fresh_binding env) ~file:env.file (snd id) in
                   let canonical =
                     dotted_to_canonical
-                      (module_of_import_string lang (s, tok) @ [ id ])
+                      (module_of_import_string ~drop_extension:true lang
+                         (s, tok)
+                      @ [ id ])
                   in
                   let resolved =
                     untyped_ent (ImportedEntity canonical, sid)
@@ -1706,7 +1708,9 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
                   let sid = SId.of_tok ~binding:(fresh_binding env) ~file:env.file (snd alias) in
                   let canonical =
                     dotted_to_canonical
-                      (module_of_import_string lang (s, tok) @ [ id ])
+                      (module_of_import_string ~drop_extension:true lang
+                         (s, tok)
+                      @ [ id ])
                   in
                   let resolved =
                     untyped_ent (ImportedEntity canonical, sid)
@@ -1724,7 +1728,9 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
                           (Js_import_specifier.of_string s) ->
                   let sid = SId.of_tok ~binding:(fresh_binding env) ~file:env.file (snd alias) in
                   let canonical =
-                    dotted_to_canonical (module_of_import_string lang (s, tok))
+                    dotted_to_canonical
+                      (module_of_import_string ~drop_extension:true lang
+                         (s, tok))
                   in
                   let resolved =
                     untyped_ent (ImportedModule canonical, sid)
@@ -1744,7 +1750,8 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
           (* for JS/TS, Go, Solidity *)
           let sid = SId.of_tok ~binding:(fresh_binding env) ~file:env.file (snd alias) in
           let canonical =
-            dotted_to_canonical (module_of_import_string lang (s, tok))
+            dotted_to_canonical
+              (module_of_import_string ~drop_extension:false lang (s, tok))
           in
           let resolved = untyped_ent (ImportedModule canonical, sid) in
           set_resolved env id_info resolved;

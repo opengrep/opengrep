@@ -24,6 +24,9 @@ import { f as httpsUrl } from 'https://esm.sh/child_process'
 import { f as jsrUrl } from 'jsr:@std/path'
 import { f as otherScheme } from 'zzz:child_process'
 import { f as percentEncodedScheme } from 'n%6fde:fs'
+import * as namespaceDottedActions from './user.actions'
+import * as namespaceDottedSelectors from './user.selectors'
+import * as namespaceUrl from 'https://esm.sh/jsonwebtoken'
 export { f as reexported } from './r'
 export * as reexportedNamespace from './r'
 import defaultBuiltin from 'node:fs'
@@ -61,6 +64,9 @@ httpsUrl()
 jsrUrl()
 otherScheme()
 percentEncodedScheme()
+namespaceDottedActions()
+namespaceDottedSelectors()
+namespaceUrl()
 reexported()
 reexportedNamespace()
 defaultBuiltin()

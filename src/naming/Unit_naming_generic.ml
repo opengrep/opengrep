@@ -209,10 +209,13 @@ let javascript_imports : (string * string list list) list =
     ("emptyBuiltin", [ [ "node:"; "f" ] ]);
     ("npmPackage", [ [ "fp"; "f" ] ]);
     ("scopedNpmPackage", [ [ "p"; "f" ] ]);
-    ("httpsUrl", [ [ "https://esm.sh/child_process"; "f" ] ]);
-    ("jsrUrl", [ [ "jsr:@std/path"; "f" ] ]);
+    ("httpsUrl", [ [ "child_process"; "f" ] ]);
+    ("jsrUrl", [ [ "path"; "f" ] ]);
     ("otherScheme", [ [ "zzz:child_process"; "f" ] ]);
     ("percentEncodedScheme", [ [ "n%6fde:fs"; "f" ] ]);
+    ("namespaceDottedActions", [ [ "user.actions" ] ]);
+    ("namespaceDottedSelectors", [ [ "user.selectors" ] ]);
+    ("namespaceUrl", [ [ "jsonwebtoken" ] ]);
     ("defaultBuiltin", [ [ "fs" ] ]);
     ("defaultBareBuiltin", [ [ "child_process" ] ]);
     ("defaultNodeOnlyTest", [ [ "node:test" ] ]);

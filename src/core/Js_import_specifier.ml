@@ -136,31 +136,15 @@ let of_string (str : string) : t =
             }
         else Package str
 
-(* Drop a trailing [.<ext>] suffix of ASCII identifier characters, leaving
-   leading dots intact (so [".ts"] and [".."] stay as written). *)
-let without_trailing_extension (segment : string) : string =
-  match String.rindex_opt segment '.' with
-  | Some (dot : int) when dot > 0 ->
-      let len = String.length segment in
-      let rec is_ext (i : int) : bool =
-        if i >= len then true
-        else
-          let c = segment.[i] in
-          (Char.Ascii.is_alphanum c || Char.equal c '_') && is_ext (i + 1)
-      in
-      if is_ext (dot + 1) then String.sub segment 0 dot else segment
-  | Some _
-  | None ->
-      segment
-
-let last_segment_name (segments : string list) : string list =
+let last_segment_name ~(drop_extension : bool) (segments : string list) :
+    string list =
   match List_.last_opt segments with
   | None -> []
   | Some (last : string) ->
-      if String.equal last ".." then [ last ]
-      else [ without_trailing_extension last ]
+      if String.equal last ".." || not drop_extension then [ last ]
+      else [ Filename_.fileprefix last ]
 
-let module_name (specifier : t) : string list =
+let module_name ~(drop_extension : bool) (specifier : t) : string list =
   let or_whole (str : string) (identifiers : string list) : string list =
     match identifiers with
     | [] -> [ str ]
@@ -170,11 +154,11 @@ let module_name (specifier : t) : string list =
   | Builtin { unprefixed_alias = false; path; _ } -> [ "node:" ^ path ]
   | Builtin { unprefixed_alias = true; path; _ }
   | Package path
-  | Relative path ->
+  | Relative path
+  | Url path ->
       Import_string.normalised_segments ~separators path
-      |> last_segment_name
+      |> last_segment_name ~drop_extension
       |> or_whole path
-  | Url url -> [ url ]
 
 let require_module_name (str : string) : string list =
   match of_string str with

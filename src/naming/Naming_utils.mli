@@ -8,7 +8,10 @@ val go_package_alias : string -> string
 (* The module that an import of the string refers to, as the identifiers by
    which name resolution qualifies the identifiers that the import binds. *)
 val module_of_import_string :
-  Lang.t -> string AST_generic.wrap -> AST_generic.ident list
+  drop_extension:bool ->
+  Lang.t ->
+  string AST_generic.wrap ->
+  AST_generic.ident list
 
 (* The module that a CommonJS [require] call refers to, keeping non-built-in
    specifiers as written. *)

@@ -51,13 +51,13 @@ let go_package_alias s =
   else (* default convention *)
     pkgbase
 
-let module_of_import_string (lang : Lang.t)
+let module_of_import_string ~(drop_extension : bool) (lang : Lang.t)
     ((str, tok) : string AST_generic.wrap) : AST_generic.ident list =
   let module_ =
     match lang with
     | Lang.Js
     | Lang.Ts ->
-        Js_import_specifier.(module_name (of_string str))
+        Js_import_specifier.(module_name ~drop_extension (of_string str))
     | Lang.Go -> [ go_package_alias str ]
     | Lang.Solidity ->
         [
