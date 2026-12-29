@@ -240,11 +240,11 @@ messages and documentation.
 
 ## Documentation and dependencies
 
-- Document user-facing features (commands, options, environment variables)
-  in the official documentation, https://opengrep.dev/docs/, when opening a
-  pull request: purpose, usage, options. The documentation is in the
-  repository `opengrep/opengrep.github.io`: open a pull request there and
-  link it from the opengrep one.
+- User-facing features (commands, options, environment variables) are
+  documented in the official documentation, https://opengrep.dev/docs/. It is
+  generated automatically from the code, pull request descriptions, commit
+  messages and tests, so a pull request description must fully describe every
+  user-facing feature the PR contributes.
 - Do not document features in README.md: it holds only the overview, the
   installation instructions and links.
 - `opam/semgrep.opam` is generated from `dune-project` and `make core` does
