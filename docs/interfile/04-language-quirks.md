@@ -23,12 +23,12 @@ Rust sets.
 | `rewrite_module_path` | Rewrite the path-derived module path.  `foo/bar/x.py` becomes `foo.bar.x`. | Python (drops a trailing `/__init__`), Lua (drops a trailing `/init`), OCaml (keeps the basename only, capitalised) |
 | `module_path_from_ast` | Extract the file's module or namespace from its AST, overriding the path-derived module path. | Java, Kotlin, C#, Scala (`package`, file-scoped `namespace`), PHP, Hack, C, C++ (the first `namespace`, else the global namespace), Clojure (`(ns ...)`) |
 | `normalize_import_specifier` | Rewrite a raw import specifier before it becomes a module key. | C, C++ (strip `.h`, `.hpp`, `.hh`, `.hxx`) |
-| `specifiers_name_files` | An import specifier is a file path, resolved against the files of the project, not a module path. | TypeScript/JavaScript, Lua, Dart, Bash, Circom, Solidity |
-| `specifiers_are_uris` | A specifier is a URI: one without a scheme is relative to the importing file, one with a scheme goes through the module paths. | Dart |
-| `bare_specifiers_relative_first` | A specifier without a leading dot is looked up relative to the importing file first, then through the module paths. | Bash, Circom |
+| `specifiers_are_uris` | A specifier is a URI: one without a scheme is relative to the importing file, a `package:` URI goes through the module paths, and any other scheme such as `dart:` refers to no project file. | Dart |
+| `specifier_kind` | Classifies a file-path specifier as `Relative_specifier`, `Bare_specifier`, `External_specifier`, `Relative_then_bare_specifier`, `Bare_then_relative_specifier`, or `Explicit_bare_specifier`.  Default: leading `.` is relative, everything else is bare. | TypeScript/JavaScript (`node:` external, `npm:` bare, other schemes explicit bare, leading `/` bare then relative, `./`/`../` relative, rest bare), Dart (`package:` bare, other schemes external, no scheme relative), Bash and Circom (no leading `.` relative then bare) |
+| `specifier_separators` | The characters that separate the segments of a specifier, on every host.  Default `['/']`. | C and C++ (`['\\'; '/']`), Lua (`['.'; '/']`) |
 | `file_imports_of_expr` | Recognise the expression statements that run files in the current scope, including the operands of `&&`, `\|\|` and `!`; each binds every top-level definition of its file. | Bash (`source f`, `. f`) |
 | `library_parts_of_ast` | The specifiers of the files that the `part` directives of a file add to its library. | Dart |
-| `specifier_candidates` | The file paths that a specifier may refer to. | TypeScript/JavaScript (source extensions, `index` files), Lua (dots as directory separators, `.lua`, `init.lua`) |
+| `specifier_candidates` | The file paths that a specifier may refer to. | TypeScript/JavaScript (source extensions, `index` files), Lua (`.lua`, `init.lua`) |
 | `path_import_binds_all_names` | `import "path";` without an alias binds every top-level definition of the file. | Solidity |
 | `wildcard_import_omits_underscore_names` | A wildcard import of a module without `__all__` leaves out the definitions whose identifier begins with an underscore.  Default `false`. | Python, Elixir, Dart |
 | `imports_bind_in_statement_order` | An import binds from its statement onward and rebinds an identifier that an earlier import bound: of the imports before a class that bind its parent through a wildcard import or through re-exports, the last one binds it, and of the wildcard re-exports of a module that bind a class, the last one binds it.  Elsewhere imports that bind the identifier to different classes bind it through neither. | Python |
@@ -77,6 +77,16 @@ Rust sets.
 | `package_clause_of_ast` | The file's `package` clause, which identifies a Go package together with the directory. | Go |
 | `method_owner_of_funcdef` | The class that a function definition is a method of, from its receiver. | Go |
 | `name_is_exported` | Whether an identifier is visible outside its file or package.  Default: every identifier. | Go (does not begin with a lower-case letter or `_`), Dart (does not begin with `_`) |
+
+Whether a language's import specifiers refer to project files rather than
+module paths lives in `Lang_config.import_specifiers_refer_to_files`
+(TypeScript/JavaScript, Lua, Dart, Bash, Circom and Solidity).  It gates
+both specifier resolution in `Project_index` and class lookup order in
+`Callee_resolution.class_qn_of_type_name`: where it holds, lookup consults
+the file's index scope before `Naming_AST`'s per-file `ImportedEntity`
+resolution (which does not carry the importing directory); elsewhere it
+consults the resolved import first, so an explicit import shadows a class
+of the same identifier in the importing file's package.
 
 ## Python
 
@@ -692,10 +702,11 @@ sibling namespaces visible without `:require`, so Clojure uses
 ## Solidity
 
 Solidity sets `walks_inheritance = true`, `method_member_scope =
-Members_in_class_scope`, `bases_listed_most_base_first = true`,
-`specifiers_name_files = true` and `path_import_binds_all_names = true`.
-Three `Lang_config`
-facts hold for Solidity: `overloads_by_type`, `inherited_overloads_merge`
+Members_in_class_scope`, `bases_listed_most_base_first = true` and
+`path_import_binds_all_names = true`.
+Four `Lang_config`
+facts hold for Solidity: `import_specifiers_refer_to_files`,
+`overloads_by_type`, `inherited_overloads_merge`
 and `super_follows_most_derived_order`.
 
 ### Path imports
@@ -703,7 +714,7 @@ and `super_follows_most_derived_order`.
 `import "./Base.sol";` without an alias brings every global symbol of
 the file into scope, including those whose identifier begins with an
 underscore.  The front end emits `ImportAs (FileName "./Base.sol",
-None)`.  `specifiers_name_files` resolves the specifier against the
+None)`.  `Lang_config.import_specifiers_refer_to_files` resolves the specifier against the
 files of the project, and `path_import_binds_all_names` makes
 `collect_imports` record the import as a wildcard import of that file.
 `wildcard_import_omits_underscore_names` is `false`, so
@@ -808,9 +819,10 @@ Inherited_members_after_lexical_scope`, `mixin_extends_lists_constraints
 = true`, `superclass_is_never_a_mixin = true`,
 `class_body_extra_parents = mixins_last_applied_first`,
 `superclass_position = Superclass_after_mixins`, a `name_is_exported`
-that rejects a leading underscore, `specifiers_name_files`,
-`specifiers_are_uris` and `discover_project = dart_discover`.  The
-`Lang_config` fact `super_follows_most_derived_order` holds for Dart.
+that rejects a leading underscore, `specifiers_are_uris = true`,
+`specifier_kind = uri_specifier_kind` and `discover_project = dart_discover`.
+The `Lang_config` facts `import_specifiers_refer_to_files` and
+`super_follows_most_derived_order` hold for Dart.
 
 ### Mixins
 
@@ -896,8 +908,9 @@ line of `pubspec.yaml` and maps `package:<name>/*` to `lib/*`
 
 ## Bash
 
-Bash sets `specifiers_name_files = true`, `bare_specifiers_relative_first
-= true` and `file_imports_of_expr = shell_source_imports`.  Its
+Bash sets `specifier_kind = relative_first_specifier_kind` and
+`file_imports_of_expr = shell_source_imports`, and
+`Lang_config.import_specifiers_refer_to_files` holds for Bash.  Its
 unqualified scope is `Per_file`.
 
 ### A command is a call
@@ -1018,7 +1031,7 @@ Limits:
 defined in the caller.  `shell_source_imports` recognises either command
 with a single literal argument, also as an operand of `&&` or `||`, and
 `collect_imports` records it as a wildcard import of that file.  With
-`bare_specifiers_relative_first`, a specifier is resolved from the
+`specifier_kind = relative_first_specifier_kind`, a specifier is resolved from the
 directory of the script first: `source lib.sh`
 (`tests/interfile/bash/source_bare/`), `source ./lib.sh`
 (`tests/interfile/bash/source_file/`) and `. ./lib.sh`
@@ -1081,8 +1094,9 @@ after `use 0x1::sinks;` and `use pkg::sinks;`.
 
 `include "lib.circom";` brings every template and function of the file
 into scope.  The front end emits `ImportAll (FileName "lib.circom")`.
-The Circom entry sets `specifiers_name_files`.  It also sets
-`bare_specifiers_relative_first`, so a specifier is looked up relative
+The Circom entry sets `specifier_kind = relative_first_specifier_kind`,
+and `Lang_config.import_specifiers_refer_to_files` holds for Circom, so a
+specifier is looked up relative
 to the including file first.  `wildcard_import_omits_underscore_names`
 is `false`, so definitions whose identifier begins with an underscore are
 bound (`tests/interfile/circom/include_file/`,

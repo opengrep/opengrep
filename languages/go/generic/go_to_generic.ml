@@ -703,9 +703,8 @@ let top_func () =
         G.DirectiveStmt (x |> G.d) |> G.s
   and import { i_path; i_kind; i_tok } =
     let module_name = G.FileName (wrap string i_path) in
-    let s, tok = i_path in
-    import_kind i_tok i_kind module_name (Filename.basename s, tok)
-  and import_kind itok kind module_name _id_no_more_used =
+    import_kind i_tok i_kind module_name
+  and import_kind itok kind module_name =
     match kind with
     | ImportOrig ->
         (* old: in Go, import "a/b/c" is really equivalent to import c "a/b/c",

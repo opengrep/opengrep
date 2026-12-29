@@ -786,7 +786,9 @@ let build_project_call_graph (type structure) (caps : < Cap.fork >)
         timed "call graph: include closures" (fun () ->
           match cfg.Index_lang_rules.unqualified_scope with
           | `Per_translation_unit ->
-            Include_map.build ~file_infos:indexed_files ~file_funcs_index
+            Include_map.build
+              ~separators:cfg.Index_lang_rules.specifier_separators
+              ~file_infos:indexed_files ~file_funcs_index
           | `Per_file
           | `Per_crate
           | `Per_constant_path
@@ -1211,7 +1213,7 @@ let run_pipeline (type structure) (caps : < Cap.fork >)
     | None -> Rust_crates.empty
   in
   let resolution =
-    if cfg.Index_lang_rules.specifiers_name_files then
+    if Lang_config.import_specifiers_refer_to_files lang then
       timed "specifier resolution" @@ fun () ->
       Module_paths.specifier_resolution_of_files ~cfg
         ~project_root:project_root_abs

@@ -37,14 +37,15 @@ let libraries_of_files ~(cfg : Index_lang_rules.t)
     (fun (libraries : libraries) (fi : file_info) ->
       List.fold_left
         (fun (libraries : libraries) (specifier : string) ->
-          match Fpath.of_string specifier with
-          | Ok (relative : Fpath.t) ->
-            Common.SMap.add
-              (Fpath.to_string
-                 (Fpath.normalize
-                    (Fpath.append (Fpath.parent fi.fi_file) relative)))
+          match
+            Module_paths.path_of_specifier
+              ~separators:cfg.Index_lang_rules.specifier_separators
+              ~dir:(Fpath.parent fi.fi_file) specifier
+          with
+          | Some (part : Fpath.t) ->
+            Common.SMap.add (Fpath.to_string part)
               (Fpath.normalize fi.fi_file) libraries
-          | Error _ -> libraries)
+          | None -> libraries)
         libraries
         (cfg.Index_lang_rules.library_parts_of_ast fi.fi_ast))
     Common.SMap.empty file_infos

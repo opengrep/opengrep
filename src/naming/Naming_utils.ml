@@ -32,7 +32,14 @@ let is_js_angular_decorator s =
 (* This extracts package aliases from Go import specifiers that users may find
  * convenient for rule-writing purposes. *)
 let go_package_alias s =
-  let pkgpath, pkgbase = Common2.dirs_and_base_of_file s in
+  let pkgpath, pkgbase =
+    match
+      List_.init_and_last_opt
+        (Import_string.path_segments ~separators:Import_string.slash s)
+    with
+    | Some (pkgpath, pkgbase) -> (pkgpath, pkgbase)
+    | None -> ([], s)
+  in
   if pkgbase =~ "v[0-9]+" then
     (* e.g. google.golang.org/api/youtube/v3 *)
     match pkgpath with
@@ -43,3 +50,27 @@ let go_package_alias s =
     matched1 pkgbase
   else (* default convention *)
     pkgbase
+
+let module_of_import_string ~(drop_extension : bool) (lang : Lang.t)
+    ((str, tok) : string AST_generic.wrap) : AST_generic.ident list =
+  let module_ =
+    match lang with
+    | Lang.Js
+    | Lang.Ts ->
+        Js_import_specifier.(module_name ~drop_extension (of_string str))
+    | Lang.Go -> [ go_package_alias str ]
+    | Lang.Solidity ->
+        [
+          Import_string.without_extension
+            ~extensions:(Lang.ext_of_lang Lang.Solidity)
+            (Import_string.last_segment ~separators:Import_string.slash str);
+        ]
+    | _ -> [ Import_string.last_segment ~separators:Import_string.slash str ]
+  in
+  List.map (fun (identifier : string) -> (identifier, tok)) module_
+
+let module_of_require_string ((str, tok) : string AST_generic.wrap) :
+    AST_generic.ident list =
+  List.map
+    (fun (identifier : string) -> (identifier, tok))
+    (Js_import_specifier.require_module_name str)

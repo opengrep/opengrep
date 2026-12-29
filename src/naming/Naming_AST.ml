@@ -1382,9 +1382,11 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
                   };
               _;
             } )
-        when lang =*= Lang.Js || lang =*= Lang.Ts ->
+        when Lang.is_js lang ->
           let sid = SId.of_tok ~binding:(fresh_binding env) ~file:env.file (snd id) in
-          let canonical = dotted_to_canonical [ file ] in
+          let canonical =
+            dotted_to_canonical (module_of_require_string file)
+          in
           let resolved = untyped_ent (ImportedModule canonical, sid) in
           set_resolved env id_info resolved;
           bind env Import add_current_scope id resolved
@@ -1415,8 +1417,7 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
                   };
               _;
             } )
-        when id_str = special_multivardef_pattern
-             && (lang =*= Lang.Js || lang =*= Lang.Ts) ->
+        when id_str = special_multivardef_pattern && Lang.is_js lang ->
           List.iter
             (function
               | F
@@ -1438,7 +1439,10 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
                     _;
                   } ->
                   let sid = SId.of_tok ~binding:(fresh_binding env) ~file:env.file (snd local_id) in
-                  let canonical = dotted_to_canonical [ file; imported_id ] in
+                  let canonical =
+                    dotted_to_canonical
+                      (module_of_require_string file @ [ imported_id ])
+                  in
                   let resolved =
                     untyped_ent (ImportedEntity canonical, sid)
                   in
@@ -1669,6 +1673,15 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
                   in
                   bind env import add id resolved)
             imported_names
+      (* JS: [export { x } from 'a'] and [export * as ns from 'a'] re-export
+         bindings without binding any identifier in the module. *)
+      | (ImportFrom (_, FileName _, _) | ImportAs (_, FileName _, _))
+        when List.exists
+               (function
+                 | KeywordAttr (Reexport, _) -> true
+                 | _ -> false)
+               x.d_attrs ->
+          ()
       | ImportFrom (_, FileName (s, tok), imported_names) ->
           List.iter
             (function
@@ -1679,9 +1692,12 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
                    * uses also Filename in 'from ...conf import x'.
                    *)
                   let sid = SId.of_tok ~binding:(fresh_binding env) ~file:env.file (snd id) in
-                  let _, b, _ = Filename_.dbe_of_filename_noext_ok s in
-                  let base = (b, tok) in
-                  let canonical = dotted_to_canonical [ base; id ] in
+                  let canonical =
+                    dotted_to_canonical
+                      (module_of_import_string ~drop_extension:true lang
+                         (s, tok)
+                      @ [ id ])
+                  in
                   let resolved =
                     untyped_ent (ImportedEntity canonical, sid)
                   in
@@ -1690,11 +1706,34 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
                 when Lang.is_js lang && fst id <> Ast_js.default_entity ->
                   (* for JS *)
                   let sid = SId.of_tok ~binding:(fresh_binding env) ~file:env.file (snd alias) in
-                  let _, b, _ = Filename_.dbe_of_filename_noext_ok s in
-                  let base = (b, tok) in
-                  let canonical = dotted_to_canonical [ base; id ] in
+                  let canonical =
+                    dotted_to_canonical
+                      (module_of_import_string ~drop_extension:true lang
+                         (s, tok)
+                      @ [ id ])
+                  in
                   let resolved =
                     untyped_ent (ImportedEntity canonical, sid)
+                  in
+                  set_resolved env id_info resolved;
+                  bind env import add alias resolved
+              (* JS: [import cp from 'node:child_process'] and
+                 [import cp from 'child_process'] bind the built-in module
+                 itself, whose default export is its [module.exports]. Other
+                 default imports stay unresolved so distinct files sharing a
+                 basename do not share one canonical name. *)
+              | _, Some (alias, id_info)
+                when Lang.is_js lang
+                     && Js_import_specifier.default_import_binds_module
+                          (Js_import_specifier.of_string s) ->
+                  let sid = SId.of_tok ~binding:(fresh_binding env) ~file:env.file (snd alias) in
+                  let canonical =
+                    dotted_to_canonical
+                      (module_of_import_string ~drop_extension:true lang
+                         (s, tok))
+                  in
+                  let resolved =
+                    untyped_ent (ImportedModule canonical, sid)
                   in
                   set_resolved env id_info resolved;
                   bind env import add alias resolved
@@ -1708,11 +1747,12 @@ class ['self] resolve_visitor (env : env) (lang : Lang.t) =
           set_resolved env id_info resolved;
           bind env import add alias resolved
       | ImportAs (_, FileName (s, tok), Some (alias, id_info)) ->
-          (* for Go *)
+          (* for JS/TS, Go, Solidity *)
           let sid = SId.of_tok ~binding:(fresh_binding env) ~file:env.file (snd alias) in
-          let pkgname = go_package_alias s in
-          let base = (pkgname, tok) in
-          let canonical = dotted_to_canonical [ base ] in
+          let canonical =
+            dotted_to_canonical
+              (module_of_import_string ~drop_extension:false lang (s, tok))
+          in
           let resolved = untyped_ent (ImportedModule canonical, sid) in
           set_resolved env id_info resolved;
           bind env import add alias resolved

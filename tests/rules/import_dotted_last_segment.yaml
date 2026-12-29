@@ -1,0 +1,19 @@
+rules:
+- id: dotted-last-segment-chart
+  languages: [typescript]
+  severity: INFO
+  message: >-
+    Named import from chart.js qualifies under chart.
+  pattern: new chart.Chart(...)
+- id: dotted-last-segment-socket
+  languages: [typescript]
+  severity: INFO
+  message: >-
+    Named import from socket.io qualifies under socket.
+  pattern: socket.Server(...)
+- id: dotted-last-segment-model
+  languages: [typescript]
+  severity: INFO
+  message: >-
+    Named import from ./user.model qualifies under user.
+  pattern: user.f(...)

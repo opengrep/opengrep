@@ -13,6 +13,7 @@ type module_files = {
   mf_modules : Names.Module_qn.t Common.SMap.t;
   mf_paths : path_entry list;
   mf_candidates : Fpath.t -> string list;
+  mf_separators : char list;
 }
 
 type specifier_resolution =
@@ -49,53 +50,127 @@ let matched (pattern : path_pattern) (specifier : string) : string option =
     if String.equal exact specifier then Some "" else None
   | Pattern_wildcard { before; after } -> captured ~before ~after specifier
 
-let substituted (pattern : path_pattern) (capture : string) : string =
-  match pattern with
-  | Pattern_exact (exact : string) -> exact
-  | Pattern_wildcard { before; after } -> before ^ capture ^ after
-
 let module_of_candidates (files : module_files) (candidates : string list)
     : Names.Module_qn.t option =
   List.find_map
     (fun (candidate : string) -> Common.SMap.find_opt candidate files.mf_modules)
     candidates
 
+let is_catch_all (pattern : path_pattern) : bool =
+  match pattern with
+  | Pattern_wildcard { before = ""; after = "" } -> true
+  | Pattern_exact _
+  | Pattern_wildcard _ -> false
+
+(* Split leading "./" and "../" components using non-dot separators so that
+   languages with '.' as a module separator (Lua [require("./lib.util")])
+   preserve the relative prefix while splitting the module path on '.'. *)
+let split_relative_prefix ~(path_separators : char list)
+    ~(separators : char list) (specifier : string) : string list =
+  let rec peel (acc : string list) (parts : string list) : string list =
+    match parts with
+    | (("." | "..") as dot) :: rest -> peel (dot :: acc) rest
+    | [] -> List.rev acc
+    | rest ->
+      List.rev acc
+      @ List.concat_map (Import_string.segments ~separators) rest
+  in
+  peel [] (Import_string.segments ~separators:path_separators specifier)
+
+let path_of_specifier ~(separators : char list) ~(dir : Fpath.t)
+    (specifier : string) : Fpath.t option =
+  let path_separators =
+    List.filter (fun (c : char) -> not (Char.equal c '.')) separators
+  in
+  let base, raw_segments =
+    match Import_string.segments ~separators:path_separators specifier with
+    | "" :: _ :: _ as segs ->
+      let volume, _ = Fpath.split_volume dir in
+      ( Fpath.v (volume ^ Fpath.dir_sep),
+        List.concat_map (Import_string.segments ~separators) segs )
+    | drive :: (_ :: _ as rest)
+      when (not (String.equal Fpath.dir_sep "/"))
+           && Import_string.is_windows_drive drive ->
+      ( Fpath.v (drive ^ Fpath.dir_sep),
+        List.concat_map (Import_string.segments ~separators) rest )
+    | _ -> (dir, split_relative_prefix ~path_separators ~separators specifier)
+  in
+  let segments =
+    List.filter
+      (fun (segment : string) ->
+        not (String.equal segment "" || String.equal segment "."))
+      raw_segments
+  in
+  if List.for_all Fpath.is_seg segments then
+    Some (Fpath.normalize (List.fold_left Fpath.add_seg base segments))
+  else None
+
+let path_of_substituted_target ~(separators : char list)
+    (target : path_pattern) (capture : string) : Fpath.t option =
+  let of_path_string (path : string) : Fpath.t option =
+    match Fpath.of_string path with
+    | Ok (p : Fpath.t) -> Some (p |> Fpath.normalize |> Fpath.rem_empty_seg)
+    | Error _ -> None
+  in
+  match target with
+  | Pattern_exact (exact : string) -> of_path_string exact
+  | Pattern_wildcard { before; after } ->
+    let segments = Import_string.segments ~separators capture in
+    if List.for_all Fpath.is_seg segments then
+      of_path_string
+        (before ^ String.concat Fpath.dir_sep segments ^ after)
+    else None
+
 let module_of_relative (files : module_files) ~(current_file : Fpath.t)
     (specifier : string) : Names.Module_qn.t option =
-  module_of_candidates files
-    (files.mf_candidates
-       (Fpath.append (Fpath.parent current_file) (Fpath.v specifier)
-        |> Fpath.normalize |> Fpath.rem_empty_seg))
+  Option.bind
+    (path_of_specifier ~separators:files.mf_separators
+       ~dir:(Fpath.parent current_file) specifier)
+    (fun (path : Fpath.t) ->
+      module_of_candidates files
+        (files.mf_candidates (Fpath.rem_empty_seg path)))
 
-let module_of_bare (files : module_files) (specifier : string)
-    : Names.Module_qn.t option =
+let module_of_bare ~(allow_catch_all : bool) (files : module_files)
+    (specifier : string) : Names.Module_qn.t option =
   List.find_map
     (fun (entry : path_entry) ->
-      match matched entry.pe_pattern specifier with
-      | None -> None
-      | Some (capture : string) ->
-        List.find_map
-          (fun (target : path_pattern) ->
-            module_of_candidates files
-              (files.mf_candidates
-                 (Fpath.v (substituted target capture) |> Fpath.normalize
-                  |> Fpath.rem_empty_seg)))
-          entry.pe_targets)
+      if (not allow_catch_all) && is_catch_all entry.pe_pattern then None
+      else
+        match matched entry.pe_pattern specifier with
+        | None -> None
+        | Some (capture : string) ->
+          List.find_map
+            (fun (target : path_pattern) ->
+              Option.bind
+                (path_of_substituted_target ~separators:files.mf_separators
+                   target capture)
+                (fun (path : Fpath.t) ->
+                  module_of_candidates files (files.mf_candidates path)))
+            entry.pe_targets)
     files.mf_paths
 
-let module_of_specifier (files : module_files) ~(uri : bool)
-    ~(relative_first : bool) ~(current_file : Fpath.t) (specifier : string)
+let module_of_specifier (files : module_files)
+    ~(kind : string -> Index_lang_rules.specifier_kind)
+    ~(current_file : Fpath.t) (specifier : string)
     : Names.Module_qn.t option =
   if String.length specifier = 0 then None
-  else if Char.equal specifier.[0] '.' then
-    module_of_relative files ~current_file specifier
-  else if uri && not (String.contains specifier ':') then
-    module_of_relative files ~current_file specifier
-  else if relative_first then
-    match module_of_relative files ~current_file specifier with
-    | Some _ as found -> found
-    | None -> module_of_bare files specifier
-  else module_of_bare files specifier
+  else
+    match kind specifier with
+    | Index_lang_rules.External_specifier -> None
+    | Index_lang_rules.Relative_specifier ->
+      module_of_relative files ~current_file specifier
+    | Index_lang_rules.Bare_specifier ->
+      module_of_bare ~allow_catch_all:true files specifier
+    | Index_lang_rules.Explicit_bare_specifier ->
+      module_of_bare ~allow_catch_all:false files specifier
+    | Index_lang_rules.Relative_then_bare_specifier -> (
+      match module_of_relative files ~current_file specifier with
+      | Some _ as found -> found
+      | None -> module_of_bare ~allow_catch_all:true files specifier)
+    | Index_lang_rules.Bare_then_relative_specifier -> (
+      match module_of_bare ~allow_catch_all:false files specifier with
+      | Some _ as found -> found
+      | None -> module_of_relative files ~current_file specifier)
 
 let module_qn_of_file ~(cfg : Index_lang_rules.t)
     ~(go_modules : Go_modules.t) ~(rust_crates : Rust_crates.t)
@@ -155,7 +230,8 @@ let specifier_resolution_of_files ~(cfg : Index_lang_rules.t)
             { pe_pattern = pattern_of_string key;
               pe_targets = List.map pattern_of_string targets })
           paths;
-      mf_candidates = cfg.Index_lang_rules.specifier_candidates }
+      mf_candidates = cfg.Index_lang_rules.specifier_candidates;
+      mf_separators = cfg.Index_lang_rules.specifier_separators }
 
 let relative_head ~(cfg : Index_lang_rules.t) (segment : string)
     : Index_lang_rules.relative_module option =
@@ -230,9 +306,7 @@ let module_name_string ~(cfg : Index_lang_rules.t)
         (Names.Module_qn.of_string
            (cfg.Index_lang_rules.normalize_import_specifier spec))
     | Specifier_names_file (files : module_files) ->
-      module_of_specifier files
-        ~uri:cfg.Index_lang_rules.specifiers_are_uris
-        ~relative_first:cfg.Index_lang_rules.bare_specifiers_relative_first
+      module_of_specifier files ~kind:cfg.Index_lang_rules.specifier_kind
         ~current_file spec)
   | G.DottedName (((head : string), _) :: (rest : G.ident list) as parts) -> (
     match relative_head ~cfg head with
@@ -253,7 +327,7 @@ let module_name_string ~(cfg : Index_lang_rules.t)
             | _ :: _ ->
               head ^ ":" ^ String.concat "/" (List.map fst rest)
           in
-          module_of_specifier files ~uri:true ~relative_first:false
+          module_of_specifier files ~kind:cfg.Index_lang_rules.specifier_kind
             ~current_file uri
         | true, Specifier_is_module_name
         | false, _ -> of_dotted parts)

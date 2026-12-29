@@ -1307,13 +1307,11 @@ let class_qn_in_module_of ~(func_lookup : Func_lookup.t)
     | Some (Func_lookup.Attr_module _)
     | None -> None)
 
-let class_qn_of_type_name ~(func_lookup : Func_lookup.t)
+let class_qn_of_type_name ~(lang : Lang.t) ~(func_lookup : Func_lookup.t)
     ~(caller_parent_path : IL.name option list)
     ~(owner : Names.Class_qn.t option) (name : G.name)
     : Names.Class_qn.t option =
-  match class_qn_of_resolution ~func_lookup name with
-  | Some _ as resolved -> resolved
-  | None -> (
+  let from_scope () : Names.Class_qn.t option =
     match name with
     | G.IdQualified { G.name_middle = Some (G.QDots (_ :: _)); _ } ->
       Option.bind (dotted_chain_of_name name)
@@ -1342,21 +1340,37 @@ let class_qn_of_type_name ~(func_lookup : Func_lookup.t)
                 (constant_in_nesting ~func_lookup ~caller_parent_path)
             with
             | Some _ as resolved -> resolved
-            | None -> class_in_scope ~func_lookup ~caller_parent_path bare_name)))
+            | None -> class_in_scope ~func_lookup ~caller_parent_path bare_name))
+  in
+  (* Where import specifiers refer to files, the per-file [ImportedEntity]
+     path does not carry the importing file's directory and can collide with
+     a module of the same name at the project root, so consult the file's
+     index scope first. Elsewhere the resolved import is already a qualified
+     name and outranks a class of the same name in the importing file's
+     package. *)
+  if Lang_config.import_specifiers_refer_to_files lang then
+    match from_scope () with
+    | Some _ as resolved -> resolved
+    | None -> class_qn_of_resolution ~func_lookup name
+  else
+    match class_qn_of_resolution ~func_lookup name with
+    | Some _ as resolved -> resolved
+    | None -> from_scope ()
 
 let declared_class_name_of_ty (ty : G.type_) : G.name option =
   match Ty_bare_name.dotted_class_name_of_ty ty with
   | Some _ as dotted -> dotted
   | None -> Ty_bare_name.qualified_class_name_of_ty ty
 
-let return_type_class_qn ~(func_lookup : Func_lookup.t)
+let return_type_class_qn ~(lang : Lang.t) ~(func_lookup : Func_lookup.t)
     ~(caller_parent_path : IL.name option list) (funcs : func_info list)
     : Names.Class_qn.t option =
   List.find_map
     (fun (f : func_info) ->
       Option.bind f.fdef.G.frettype (fun (ty : G.type_) ->
         Option.bind (declared_class_name_of_ty ty)
-          (class_qn_of_type_name ~func_lookup ~caller_parent_path ~owner:None)))
+          (class_qn_of_type_name ~lang ~func_lookup ~caller_parent_path
+             ~owner:None)))
     funcs
 
 let rec receiver_class_qn ~(lang : Lang.t) ~(func_lookup : Func_lookup.t)
@@ -1376,7 +1390,8 @@ let rec receiver_class_qn ~(lang : Lang.t) ~(func_lookup : Func_lookup.t)
       Option.bind
         (Option.bind (Ty_bare_name.instance_or_declared_type id_info)
            declared_class_name_of_ty)
-        (class_qn_of_type_name ~func_lookup ~caller_parent_path ~owner:None)
+        (class_qn_of_type_name ~lang ~func_lookup ~caller_parent_path
+           ~owner:None)
   | G.Call (callee, _)
     when Option.is_some
            (class_constructed_by ~lang ~func_lookup ~caller_parent_path callee)
@@ -1390,8 +1405,8 @@ let rec receiver_class_qn ~(lang : Lang.t) ~(func_lookup : Func_lookup.t)
     | Some (Bound_class (class_qn : Names.Class_qn.t)) -> Some class_qn
     | Some (Bound_functions (funcs : func_info list))
       when Option.is_some
-             (return_type_class_qn ~func_lookup ~caller_parent_path funcs) ->
-      return_type_class_qn ~func_lookup ~caller_parent_path funcs
+             (return_type_class_qn ~lang ~func_lookup ~caller_parent_path funcs) ->
+      return_type_class_qn ~lang ~func_lookup ~caller_parent_path funcs
     | Some (Bound_functions _)
     | Some (Bound_object _)
     | Some (Bound_module _)
@@ -1403,19 +1418,19 @@ let rec receiver_class_qn ~(lang : Lang.t) ~(func_lookup : Func_lookup.t)
             (Type_state.method_return type_state
                ~class_name:(Names.Class_qn.bare_name owner)
                ~method_name)
-            (class_qn_of_type_name ~func_lookup ~caller_parent_path
+            (class_qn_of_type_name ~lang ~func_lookup ~caller_parent_path
                ~owner:(Some owner)))
       | _ -> None))
   | G.New (_, (ty : G.type_), _, _) ->
     Option.bind (declared_class_name_of_ty ty)
-      (class_qn_of_type_name ~func_lookup ~caller_parent_path ~owner:None)
+      (class_qn_of_type_name ~lang ~func_lookup ~caller_parent_path ~owner:None)
   | G.DotAccess (inner, _, G.FN (G.Id ((field_name, _), _))) ->
     Option.bind (of_receiver inner) (fun (owner : Names.Class_qn.t) ->
       Option.bind
         (Type_state.field_type_for_caller type_state
            ~class_name:(Names.Class_qn.bare_name owner) ~field_name
            ~caller_dir:None)
-        (class_qn_of_type_name ~func_lookup ~caller_parent_path
+        (class_qn_of_type_name ~lang ~func_lookup ~caller_parent_path
                ~owner:(Some owner)))
   | _ -> None
 
@@ -1424,7 +1439,7 @@ let receiver_parameter_type (f : func_info) : G.type_ option =
   | G.ParamReceiver { G.ptype = Some (ty : G.type_); _ } :: _ -> Some ty
   | _ -> None
 
-let extension_functions ~(func_lookup : Func_lookup.t)
+let extension_functions ~(lang : Lang.t) ~(func_lookup : Func_lookup.t)
     ~(caller_parent_path : IL.name option list)
     ~(receiver_qn : Names.Class_qn.t) (method_name : string) : func_info list =
   (let nearest = entries_in_scope ~func_lookup ~caller_parent_path method_name in
@@ -1438,8 +1453,8 @@ let extension_functions ~(func_lookup : Func_lookup.t)
        | None -> false
        | Some (type_name : G.name) -> (
          match
-           class_qn_of_type_name ~func_lookup ~caller_parent_path ~owner:None
-             type_name
+           class_qn_of_type_name ~lang ~func_lookup ~caller_parent_path
+             ~owner:None type_name
          with
          | Some (declared : Names.Class_qn.t) ->
            Names.Class_qn.equal declared receiver_qn
@@ -1619,7 +1634,7 @@ let identify_callee_interfile ~(lang : Lang.t)
         | Some _ as resolved -> resolved
         | None ->
           pick
-            (extension_functions ~func_lookup ~caller_parent_path
+            (extension_functions ~lang ~func_lookup ~caller_parent_path
                ~receiver_qn:class_qn method_name)))))
   | G.N (G.IdQualified _) ->
     of_target (binding_of_name_callee ~func_lookup ~caller_parent_path callee)

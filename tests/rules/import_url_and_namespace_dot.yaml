@@ -1,0 +1,25 @@
+rules:
+- id: url-import-jsonwebtoken
+  languages: [typescript]
+  severity: INFO
+  message: >-
+    Imports from URL specifiers qualify under their last segment.
+  pattern: jsonwebtoken.sign(...)
+- id: namespace-distinct-ternary
+  languages: [typescript]
+  severity: INFO
+  message: >-
+    Namespace imports whose last segments differ after a dot stay distinct.
+  pattern: "$C ? $X : $X"
+- id: namespace-distinct-call
+  languages: [typescript]
+  severity: INFO
+  message: >-
+    Namespace imports whose last segments differ after a dot stay distinct.
+  pattern: foo($X, $X)
+- id: namespace-fs-read
+  languages: [typescript]
+  severity: INFO
+  message: >-
+    Namespace import from ./fs.mock does not qualify as fs.
+  pattern: fs.readFile(...)

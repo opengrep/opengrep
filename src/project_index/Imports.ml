@@ -227,9 +227,8 @@ let collect_imports ~(cfg : Index_lang_rules.t)
              (match cfg.Index_lang_rules.unqualified_scope with
               | `Per_directory
               | `Per_go_package ->
-                (match Fpath.of_string spec with
-                 | Ok path -> Fpath.basename path
-                 | Error _ -> spec)
+                Import_string.last_segment
+                  ~separators:cfg.Index_lang_rules.specifier_separators spec
               | `Per_module -> ""
               | `Per_file
               | `Per_crate

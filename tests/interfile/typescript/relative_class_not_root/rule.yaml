@@ -1,0 +1,12 @@
+rules:
+  - id: relative-class-not-root
+    languages: [typescript]
+    severity: ERROR
+    message: Relative class import resolves to the importing directory's module, not a same-path module at the project root.
+    mode: taint
+    options:
+      taint_interfile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

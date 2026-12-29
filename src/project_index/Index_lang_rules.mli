@@ -70,6 +70,27 @@ type binding_kind =
   | Own_definition
   | Package_member
 
+type specifier_kind =
+  (* A file relative to the importing file. *)
+  | Relative_specifier
+  (* A module found through the module paths of the project. *)
+  | Bare_specifier
+  (* Never a file of the project: a module of the runtime (Node [node:fs],
+     Dart [dart:io]). *)
+  | External_specifier
+  (* A file relative to the importing file when there is one, otherwise a
+     module found through the module paths (Circom [include], Bash
+     [source]). *)
+  | Relative_then_bare_specifier
+  (* A module found through the module paths first, otherwise a file path
+     (TypeScript [/...] which may match a [tsconfig.json] alias such as
+     ["/@/*"] before the file system root). *)
+  | Bare_then_relative_specifier
+  (* Matches explicit module path entries only, never a catch-all ["*"]
+     entry (TypeScript non-built-in scheme specifiers such as [app:util] or
+     [https://...]). *)
+  | Explicit_bare_specifier
+
 type t = {
   is_init_file : Fpath.t -> bool;
   is_stub_file : Fpath.t -> bool;
@@ -77,11 +98,11 @@ type t = {
   rewrite_module_path : string -> string;
   module_path_from_ast : G.program -> string option;
   normalize_import_specifier : string -> string;
-  specifiers_name_files : bool;
   specifiers_are_uris : bool;
-  (* A specifier without a leading dot refers to a file relative to the
-     importing file before one on the library paths (Circom [include]). *)
-  bare_specifiers_relative_first : bool;
+  specifier_kind : string -> specifier_kind;
+  (* The characters that separate the segments of a specifier, on every host
+     (C [#include "dir\file.h"]). *)
+  specifier_separators : char list;
   (* The specifiers of the files that an expression statement runs in the
      current scope (Bash [source f], [. f]); each binds every top-level name
      of its file. *)

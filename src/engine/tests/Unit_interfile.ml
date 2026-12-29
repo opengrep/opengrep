@@ -4,6 +4,7 @@ open Common
 open Fpath_.Operators
 module TCM = Test_compare_matches
 module RP = Core_result
+module PI = Opengrep_project_index
 
 let interfile_tests_path = "tests/interfile"
 
@@ -228,6 +229,260 @@ let regression_tests (caps : Core_scan.caps) : Testo.t list =
          Fpath.(root / "python" / "depth_unbounded"));
   ]
 
+(* The module that a specifier in [current_file] refers to, given synthetic
+   project files [files] and path mappings [paths]. The files exist only in
+   the map, so their paths may hold a ':'. *)
+let module_of_specifier_for ~(cfg : PI.Index_lang_rules.t)
+    ~(paths : (string * string list) list) ~(current_file : Fpath.t)
+    (files : Fpath.t list) (specifier : string) : Names.Module_qn.t option =
+  let resolution =
+    PI.Module_paths.specifier_resolution_of_files ~cfg
+      ~project_root:(Fpath.v "/project") ~paths files
+  in
+  PI.Module_paths.module_name_string ~cfg ~resolution ~current_file
+    ~current_module_path:Names.Module_qn.empty
+    ~own_module_names:SMap.empty ~is_init_file:false
+    (AST_generic.FileName (specifier, Tok.unsafe_fake_tok specifier))
+
+let typescript_module_of_specifier (files : Fpath.t list) (specifier : string)
+    : Names.Module_qn.t option =
+  module_of_specifier_for ~cfg:PI.Index_lang_rules.typescript
+    ~paths:[ ("*", [ "/project/src/*" ]) ]
+    ~current_file:(Fpath.v "/project/src/main.ts")
+    files specifier
+
+let lua_module_of_specifier (files : Fpath.t list) (specifier : string)
+    : Names.Module_qn.t option =
+  module_of_specifier_for ~cfg:PI.Index_lang_rules.lua
+    ~paths:[ ("*", [ "/project/*" ]) ]
+    ~current_file:(Fpath.v "/project/main.lua")
+    files specifier
+
+let dart_module_of_specifier (files : Fpath.t list) (specifier : string)
+    : Names.Module_qn.t option =
+  module_of_specifier_for ~cfg:PI.Index_lang_rules.dart
+    ~paths:[ ("package:app/*", [ "/project/lib/*" ]) ]
+    ~current_file:(Fpath.v "/project/lib/main.dart")
+    files specifier
+
+let specifier_tests : Testo.t list =
+  [
+    Testo.create "typescript: a node: specifier refers to no project file"
+      (fun () ->
+        Alcotest.(check bool)
+          "node:child_process resolves to a project file" false
+          (Option.is_some
+             (typescript_module_of_specifier
+                [ Fpath.v "/project/src/node:child_process.ts" ]
+                "node:child_process")));
+    Testo.create "typescript: a bare specifier refers to the file of its path"
+      (fun () ->
+        Alcotest.(check bool)
+          "child_process resolves to a project file" true
+          (Option.is_some
+             (typescript_module_of_specifier
+                [ Fpath.v "/project/src/child_process.ts" ]
+                "child_process")));
+    Testo.create
+      "typescript: a specifier without extension resolves to .mjs and prefers \
+       .ts"
+      (fun () ->
+        Alcotest.(check bool)
+          "./foo resolves to foo.mjs" true
+          (Option.is_some
+             (typescript_module_of_specifier
+                [ Fpath.v "/project/src/foo.mjs" ]
+                "./foo"));
+        Alcotest.(check bool)
+          "./foo resolves to foo.mts" true
+          (Option.is_some
+             (typescript_module_of_specifier
+                [ Fpath.v "/project/src/foo.mts" ]
+                "./foo"));
+        Alcotest.(check bool)
+          "./foo resolves to foo.cjs" true
+          (Option.is_some
+             (typescript_module_of_specifier
+                [ Fpath.v "/project/src/foo.cjs" ]
+                "./foo")));
+    Testo.create "typescript: a URL specifier refers to no project file"
+      (fun () ->
+        Alcotest.(check bool)
+          "https://esm.sh/x resolves to a project file" false
+          (Option.is_some
+             (typescript_module_of_specifier
+                [ Fpath.v "/project/src/https:/esm.sh/x.ts" ]
+                "https://esm.sh/x")));
+    Testo.create "typescript: a .mjs specifier refers to no .ts file"
+      (fun () ->
+        Alcotest.(check bool)
+          "./foo.mjs resolves to foo.ts" false
+          (Option.is_some
+             (typescript_module_of_specifier
+                [ Fpath.v "/project/src/foo.ts" ]
+                "./foo.mjs")));
+    Testo.create "typescript: a .mjs specifier refers to the .mts file"
+      (fun () ->
+        Alcotest.(check bool)
+          "./foo.mjs resolves to foo.mts" true
+          (Option.is_some
+             (typescript_module_of_specifier
+                [ Fpath.v "/project/src/foo.mts" ]
+                "./foo.mjs")));
+    Testo.create "typescript: an absolute specifier refers to the file of its path"
+      (fun () ->
+        Alcotest.(check bool)
+          "/project/src/util resolves to a project file" true
+          (Option.is_some
+             (typescript_module_of_specifier
+                [ Fpath.v "/project/src/util.ts" ]
+                "/project/src/util")));
+    Testo.create
+      "typescript: a single-segment absolute specifier does not resolve \
+       relative to the importer"
+      (fun () ->
+        Alcotest.(check bool)
+          "/foo does not resolve to /project/src/foo.ts" false
+          (Option.is_some
+             (typescript_module_of_specifier
+                [ Fpath.v "/project/src/foo.ts" ]
+                "/foo"));
+        Alcotest.(check bool)
+          "/foo resolves to /foo.ts" true
+          (Option.is_some
+             (typescript_module_of_specifier [ Fpath.v "/foo.ts" ] "/foo")));
+    Testo.create
+      "typescript: an explicit .ts or .mts specifier refers to no .js or .mjs \
+       file"
+      (fun () ->
+        Alcotest.(check bool)
+          "./foo.ts resolves to foo.js" false
+          (Option.is_some
+             (typescript_module_of_specifier
+                [ Fpath.v "/project/src/foo.js" ]
+                "./foo.ts"));
+        Alcotest.(check bool)
+          "./foo.mts resolves to foo.mjs" false
+          (Option.is_some
+             (typescript_module_of_specifier
+                [ Fpath.v "/project/src/foo.mjs" ]
+                "./foo.mts")));
+    Testo.create "typescript: paths wildcard with prefix and suffix resolves"
+      (fun () ->
+        Alcotest.(check bool)
+          "@app/util resolves to /project/src/mod-util.ts" true
+          (Option.is_some
+             (module_of_specifier_for ~cfg:PI.Index_lang_rules.typescript
+                ~paths:[ ("@app/*", [ "/project/src/mod-*.ts" ]) ]
+                ~current_file:(Fpath.v "/project/src/main.ts")
+                [ Fpath.v "/project/src/mod-util.ts" ]
+                "@app/util")));
+    Testo.create
+      "typescript: paths aliases with scheme, leading slash, or boundary \
+       slash resolve"
+      (fun () ->
+        Alcotest.(check bool)
+          "app:util resolves via app:* path entry" true
+          (Option.is_some
+             (module_of_specifier_for ~cfg:PI.Index_lang_rules.typescript
+                ~paths:[ ("app:*", [ "/project/src/lib/*" ]) ]
+                ~current_file:(Fpath.v "/project/src/main.ts")
+                [ Fpath.v "/project/src/lib/util.ts" ]
+                "app:util"));
+        Alcotest.(check bool)
+          "/@/utils/a resolves via /@/* path entry" true
+          (Option.is_some
+             (module_of_specifier_for ~cfg:PI.Index_lang_rules.typescript
+                ~paths:[ ("/@/*", [ "/project/src/*" ]) ]
+                ~current_file:(Fpath.v "/project/src/main.ts")
+                [ Fpath.v "/project/src/utils/a.ts" ]
+                "/@/utils/a"));
+        Alcotest.(check bool)
+          "@app/foo resolves via @app* -> /project/src/app*" true
+          (Option.is_some
+             (module_of_specifier_for ~cfg:PI.Index_lang_rules.typescript
+                ~paths:[ ("@app*", [ "/project/src/app*" ]) ]
+                ~current_file:(Fpath.v "/project/src/main.ts")
+                [ Fpath.v "/project/src/app/foo.ts" ]
+                "@app/foo")));
+    Testo.create "lua: dotted module specifier resolves under project root"
+      (fun () ->
+        Alcotest.(check bool)
+          "a.b resolves to /project/a/b.lua" true
+          (Option.is_some
+             (lua_module_of_specifier
+                [ Fpath.v "/project/a/b.lua" ]
+                "a.b")));
+    Testo.create "lua: mixed dot and slash specifier resolves under project root"
+      (fun () ->
+        Alcotest.(check bool)
+          "a.b/c resolves to /project/a/b/c.lua" true
+          (Option.is_some
+             (lua_module_of_specifier
+                [ Fpath.v "/project/a/b/c.lua" ]
+                "a.b/c")));
+    Testo.create "lua: colon in specifier stays under project root"
+      (fun () ->
+        Alcotest.(check bool)
+          "a:b does not resolve to /project/b.lua" false
+          (Option.is_some
+             (lua_module_of_specifier
+                [ Fpath.v "/project/b.lua" ]
+                "a:b")));
+    Testo.create
+      "lua: relative ./ and ../ specifiers resolve from the importer directory"
+      (fun () ->
+        let resolve (files : Fpath.t list) (specifier : string) : bool =
+          Option.is_some
+            (module_of_specifier_for ~cfg:PI.Index_lang_rules.lua
+               ~paths:[ ("*", [ "/project/*" ]) ]
+               ~current_file:(Fpath.v "/project/sub/main.lua")
+               files specifier)
+        in
+        Alcotest.(check bool)
+          "./foo resolves to /project/sub/foo.lua" true
+          (resolve [ Fpath.v "/project/sub/foo.lua" ] "./foo");
+        Alcotest.(check bool)
+          "./foo does not resolve to /foo.lua" false
+          (resolve [ Fpath.v "/foo.lua" ] "./foo");
+        Alcotest.(check bool)
+          "../foo resolves to /project/foo.lua" true
+          (resolve [ Fpath.v "/project/foo.lua" ] "../foo");
+        Alcotest.(check bool)
+          "../foo does not resolve to /foo.lua" false
+          (resolve [ Fpath.v "/foo.lua" ] "../foo");
+        Alcotest.(check bool)
+          "./lib.util resolves to /project/sub/lib/util.lua" true
+          (resolve [ Fpath.v "/project/sub/lib/util.lua" ] "./lib.util");
+        Alcotest.(check bool)
+          "../lib.util resolves to /project/lib/util.lua" true
+          (resolve [ Fpath.v "/project/lib/util.lua" ] "../lib.util"));
+    Testo.create "dart: dart: SDK scheme refers to no project file"
+      (fun () ->
+        Alcotest.(check bool)
+          "dart:io resolves to a project file" false
+          (Option.is_some
+             (dart_module_of_specifier
+                [ Fpath.v "/project/lib/dart:io.dart" ]
+                "dart:io")));
+    Testo.create "dart: package: URI resolves through package map"
+      (fun () ->
+        Alcotest.(check bool)
+          "package:app/util.dart resolves to /project/lib/util.dart" true
+          (Option.is_some
+             (dart_module_of_specifier
+                [ Fpath.v "/project/lib/util.dart" ]
+                "package:app/util.dart")));
+    Testo.create "dart: relative path with colon after slash stays relative"
+      (fun () ->
+        Alcotest.(check bool)
+          "dir/a:b.dart resolves to /project/lib/dir/a:b.dart" true
+          (Option.is_some
+             (dart_module_of_specifier
+                [ Fpath.v "/project/lib/dir/a:b.dart" ]
+                "dir/a:b.dart")));
+  ]
+
 let tests (caps : Core_scan.caps) : Testo.t list =
   let root = Fpath.v interfile_tests_path in
   let cases = discover_test_cases root in
@@ -239,6 +494,7 @@ let tests (caps : Core_scan.caps) : Testo.t list =
   in
   Testo.categorize_suites "interfile taint"
     (Testo.categorize "regression" (regression_tests caps)
+     :: Testo.categorize "specifier resolution" specifier_tests
      :: List_.map
        (fun ((lang : string), (cases : (string * Fpath.t) list)) ->
          Testo.categorize lang
