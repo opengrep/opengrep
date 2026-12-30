@@ -85,8 +85,16 @@ let region ?message ?snippet (start : Out.position) (end_ : Out.position) =
   Sarif.create_region ~start_line ~start_column ~end_line ~end_column ?message
     ?snippet ()
 
+let is_security_rule (metadata : JSON.t) : bool =
+  match JSON.member "category" metadata with
+  | Some (JSON.String category) ->
+      String.equal (String.lowercase_ascii category) "security"
+  | Some _
+  | None ->
+      false
+
 (* Tags to display on SARIF-compliant UIs, such as GitHub security scans. *)
-let tags_of_metadata metadata =
+let tags_of_metadata (metadata : JSON.t) ~(is_security : bool) =
   (* XXX: Tags likely have to be strings, but what do we do with non-string json?! *)
   let best_effort_string = function
     | JSON.String s -> s
@@ -129,15 +137,8 @@ let tags_of_metadata metadata =
         []
   in
   let all_tags = cwe @ owasp @ confidence @ semgrep_policy_slug @ tags in
+  let all_tags = if is_security then "security" :: all_tags else all_tags in
   List.sort_uniq String.compare all_tags
-
-let is_security_rule (metadata : JSON.t) : bool =
-  match JSON.member "category" metadata with
-  | Some (JSON.String category) ->
-      String.equal (String.lowercase_ascii category) "security"
-  | Some _
-  | None ->
-      false
 
 (* We want to produce a json object? with the following shape:
    { id; name;
@@ -148,6 +149,7 @@ let is_security_rule (metadata : JSON.t) : bool =
 *)
 let rule (rule_id, rule) : Sarif.reporting_descriptor =
   let metadata = rule.Rule.metadata ||| JSON.Null in
+  let is_security = is_security_rule metadata in
   let short_description =
     match JSON.member "shortDescription" metadata with
     | Some (JSON.String shortDescription) -> shortDescription
@@ -169,15 +171,17 @@ let rule (rule_id, rule) : Sarif.reporting_descriptor =
   let security_severity =
     (* GitHub Code Scanning uses this property to classify findings as security alerts. *)
     match JSON.member "security-severity" metadata with
+    | Some ((JSON.Int _ | JSON.Float _) as score) ->
+        [ ("security-severity", `String (JSON.string_of_json score)) ]
     | Some json ->
         [ ("security-severity", (JSON.to_yojson json :> Yojson.Safe.t)) ]
-    | None when is_security_rule metadata ->
+    | None when is_security ->
         let score = security_severity_of_severity rule.severity in
         [ ("security-severity", `String score) ]
     | None -> []
   in
   let properties =
-    let tags = tags_of_metadata metadata in
+    let tags = tags_of_metadata metadata ~is_security in
     [
       ("precision", `String "very-high");
       ("tags", `List (List_.map (fun s -> `String s) tags));

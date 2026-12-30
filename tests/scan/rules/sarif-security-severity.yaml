@@ -14,6 +14,22 @@ rules:
     metadata:
       category: security
       security-severity: "7.5"
+  - id: decimal-security-severity
+    languages: [python]
+    pattern: a + b
+    message: Decimal security severity override.
+    severity: CRITICAL
+    metadata:
+      category: security
+      security-severity: 7.5
+  - id: integer-security-severity
+    languages: [python]
+    pattern: a + b
+    message: Integer security severity override.
+    severity: CRITICAL
+    metadata:
+      category: security
+      security-severity: 8
   - id: security-category-error
     languages: [python]
     pattern: a + b
@@ -21,6 +37,7 @@ rules:
     severity: ERROR
     metadata:
       category: Security
+      tags: [security]
   - id: security-category-warning
     languages: [python]
     pattern: a + b
