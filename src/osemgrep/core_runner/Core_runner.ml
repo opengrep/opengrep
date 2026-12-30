@@ -283,7 +283,8 @@ let split_jobs_by_language ?(content_path : (Fpath.t -> Fpath.t) option)
                          content
                   in
                   bypass_language_detection
-                  || Filter_target.filter_target_for_xlang xlang content)
+                  || Filter_target.filter_target_for_xlang
+                       ~extra_exts:conf.lang_extra_exts xlang content)
          in
          if List_.null targets && not (XlangSet.mem xlang extract_languages)
          then None
@@ -339,22 +340,27 @@ let targets_and_rules_of_lang_jobs ?(content_path : (Fpath.t -> Fpath.t) option)
   (targets, rules)
 
 (* used only in Test_subcommand.ml *)
-let targets_and_rules_for_files (files : Fpath.t list) (rules : Rule.t list) :
-    Target.t list * Rule.t list =
+let targets_and_rules_for_files
+    ~(extra_exts : Lang.extra_exts) (files : Fpath.t list)
+    (rules : Rule.t list) : Target.t list * Rule.t list =
   (* Test targets are explicit, like the files named on the command line of
    * a scan, and the rules are the ones a scan runs, a JavaScript rule taking
    * TypeScript targets too. A target whose extension belongs to no language
-   * of the rules is analysed by every rule.
+   * of the rules is analysed by every rule; --lang-ext extensions must count
+   * as language extensions here too, or a '.module' PHP file would be run by
+   * every rule, including a JavaScript one.
    *)
   let has_a_rule_language_extension (file : Fpath.t) : bool =
     add_typescript_to_javascript_rules_hack rules
     |> List.exists (fun (rule : Rule.t) ->
-           Filter_target.filter_target_for_xlang rule.target_analyzer file)
+           Filter_target.filter_target_for_xlang ~extra_exts
+             rule.target_analyzer file)
   in
   let conf =
     {
       Find_targets.default_conf with
       always_select_explicit_targets = true;
+      lang_extra_exts = extra_exts;
       explicit_targets =
         files |> List_.exclude has_a_rule_language_extension
         |> Find_targets.Explicit_targets.of_list;

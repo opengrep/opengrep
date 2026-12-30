@@ -213,8 +213,9 @@ let module_qn_of_file ~(cfg : Index_lang_rules.t)
             (String.concat "." (Fpath.segs (Fpath.v path_str))))))
 
 let specifier_resolution_of_files ~(cfg : Index_lang_rules.t)
-    ~(project_root : Fpath.t) ~(paths : (string * string list) list)
-    (files : Fpath.t list) : specifier_resolution =
+    ~(extra_exts : string list) ~(project_root : Fpath.t)
+    ~(paths : (string * string list) list) (files : Fpath.t list) :
+    specifier_resolution =
   Specifier_names_file
     { mf_modules =
         List.fold_left
@@ -230,7 +231,7 @@ let specifier_resolution_of_files ~(cfg : Index_lang_rules.t)
             { pe_pattern = pattern_of_string key;
               pe_targets = List.map pattern_of_string targets })
           paths;
-      mf_candidates = cfg.Index_lang_rules.specifier_candidates;
+      mf_candidates = cfg.Index_lang_rules.specifier_candidates ~extra_exts;
       mf_separators = cfg.Index_lang_rules.specifier_separators }
 
 let relative_head ~(cfg : Index_lang_rules.t) (segment : string)

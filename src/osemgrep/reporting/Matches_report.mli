@@ -9,6 +9,7 @@ val pp_cli_output :
   show_dataflow_traces:bool ->
   interfile_dedup_by:Core_match.interfile_dedup_by ->
   is_interfile:(Rule_ID.t -> bool) ->
+  lang_extra_exts:Lang.extra_exts ->
   ?is_ci_invocation:bool ->
   Format.formatter ->
   Semgrep_output_v1_t.cli_output ->

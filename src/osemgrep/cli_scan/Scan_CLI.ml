@@ -1193,8 +1193,8 @@ let validate_CLI_conf ~validate ~rules_source ~core_runner_conf ~json
           }
   else None
 
-let test_CLI_conf ~test ~target_roots ~config ~json ~force_color ~optimizations
-    ~strict ~taint_intrafile ~disable_intrafile ~enable_interfile
+let test_CLI_conf ~test ~target_roots ~config ~json ~force_color ~lang_extra_exts
+    ~optimizations ~strict ~taint_intrafile ~disable_intrafile ~enable_interfile
     ~taint_interfile_depth ~taint_liveness ~opengrep_ignore_pattern ~timeout
     ~timeout_threshold ~max_memory_mb ~common : Test_CLI.conf option =
   if test then
@@ -1214,6 +1214,7 @@ let test_CLI_conf ~test ~target_roots ~config ~json ~force_color ~optimizations
           strict;
           json;
           force_color;
+          lang_extra_exts;
           optimizations;
           common;
           matching_diagnosis = false;
@@ -1249,7 +1250,7 @@ let cmdline_term caps ~allow_empty_config : conf Term.t =
       force_color gitlab_sast gitlab_sast_outputs gitlab_secrets gitlab_secrets_outputs
       include_ incremental_output incremental_output_postprocess
       interfile_dedup_by
-      json json_outputs junit_xml junit_xml_outputs lang matching_explanations max_chars_per_line
+      json json_outputs junit_xml junit_xml_outputs lang lang_ext matching_explanations max_chars_per_line
       max_lines_per_finding max_log_list_entries max_match_per_file max_memory_mb
       max_target_bytes
       no_progress_bar num_jobs nosem opengrep_ignore_pattern optimizations
@@ -1317,6 +1318,7 @@ let cmdline_term caps ~allow_empty_config : conf Term.t =
         max_log_list_entries;
         skin;
         is_ci_invocation = false;
+        lang_extra_exts = lang_ext;
       }
     in
 
@@ -1395,6 +1397,7 @@ let cmdline_term caps ~allow_empty_config : conf Term.t =
         always_select_explicit_targets =
           scan_unknown_extensions || imply_always_select_explicit_targets;
         explicit_targets;
+        lang_extra_exts = lang_ext;
         respect_gitignore;
         respect_semgrepignore_files = not x_ignore_semgrepignore_files;
         default_semgrepignore_patterns = Semgrepignore.Semgrep_scan_legacy;
@@ -1433,7 +1436,8 @@ let cmdline_term caps ~allow_empty_config : conf Term.t =
     (* ugly: test should be a separate subcommand *)
     let test : Test_CLI.conf option =
       test_CLI_conf ~test ~target_roots ~config ~json ~force_color
-        ~optimizations ~strict ~taint_intrafile ~disable_intrafile
+        ~lang_extra_exts:lang_ext ~optimizations ~strict ~taint_intrafile
+        ~disable_intrafile
         ~enable_interfile ~taint_interfile_depth
         ~taint_liveness:(not no_taint_liveness) ~opengrep_ignore_pattern
         ~timeout ~timeout_threshold ~max_memory_mb ~common:common_of_dispatched
@@ -1505,6 +1509,7 @@ let cmdline_term caps ~allow_empty_config : conf Term.t =
     $ o_include $ o_incremental_output $ o_incremental_output_postprocess
     $ o_interfile_dedup_by
     $ o_json $ o_json_outputs $ o_junit_xml $ o_junit_xml_outputs $ o_lang
+    $ CLI_common.o_lang_ext
     $ o_matching_explanations $ o_max_chars_per_line $ o_max_lines_per_finding
     $ o_max_log_list_entries $ o_max_match_per_file $ o_max_memory_mb
     $ o_max_target_bytes

@@ -63,10 +63,14 @@ let pad_right (width : int) (s : string) : string =
   let len = Utf8.length s in
   if len >= width then s else s ^ String.make (width - len) ' '
 
-let lang_of_path (path : Fpath.t) : string =
-  match Lang.langs_of_filename path with
-  | lang :: _ -> Lang.to_lowercase_alnum lang
-  | [] -> "generic"
+(* The language that labels a target in the timing report: the file name's
+   language, or the one an added extension (--lang-ext) selected it for, so the
+   label matches what was scanned. A file name can belong to more than one
+   language; the first is used. *)
+let lang_of_path ~(extra_exts : Lang.extra_exts) (path : Fpath.t) : string =
+  match Guess_lang.lang_of_filename ~extra_exts path with
+  | Some lang -> Lang.to_lowercase_alnum lang
+  | None -> "generic"
 
 let sum (xs : float list) : float = List.fold_left ( +. ) 0.0 xs
 
@@ -88,8 +92,8 @@ let top_by (compare_key : 'k -> 'k -> int) (by_key : ('a * 'k) list) :
 (* Entry point *)
 (*****************************************************************************)
 
-let pp_time_summary ppf (time : Out.profile) (errors : Out.cli_error list) :
-    unit =
+let pp_time_summary ~(lang_extra_exts : Lang.extra_exts) ppf
+    (time : Out.profile) (errors : Out.cli_error list) : unit =
   let targets = time.targets in
   (* match_times only lists the rules that ran on a target *)
   let rule_match_times : (Rule_ID.t * float) list =
@@ -159,7 +163,8 @@ let pp_time_summary ppf (time : Out.profile) (errors : Out.cli_error list) :
   (* the files analysed, per language *)
   let by_lang : (string * Out.target_times list) list =
     targets
-    |> Assoc.group_by (fun (t : Out.target_times) -> lang_of_path t.path)
+    |> Assoc.group_by (fun (t : Out.target_times) ->
+           lang_of_path ~extra_exts:lang_extra_exts t.path)
     |> List.sort (fun ((a : string), _) ((b : string), _) -> String.compare a b)
   in
   let heading_width = String.length "Analyzed: " in

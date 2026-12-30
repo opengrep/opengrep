@@ -292,6 +292,7 @@ let pp_cli_output
     ~show_dataflow_traces
     ~(interfile_dedup_by : Core_match.interfile_dedup_by)
     ~(is_interfile : Rule_ID.t -> bool)
+    ~(lang_extra_exts : Lang.extra_exts)
     ?(is_ci_invocation = false)
     ppf
     (cli_output : OutJ.cli_output) =
@@ -371,4 +372,4 @@ let pp_cli_output
       |> Set_.of_list |> Set_.elements |> List.sort String.compare
     in
     pp_rules_fired ppf "BLOCKING SECRETS RULES FIRED:" secrets_ids);
-  pp_time ppf cli_output
+  pp_time ~lang_extra_exts ppf cli_output

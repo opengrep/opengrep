@@ -110,7 +110,10 @@ type t = {
   (* The specifiers of the files that the [part] directives of a file add to
      its library (Dart [part 'x.dart';]). *)
   library_parts_of_ast : G.program -> string list;
-  specifier_candidates : Fpath.t -> string list;
+  (* [extra_exts] are the extensions added for this language with --lang-ext,
+     tried after the built-in ones so an import that omits the extension still
+     resolves. *)
+  specifier_candidates : extra_exts:string list -> Fpath.t -> string list;
   (* [import "path";] without an alias binds every top-level name of the
      file (Solidity). *)
   path_import_binds_all_names : bool;

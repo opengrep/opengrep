@@ -624,6 +624,56 @@ let test_target_with_unknown_extension (caps : Test_subcommand.caps) () =
   check_single_result "an extension no language claims" res ~passed:true
     ~expected_lines:[ 2 ] ~reported_lines:[ 2 ]
 
+let eqeq_python_and_js_rule_content =
+  {|
+rules:
+  - id: eqeq-python
+    pattern: $X == $X
+    message: "useless comparison"
+    languages: [python]
+    severity: ERROR
+  - id: eqeq-js
+    pattern: $X == $X
+    message: "useless comparison"
+    languages: [js]
+    severity: ERROR
+|}
+
+(* --lang-ext must reach rule selection in 'test': with 'python:.weird' the
+   '.weird' target is a Python target, so only the Python rule runs on it. The
+   run passes; without --lang-ext the JavaScript rule would run on it too (the
+   target belongs to no language and is run by every rule), failing the run. *)
+let test_lang_ext_selects_rules (caps : Test_subcommand.caps) () =
+  let files =
+    [
+      F.File ("both.yaml", eqeq_python_and_js_rule_content);
+      F.File ("code.weird", "# ruleid: eqeq-python\nx == x\n");
+    ]
+  in
+  let exit_code, res =
+    run_test_json caps files
+      [ "--config"; "both.yaml"; "code.weird"; "--lang-ext"; "python:.weird" ]
+  in
+  Exit_code.Check.ok exit_code;
+  let checks =
+    res.results
+    |> List.concat_map
+         (fun ((_rule_file : string), (checks : Semgrep_output_v1_t.checks)) ->
+           checks.checks
+           |> List_.map
+                (fun ((rule_id : string), (r : Semgrep_output_v1_t.rule_result))
+                -> (rule_id, r.passed)))
+    |> List.sort (fun ((a : string), _) ((b : string), _) -> String.compare a b)
+  in
+  (* only the Python rule has a check: the JavaScript rule did not run on the
+     '.weird' target, so it produced no result for it. Without --lang-ext the
+     target belongs to no language and every rule runs on it, so eqeq-js would
+     appear here too. *)
+  Alcotest.(check (list (pair string bool)))
+    "only the Python rule ran on the .weird target"
+    [ ("eqeq-python", true) ]
+    checks
+
 (* an annotation may follow code on the same line *)
 let test_annotation_after_code (caps : Test_subcommand.caps) () =
   let files =
@@ -1085,6 +1135,8 @@ let tests (caps : < Test_subcommand.caps >) =
         t "a rule with two test targets" (test_two_targets_for_one_rule caps);
         t "a target whose extension no language claims"
           (test_target_with_unknown_extension caps);
+        t "--lang-ext selects the rules a target is tested by"
+          (test_lang_ext_selects_rules caps);
         t "an annotation after code on the same line"
           (test_annotation_after_code caps);
         t "todook: and todoruleid: apply to their own rule id"

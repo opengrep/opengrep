@@ -73,10 +73,15 @@ let just_parse_with_lang lang file : Parsing_result2.t =
   (* Menhir and Tree-sitter *)
   | Lang.C
   | Lang.Cpp ->
+      let cpp_lang : Flag_parsing_cpp.language =
+        match lang with
+        | Lang.Cpp -> Flag_parsing_cpp.Cplusplus
+        | _ -> Flag_parsing_cpp.C
+      in
       run file
         [
           TreeSitter Parse_cpp_tree_sitter.parse;
-          Pfff (throw_tokens Parse_cpp.parse);
+          Pfff (throw_tokens (Parse_cpp.parse ~lang:cpp_lang));
         ]
         Cpp_to_generic.program
   | Lang.Go ->

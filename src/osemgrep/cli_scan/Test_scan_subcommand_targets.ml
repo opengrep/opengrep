@@ -296,6 +296,35 @@ let check_scanned_in_git_repo (caps : Scan_subcommand.caps) (msg : string)
                    Fpath.to_string m.path)
             |> List.sort String.compare)))
 
+(* '.module' is taken as PHP only when 'php:.module' is registered; '.php' is
+   always taken (the control showing the pattern itself matches). *)
+let check_lang_ext_targets (caps : Scan_subcommand.caps) : unit -> unit =
+ fun () ->
+  with_env_app_token (fun () ->
+      Testutil_git.with_git_repo ~verbose:true
+        [
+          F.File ("bar.php", "<?php\nfoo();\n");
+          F.File ("foo.module", "<?php\nfoo();\n");
+        ]
+        (fun (_ : Fpath.t) ->
+          let scan (args : string list) : string list =
+            json_matches caps ([ "-e"; "foo()"; "-l"; "php" ] @ args)
+            |> List_.map (fun (m : Semgrep_output_v1_t.cli_match) ->
+                   Fpath.to_string m.path)
+            |> List.sort String.compare
+          in
+          Alcotest.(check (list string))
+            "without --lang-ext, only the .php file is a PHP target" [ "bar.php" ]
+            (scan [ "." ]);
+          Alcotest.(check (list string))
+            "with --lang-ext php:.module, the .module file is scanned as PHP too"
+            [ "bar.php"; "foo.module" ]
+            (scan [ "--lang-ext"; "php:.module"; "." ]);
+          Alcotest.(check (list string))
+            "a --lang-ext extension without a leading dot is accepted"
+            [ "bar.php"; "foo.module" ]
+            (scan [ "--lang-ext"; "php:module"; "." ])))
+
 let tests (caps : < Scan_subcommand.caps >) =
   Testo.categorize "Osemgrep Scan targets (e2e)"
     ((filecount_dirs
@@ -358,6 +387,44 @@ let tests (caps : < Scan_subcommand.caps >) =
               ~rule:"rules/eqeq.yaml" ~targets:[]
               ~extra_files:[ F.dir "targets" [ scan_target_dir "basic" ] ]
               ~extra_args:[ "--max-target-bytes"; "1.3R"; "targets/basic" ] ();
+            failwith "expected the command line to be rejected"
+          with
+          | Error.Exit_code (code : Exit_code.t) -> Exit_code.Check.fatal code);
+      (* An invalid --lang-ext value stops the command, as the byte-count
+         converter above does; only the exit code is checked. *)
+      t "a --lang-ext value with a glob is rejected" (fun () ->
+          try
+            run_scan caps ~root:fixtures_root ~format_args:[ "--json" ]
+              ~rule:"rules/eqeq.yaml" ~targets:[]
+              ~extra_files:[ F.dir "targets" [ scan_target_dir "basic" ] ]
+              ~extra_args:[ "--lang-ext"; "php:*.module"; "targets/basic" ] ();
+            failwith "expected the command line to be rejected"
+          with
+          | Error.Exit_code (code : Exit_code.t) -> Exit_code.Check.fatal code);
+      t "a --lang-ext value with a stray separator is rejected" (fun () ->
+          try
+            run_scan caps ~root:fixtures_root ~format_args:[ "--json" ]
+              ~rule:"rules/eqeq.yaml" ~targets:[]
+              ~extra_files:[ F.dir "targets" [ scan_target_dir "basic" ] ]
+              ~extra_args:[ "--lang-ext"; "php:.module;.inc"; "targets/basic" ] ();
+            failwith "expected the command line to be rejected"
+          with
+          | Error.Exit_code (code : Exit_code.t) -> Exit_code.Check.fatal code);
+      t "a --lang-ext value with an empty extension is rejected" (fun () ->
+          try
+            run_scan caps ~root:fixtures_root ~format_args:[ "--json" ]
+              ~rule:"rules/eqeq.yaml" ~targets:[]
+              ~extra_files:[ F.dir "targets" [ scan_target_dir "basic" ] ]
+              ~extra_args:[ "--lang-ext"; "php:.module,"; "targets/basic" ] ();
+            failwith "expected the command line to be rejected"
+          with
+          | Error.Exit_code (code : Exit_code.t) -> Exit_code.Check.fatal code);
+      t "a --lang-ext value with an empty dot segment is rejected" (fun () ->
+          try
+            run_scan caps ~root:fixtures_root ~format_args:[ "--json" ]
+              ~rule:"rules/eqeq.yaml" ~targets:[]
+              ~extra_files:[ F.dir "targets" [ scan_target_dir "basic" ] ]
+              ~extra_args:[ "--lang-ext"; "php:..module"; "targets/basic" ] ();
             failwith "expected the command line to be rejected"
           with
           | Error.Exit_code (code : Exit_code.t) -> Exit_code.Check.fatal code);
@@ -882,6 +949,8 @@ let tests (caps : < Scan_subcommand.caps >) =
            ~files:[ F.File ("#a#.js", "MARK\n"); F.File ("b.js", "MARK\n") ]
            ~expected:(fun _ -> [ "b.js" ])
            (fun _ -> [ "--exclude"; "#a#.js"; "." ]));
+      t "--lang-ext adds extensions to a language's target set"
+        (check_lang_ext_targets caps);
       t "--project-root with a baseline commit"
         (check_scan_aborts caps
            ~args:[ "--project-root"; "."; "--baseline-commit"; "HEAD"; "." ]

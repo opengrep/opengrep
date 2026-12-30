@@ -209,6 +209,8 @@ let to_capitalized_alnum lang = show lang
 let ext_of_lang lang = (info lang).exts
 let shebangs_of_lang lang = (info lang).shebangs
 
+type extra_exts = (t * string list) list [@@deriving show { with_path = false }]
+
 let unsupported_language_message lang =
   if lang = "unset" then "no language specified; use -lang"
   else

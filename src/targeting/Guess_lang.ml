@@ -65,7 +65,29 @@ let prepend_period_if_needed s =
 let has_extension extensions =
   has_suffix (List_.map prepend_period_if_needed extensions)
 
-let has_lang_extension lang = has_extension (Lang.ext_of_lang lang)
+(* The extensions added for [lang] on the command line with --lang-ext,
+   across every entry. *)
+let exts_for_lang ~(extra_exts : Lang.extra_exts) (lang : Lang.t) : string list =
+  extra_exts
+  |> List.filter_map (fun ((extra_lang : Lang.t), (exts : string list)) ->
+         if Lang.equal extra_lang lang then Some exts else None)
+  |> List.concat
+
+let has_lang_extension ~(extra_exts : Lang.extra_exts) lang =
+  has_extension (Lang.ext_of_lang lang @ exts_for_lang ~extra_exts lang)
+
+(* The first language of the file name, if any; otherwise the first language
+   an added extension (--lang-ext) selects it for. This reports by extension
+   only, without inspecting the contents. *)
+let lang_of_filename ~(extra_exts : Lang.extra_exts) (path : Fpath.t) :
+    Lang.t option =
+  match Lang.langs_of_filename path with
+  | lang :: _ -> Some lang
+  | [] ->
+      List.find_map
+        (fun ((lang : Lang.t), (exts : string list)) ->
+          if eval (has_extension exts) path then Some lang else None)
+        extra_exts
 
 let has_an_extension =
   let f path = Filename.extension !!path <> "" in
@@ -209,12 +231,12 @@ let is_executable_script cmd_names =
        #!/usr/bin/env bash
                       ^^^^
 *)
-let matches_lang lang =
+let matches_lang ~(extra_exts : Lang.extra_exts) lang =
   (* here a '.min.js' is JavaScript and a '.d.ts' is TypeScript. Targeting
      reports the '.min.js' as always skipped unless an '--include' pattern
      names it; every other extension, '.d.ts' included, is a target of its
      language. *)
-  let has_ext = has_lang_extension lang in
+  let has_ext = has_lang_extension ~extra_exts lang in
   match Lang.shebangs_of_lang lang with
   | [] -> has_ext
   (* Prefer extensions over shebangs *)
@@ -230,15 +252,19 @@ let matches_lang lang =
 
    See https://docs.hhvm.com/hack/source-code-fundamentals/program-structure
 *)
-let is_hack =
-  Or
-    ( matches_lang Lang.Hack,
-      And
-        ( has_extension [ ".php" ],
-          Or
-            ( uses_shebang_command_name [ "hhvm" ],
-              (* optional '#!' line followed by '<?hh': *)
-              regexp "^(?:#![^\\n]*\\n)?<\\?hh\\s" ) ) )
+(* This part does not depend on [extra_exts], so it is a constant: its regexp
+   is compiled once, not once per file whenever a PHP or Hack rule is in the
+   scan. It is matched only against '.php' files anyway. *)
+let is_php_file_with_hack_content =
+  And
+    ( has_extension [ ".php" ],
+      Or
+        ( uses_shebang_command_name [ "hhvm" ],
+          (* optional '#!' line followed by '<?hh': *)
+          regexp "^(?:#![^\\n]*\\n)?<\\?hh\\s" ) )
+
+let is_hack ~(extra_exts : Lang.extra_exts) =
+  Or (matches_lang ~extra_exts Lang.Hack, is_php_file_with_hack_content)
 
 let is_aspnet_handler_in (lang : Lang.t) =
   And
@@ -252,17 +278,23 @@ let is_aspnet_handler_in (lang : Lang.t) =
           | None ->
               false) )
 
-let inspect_file_p (lang : Lang.t) path =
+let inspect_file_p ~(extra_exts : Lang.extra_exts)
+    (lang : Lang.t) path =
   let test =
     match lang with
-    | Hack -> is_hack
-    | Php -> And (matches_lang lang, Not is_hack)
+    | Hack -> is_hack ~extra_exts
+    (* PHP excludes only files whose content is Hack, not everything the Hack
+       matcher accepts: otherwise mapping hack:.php, which makes every .php a
+       Hack extension, would leave ordinary .php files with no PHP job. *)
+    | Php -> And (matches_lang ~extra_exts lang, Not is_php_file_with_hack_content)
     | Csharp
     | Vb ->
-        Or (matches_lang lang, is_aspnet_handler_in lang)
+        Or (matches_lang ~extra_exts lang, is_aspnet_handler_in lang)
     | Dockerfile ->
         (* TODO: add support for exact file name to lang.json *)
-        Or (is_named [ "Dockerfile"; "dockerfile" ], has_lang_extension lang)
+        Or
+          ( is_named [ "Dockerfile"; "dockerfile" ],
+            has_lang_extension ~extra_exts lang )
     | Apex
     | Bash
     | C
@@ -304,7 +336,7 @@ let inspect_file_p (lang : Lang.t) path =
     | Vue
     | Xml
     | Yaml ->
-        matches_lang lang
+        matches_lang ~extra_exts lang
   in
 
   eval test path
@@ -325,8 +357,9 @@ let wrap_with_error_message lang path bool_res :
           rule_id = None;
         }
 
-let inspect_file lang path =
-  let bool_res = inspect_file_p lang path in
+let inspect_file ~(extra_exts : Lang.extra_exts) lang path =
+  let bool_res = inspect_file_p ~extra_exts lang path in
   wrap_with_error_message lang path bool_res
 
-let inspect_files lang paths = Result_.partition (inspect_file lang) paths
+let inspect_files ~(extra_exts : Lang.extra_exts) lang paths =
+  Result_.partition (inspect_file ~extra_exts lang) paths

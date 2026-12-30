@@ -19,6 +19,7 @@ val module_of_specifier :
 
 val specifier_resolution_of_files :
   cfg:Index_lang_rules.t ->
+  extra_exts:string list ->
   project_root:Fpath.t ->
   paths:(string * string list) list ->
   Fpath.t list ->

@@ -56,6 +56,11 @@ val o_interfile_depth : int option Cmdliner.Term.t
 (* for --no-taint-liveness, shared by 'scan', 'ci' and 'test' *)
 val o_no_taint_liveness : bool Cmdliner.Term.t
 
+(* --lang-ext "LANG:.ext,...", shared by 'scan', 'ci' and 'test'; already
+   parsed and validated by the option's cmdliner converter into per-language
+   extension lists; a malformed or unknown entry stops the command. *)
+val o_lang_ext : Lang.extra_exts Cmdliner.Term.t
+
 (* gather all the common flags under one term; [unsupported_flags] are the
  * long names of the subcommand's own flags inherited from Semgrep that
  * opengrep does not support, accepted, left out of the help and warned

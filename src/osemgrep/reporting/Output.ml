@@ -55,6 +55,9 @@ type conf = {
    * non-blocking findings in separate groups and appends the
    * "RULES FIRED" sections (python: FormatContext.is_ci_invocation) *)
   is_ci_invocation : bool;
+  (* extensions added with --lang-ext, carried so the --time per-language
+   * summary can label a file whose extension is not built in *)
+  lang_extra_exts : Lang.extra_exts;
 }
 [@@deriving show]
 
@@ -73,6 +76,7 @@ let default : conf =
     max_log_list_entries = 100;
     skin = Skin.default;
     is_ci_invocation = false;
+    lang_extra_exts = [];
   }
 
 (*****************************************************************************)
@@ -239,6 +243,7 @@ let skin_ctx ?(interfile_dedup_by = Core_match.Sink)
     is_ci_invocation = conf.is_ci_invocation;
     interfile_dedup_by;
     is_interfile;
+    lang_extra_exts = conf.lang_extra_exts;
   }
 
 (* Render any output format to a string (without trailing newline).

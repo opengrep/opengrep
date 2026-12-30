@@ -28,6 +28,7 @@
     semgrep.engine
     semgrep_tainting
     parser_python.menhir parser_python.ast_generic
+    parser_cpp.menhir
     semgrep.data
 
     osemgrep_language_server

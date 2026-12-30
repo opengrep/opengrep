@@ -33,6 +33,7 @@ let discover_test_cases (root : Fpath.t)
 let run_test ?(enable_interfile = true) ?(taint_intrafile = true)
     ?(taint_interfile_depth : int option)
     ?(rule_file = "rule.yaml")
+    ?(extra_exts : Lang.extra_exts = [])
     (caps : Core_scan.caps) (test_dir : Fpath.t) () : unit =
   let files = Testutil_files.read test_dir in
   Testutil_git.with_git_repo files (fun (cwd : Fpath.t) ->
@@ -51,7 +52,7 @@ let run_test ?(enable_interfile = true) ?(taint_intrafile = true)
 
       let { Find_targets.selected = found; _ } =
         Find_targets.get_target_fpaths_with_project_roots
-          Find_targets.default_conf
+          { Find_targets.default_conf with lang_extra_exts = extra_exts }
           [ Scanning_root.of_fpath cwd ]
       in
       (* The scan's own selection of a rule's targets; the annotations are
@@ -59,7 +60,8 @@ let run_test ?(enable_interfile = true) ?(taint_intrafile = true)
       let pl_targets =
         found
         |> List.filter (fun ({ target_fpath; _ } : Target_and_root.t) ->
-               Filter_target.filter_target_for_xlang xlang target_fpath)
+               Filter_target.filter_target_for_xlang ~extra_exts xlang
+                 target_fpath)
       in
       let pl_files =
         pl_targets
@@ -131,6 +133,8 @@ let run_test ?(enable_interfile = true) ?(taint_intrafile = true)
           enable_interfile;
           taint_interfile_depth;
           engine_config = Engine_config.default;
+          targeting_conf =
+            { default.targeting_conf with lang_extra_exts = extra_exts };
         }
       in
 
@@ -233,10 +237,11 @@ let regression_tests (caps : Core_scan.caps) : Testo.t list =
    project files [files] and path mappings [paths]. The files exist only in
    the map, so their paths may hold a ':'. *)
 let module_of_specifier_for ~(cfg : PI.Index_lang_rules.t)
-    ~(paths : (string * string list) list) ~(current_file : Fpath.t)
-    (files : Fpath.t list) (specifier : string) : Names.Module_qn.t option =
+    ~(extra_exts : string list) ~(paths : (string * string list) list)
+    ~(current_file : Fpath.t) (files : Fpath.t list) (specifier : string) :
+    Names.Module_qn.t option =
   let resolution =
-    PI.Module_paths.specifier_resolution_of_files ~cfg
+    PI.Module_paths.specifier_resolution_of_files ~cfg ~extra_exts
       ~project_root:(Fpath.v "/project") ~paths files
   in
   PI.Module_paths.module_name_string ~cfg ~resolution ~current_file
@@ -247,20 +252,20 @@ let module_of_specifier_for ~(cfg : PI.Index_lang_rules.t)
 let typescript_module_of_specifier (files : Fpath.t list) (specifier : string)
     : Names.Module_qn.t option =
   module_of_specifier_for ~cfg:PI.Index_lang_rules.typescript
-    ~paths:[ ("*", [ "/project/src/*" ]) ]
+    ~extra_exts:[] ~paths:[ ("*", [ "/project/src/*" ]) ]
     ~current_file:(Fpath.v "/project/src/main.ts")
     files specifier
 
 let lua_module_of_specifier (files : Fpath.t list) (specifier : string)
     : Names.Module_qn.t option =
   module_of_specifier_for ~cfg:PI.Index_lang_rules.lua
-    ~paths:[ ("*", [ "/project/*" ]) ]
+    ~extra_exts:[] ~paths:[ ("*", [ "/project/*" ]) ]
     ~current_file:(Fpath.v "/project/main.lua")
     files specifier
 
 let dart_module_of_specifier (files : Fpath.t list) (specifier : string)
     : Names.Module_qn.t option =
-  module_of_specifier_for ~cfg:PI.Index_lang_rules.dart
+  module_of_specifier_for ~cfg:PI.Index_lang_rules.dart ~extra_exts:[]
     ~paths:[ ("package:app/*", [ "/project/lib/*" ]) ]
     ~current_file:(Fpath.v "/project/lib/main.dart")
     files specifier
@@ -373,7 +378,7 @@ let specifier_tests : Testo.t list =
           "@app/util resolves to /project/src/mod-util.ts" true
           (Option.is_some
              (module_of_specifier_for ~cfg:PI.Index_lang_rules.typescript
-                ~paths:[ ("@app/*", [ "/project/src/mod-*.ts" ]) ]
+                ~extra_exts:[] ~paths:[ ("@app/*", [ "/project/src/mod-*.ts" ]) ]
                 ~current_file:(Fpath.v "/project/src/main.ts")
                 [ Fpath.v "/project/src/mod-util.ts" ]
                 "@app/util")));
@@ -385,7 +390,7 @@ let specifier_tests : Testo.t list =
           "app:util resolves via app:* path entry" true
           (Option.is_some
              (module_of_specifier_for ~cfg:PI.Index_lang_rules.typescript
-                ~paths:[ ("app:*", [ "/project/src/lib/*" ]) ]
+                ~extra_exts:[] ~paths:[ ("app:*", [ "/project/src/lib/*" ]) ]
                 ~current_file:(Fpath.v "/project/src/main.ts")
                 [ Fpath.v "/project/src/lib/util.ts" ]
                 "app:util"));
@@ -393,7 +398,7 @@ let specifier_tests : Testo.t list =
           "/@/utils/a resolves via /@/* path entry" true
           (Option.is_some
              (module_of_specifier_for ~cfg:PI.Index_lang_rules.typescript
-                ~paths:[ ("/@/*", [ "/project/src/*" ]) ]
+                ~extra_exts:[] ~paths:[ ("/@/*", [ "/project/src/*" ]) ]
                 ~current_file:(Fpath.v "/project/src/main.ts")
                 [ Fpath.v "/project/src/utils/a.ts" ]
                 "/@/utils/a"));
@@ -401,7 +406,7 @@ let specifier_tests : Testo.t list =
           "@app/foo resolves via @app* -> /project/src/app*" true
           (Option.is_some
              (module_of_specifier_for ~cfg:PI.Index_lang_rules.typescript
-                ~paths:[ ("@app*", [ "/project/src/app*" ]) ]
+                ~extra_exts:[] ~paths:[ ("@app*", [ "/project/src/app*" ]) ]
                 ~current_file:(Fpath.v "/project/src/main.ts")
                 [ Fpath.v "/project/src/app/foo.ts" ]
                 "@app/foo")));
@@ -435,7 +440,7 @@ let specifier_tests : Testo.t list =
         let resolve (files : Fpath.t list) (specifier : string) : bool =
           Option.is_some
             (module_of_specifier_for ~cfg:PI.Index_lang_rules.lua
-               ~paths:[ ("*", [ "/project/*" ]) ]
+               ~extra_exts:[] ~paths:[ ("*", [ "/project/*" ]) ]
                ~current_file:(Fpath.v "/project/sub/main.lua")
                files specifier)
         in
@@ -481,6 +486,145 @@ let specifier_tests : Testo.t list =
              (dart_module_of_specifier
                 [ Fpath.v "/project/lib/dir/a:b.dart" ]
                 "dir/a:b.dart")));
+    Testo.create
+      "javascript: an added extension resolves an extension-less import"
+      (fun () ->
+        Alcotest.(check bool)
+          "./util resolves to /project/src/util.es6 with js:.es6" true
+          (Option.is_some
+             (module_of_specifier_for ~cfg:PI.Index_lang_rules.typescript
+                ~extra_exts:[ ".es6" ]
+                ~paths:[ ("*", [ "/project/src/*" ]) ]
+                ~current_file:(Fpath.v "/project/src/main.js")
+                [ Fpath.v "/project/src/util.es6" ]
+                "./util")));
+    Testo.create "javascript: an import that refers to an added extension resolves"
+      (fun () ->
+        Alcotest.(check bool)
+          "./util.es6 resolves to /project/src/util.es6" true
+          (Option.is_some
+             (module_of_specifier_for ~cfg:PI.Index_lang_rules.typescript
+                ~extra_exts:[ ".es6" ]
+                ~paths:[ ("*", [ "/project/src/*" ]) ]
+                ~current_file:(Fpath.v "/project/src/main.js")
+                [ Fpath.v "/project/src/util.es6" ]
+                "./util.es6")));
+    Testo.create "lua: an added extension resolves a module specifier"
+      (fun () ->
+        Alcotest.(check bool)
+          "a.b resolves to /project/a/b.luau with lua:.luau" true
+          (Option.is_some
+             (module_of_specifier_for ~cfg:PI.Index_lang_rules.lua
+                ~extra_exts:[ ".luau" ]
+                ~paths:[ ("*", [ "/project/*" ]) ]
+                ~current_file:(Fpath.v "/project/main.lua")
+                [ Fpath.v "/project/a/b.luau" ]
+                "a.b")));
+    Testo.create
+      "lua: a sibling added-extension file ranks before a package index"
+      (fun () ->
+        let candidates =
+          PI.Index_lang_rules.(
+            lua.specifier_candidates ~extra_exts:[ ".luau" ] (Fpath.v "h1"))
+        in
+        Alcotest.(check (list string))
+          "h1.luau precedes the h1/init.lua package index"
+          [ "h1.lua"; "h1.luau"; "h1/init.lua"; "h1/init.luau" ]
+          candidates);
+    (* the path is used as it is: a directory with a dot in its name keeps it,
+       so '..' from lib.v2/sub resolves to lib.v2/init.lua, not lib/v2 *)
+    Testo.create "lua: require resolves an init file in a directory with a dot"
+      (fun () ->
+        Alcotest.(check bool)
+          ".. resolves to /project/lib.v2/init.lua" true
+          (Option.is_some
+             (module_of_specifier_for ~cfg:PI.Index_lang_rules.lua
+                ~extra_exts:[] ~paths:[ ("*", [ "/project/*" ]) ]
+                ~current_file:(Fpath.v "/project/lib.v2/sub/main.lua")
+                [ Fpath.v "/project/lib.v2/init.lua" ]
+                "..")));
+    Testo.create
+      "javascript: an import of a multi-dot added extension resolves"
+      (fun () ->
+        Alcotest.(check bool)
+          "./util.component.html resolves to /project/src/util.component.html"
+          true
+          (Option.is_some
+             (module_of_specifier_for ~cfg:PI.Index_lang_rules.typescript
+                ~extra_exts:[ ".component.html" ]
+                ~paths:[ ("*", [ "/project/src/*" ]) ]
+                ~current_file:(Fpath.v "/project/src/main.js")
+                [ Fpath.v "/project/src/util.component.html" ]
+                "./util.component.html")));
+    Testo.create
+      "javascript: an extension-less import resolves to a multi-dot added \
+       extension"
+      (fun () ->
+        Alcotest.(check bool)
+          "./util resolves to /project/src/util.component.html" true
+          (Option.is_some
+             (module_of_specifier_for ~cfg:PI.Index_lang_rules.typescript
+                ~extra_exts:[ ".component.html" ]
+                ~paths:[ ("*", [ "/project/src/*" ]) ]
+                ~current_file:(Fpath.v "/project/src/main.js")
+                [ Fpath.v "/project/src/util.component.html" ]
+                "./util")));
+    (* the default config, used by languages such as Bash that import a file
+       by its exact path, adds no extension: 'source ./helper' does not run
+       helper.inc, so the index must not resolve it to one either *)
+    Testo.create
+      "default config: an extension-less import does not resolve to an added \
+       extension"
+      (fun () ->
+        Alcotest.(check bool)
+          "helper does not resolve to /project/helper.inc" false
+          (Option.is_some
+             (module_of_specifier_for ~cfg:PI.Index_lang_rules.default
+                ~extra_exts:[ ".inc" ]
+                ~paths:[ ("*", [ "/project/*" ]) ]
+                ~current_file:(Fpath.v "/project/main.sh")
+                [ Fpath.v "/project/helper.inc" ]
+                "helper")));
+    (* a redundant built-in extension must not disable the NodeNext candidates:
+       './util.mjs' still resolves to util.mts as it does without the option *)
+    Testo.create
+      "javascript: a redundant built-in --lang-ext keeps the NodeNext candidates"
+      (fun () ->
+        Alcotest.(check bool)
+          "./util.mjs resolves to /project/src/util.mts with js:.mjs" true
+          (Option.is_some
+             (module_of_specifier_for ~cfg:PI.Index_lang_rules.typescript
+                ~extra_exts:[ ".mjs" ]
+                ~paths:[ ("*", [ "/project/src/*" ]) ]
+                ~current_file:(Fpath.v "/project/src/main.js")
+                [ Fpath.v "/project/src/util.mts" ]
+                "./util.mjs")));
+  ]
+
+(* --lang-ext cases: their fixtures use rule_lang_ext.yaml, not rule.yaml, so
+   the discovered-case runner (which passes no extra extensions) skips them. *)
+let lang_ext_tests (caps : Core_scan.caps) : Testo.t list =
+  let root = Fpath.v interfile_tests_path in
+  [
+    (* a '.module' source and '.inc' sink, PHP targets only with --lang-ext *)
+    Testo.create "lang-ext: php .module/.inc interfile flow"
+      (run_test ~rule_file:"rule_lang_ext.yaml"
+         ~extra_exts:[ (Lang.Php, [ ".module"; ".inc" ]) ]
+         caps
+         Fpath.(root / "php" / "lang_ext_added_ext"));
+    (* an extension-less import resolving to an added '.es6' extension *)
+    Testo.create "lang-ext: js extension-less import of an added extension"
+      (run_test ~rule_file:"rule_lang_ext.yaml"
+         ~extra_exts:[ (Lang.Js, [ ".es6" ]) ]
+         caps
+         Fpath.(root / "js" / "lang_ext_extless_import"));
+    (* an extension-less import prefers a sibling '.es6' file over a
+       directory's index.js, matching how the built-in extensions rank *)
+    Testo.create "lang-ext: js added extension preferred over index file"
+      (run_test ~rule_file:"rule_lang_ext.yaml"
+         ~extra_exts:[ (Lang.Js, [ ".es6" ]) ]
+         caps
+         Fpath.(root / "js" / "lang_ext_prefers_added_ext"));
   ]
 
 let tests (caps : Core_scan.caps) : Testo.t list =
@@ -495,6 +639,7 @@ let tests (caps : Core_scan.caps) : Testo.t list =
   Testo.categorize_suites "interfile taint"
     (Testo.categorize "regression" (regression_tests caps)
      :: Testo.categorize "specifier resolution" specifier_tests
+     :: Testo.categorize "lang-ext" (lang_ext_tests caps)
      :: List_.map
        (fun ((lang : string), (cases : (string * Fpath.t) list)) ->
          Testo.categorize lang

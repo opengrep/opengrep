@@ -498,7 +498,8 @@ let on_result (look : look) (_ctx : Skin.ctx) (result : M.Result.t) :
 let pp_findings (look : look) (ctx : Skin.ctx) ppf
     (cli_output : OutJ.cli_output) : unit =
   Findings_layout.pp_findings ~is_ci_invocation:ctx.is_ci_invocation
-    ~pp_by_file:(pp_by_file look ctx) ~pp_ci_heading:look.pp_ci_heading
+    ~lang_extra_exts:ctx.lang_extra_exts ~pp_by_file:(pp_by_file look ctx)
+    ~pp_ci_heading:look.pp_ci_heading
     ~pp_rules_fired:(pp_rules_fired look ctx) ppf cli_output
 
 (* The word before a message on stderr, coloured by its level; an app

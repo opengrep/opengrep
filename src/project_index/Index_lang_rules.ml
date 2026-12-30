@@ -108,7 +108,10 @@ type t = {
   (* The specifiers of the files that the [part] directives of a file add to
      its library (Dart [part 'x.dart';]). *)
   library_parts_of_ast : G.program -> string list;
-  specifier_candidates : Fpath.t -> string list;
+  (* [extra_exts] are the extensions added for this language with --lang-ext;
+     they are tried after the built-in ones so an import that omits the
+     extension still resolves. *)
+  specifier_candidates : extra_exts:string list -> Fpath.t -> string list;
   (* [import "path";] without an alias binds every top-level name of the
      file (Solidity). *)
   path_import_binds_all_names : bool;
@@ -408,7 +411,14 @@ let default : t = {
   specifier_separators = Import_string.slash;
   file_imports_of_expr = (fun (_ : G.expr) -> []);
   library_parts_of_ast = (fun _ -> []);
-  specifier_candidates = (fun (base : Fpath.t) -> [ Fpath.to_string base ]);
+  specifier_candidates =
+    (fun ~extra_exts:(_ : string list) (base : Fpath.t) ->
+      (* the specifier is the exact path of the file, with no extension added,
+         not even a built-in one: 'source ./helper' in Bash does not run
+         helper.sh, nor does an import in Dart or Solidity. Only JavaScript,
+         TypeScript and Lua resolve an import that omits the extension, in
+         their own specifier_candidates. *)
+      [ Fpath.to_string base ]);
   path_import_binds_all_names = false;
   wildcard_import_omits_underscore_names = false;
   imports_bind_in_statement_order = false;
@@ -700,29 +710,47 @@ let js_ts_exts : string list = [ ".ts"; ".tsx"; ".js"; ".jsx" ]
 let source_exts : string list =
   js_ts_exts @ [ ".mts"; ".cts"; ".mjs"; ".cjs" ]
 
-let candidates_of_base (base_path : Fpath.t) : string list =
+let candidates_of_base ~(extra_exts : string list) (base_path : Fpath.t)
+    : string list =
   let base = Fpath.to_string base_path in
   let index_under (ext : string) : string =
     Fpath.append base_path (Fpath.v ("index" ^ ext)) |> Fpath.to_string
   in
   (* Extensioned specifiers: mandatory under NodeNext resolution, where
      './utils.js' refers to utils.ts on disk (and plain CJS requires
-     refer to the real file). *)
+     refer to the real file). A specifier that already ends with an
+     extension added via --lang-ext refers to that file, including a
+     multi-dot extension of which Fpath.get_ext returns only the last part. *)
   let extensioned =
-    let chop = Fpath.to_string (Fpath.rem_ext base_path) in
-    List.map
-      (fun (ext : string) -> chop ^ ext)
-      (match Fpath.get_ext base_path with
-       | (".ts" | ".tsx" | ".mts" | ".cts") as ext -> [ ext ]
-       | ".js" -> js_ts_exts
-       | ".jsx" -> [ ".tsx"; ".ts"; ".jsx"; ".js" ]
-       | ".mjs" -> [ ".mts"; ".mjs" ]
-       | ".cjs" -> [ ".cts"; ".cjs" ]
-       | _ -> [])
+    match
+      (* an extension added via --lang-ext that is not already a built-in
+         source extension: a redundant built-in one is left to the match below,
+         so './util.mjs' still gets the NodeNext candidates *)
+      List.find_opt
+        (fun (ext : string) ->
+          (not (List.mem ext source_exts))
+          && String.ends_with ~suffix:ext base)
+        extra_exts
+    with
+    | Some _ -> [ base ]
+    | None ->
+        let chop = Fpath.to_string (Fpath.rem_ext base_path) in
+        List.map
+          (fun (ext : string) -> chop ^ ext)
+          (match Fpath.get_ext base_path with
+           | (".ts" | ".tsx" | ".mts" | ".cts") as ext -> [ ext ]
+           | ".js" -> js_ts_exts
+           | ".jsx" -> [ ".tsx"; ".ts"; ".jsx"; ".js" ]
+           | ".mjs" -> [ ".mts"; ".mjs" ]
+           | ".cjs" -> [ ".cts"; ".cjs" ]
+           | _ -> [])
   in
+  (* the built-in source extensions and any added via --lang-ext, as one
+     list, so a file with an added extension is preferred over an index file *)
+  let exts = source_exts @ extra_exts in
   extensioned
-  @ List.map (fun (ext : string) -> base ^ ext) source_exts
-  @ List.map index_under source_exts
+  @ List.map (fun (ext : string) -> base ^ ext) exts
+  @ List.map index_under exts
 
 let typescript : t = { default with
   walks_inheritance = true;
@@ -904,9 +932,20 @@ let swift : t = { default with
 let lua_global_definition (ent : G.entity option) : bool =
   Option.is_some ent && not (Receiver.is_static ent)
 
-let lua_specifier_candidates (base_path : Fpath.t) : string list =
-  [ Fpath.to_string base_path ^ ".lua";
-    Fpath.add_seg base_path "init.lua" |> Fpath.to_string ]
+let lua_specifier_candidates ~(extra_exts : string list) (base_path : Fpath.t)
+    : string list =
+  (* the built-in '.lua' and any extension added via --lang-ext; a file is
+     preferred over a package directory's init file, as in candidates_of_base,
+     so a sibling with an added extension is not shadowed by a built-in init.
+     Module_paths has already split the specifier at its dots, so the path is
+     used as it is: splitting the last segment again would turn a directory
+     such as 'lib.v2' into 'lib/v2' and miss its init file. *)
+  let exts : string list = ".lua" :: extra_exts in
+  List.map (fun (ext : string) -> Fpath.to_string base_path ^ ext) exts
+  @ List.map
+      (fun (ext : string) ->
+        Fpath.add_seg base_path ("init" ^ ext) |> Fpath.to_string)
+      exts
 
 let lua : t = { default with
   unqualified_scope = `Per_project;

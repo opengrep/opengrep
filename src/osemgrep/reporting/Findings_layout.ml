@@ -1010,14 +1010,15 @@ let fix_display ~(width : int) (m : OutJ.cli_match) : fix_line list option =
                 else if String.equal txt "" then Fix_blank
                 else Fix_more txt))
 
-let pp_time ppf (cli_output : OutJ.cli_output) : unit =
+let pp_time ~(lang_extra_exts : Lang.extra_exts) ppf
+    (cli_output : OutJ.cli_output) : unit =
   (* the "time" field is there with --time *)
   match cli_output.time with
   | Some time ->
       (* python: a blank line separates the block from the findings, and
          the last finding printed one already *)
       if List_.null cli_output.results then Fmt.pf ppf "@.";
-      Time_report.pp_time_summary ppf time cli_output.errors
+      Time_report.pp_time_summary ~lang_extra_exts ppf time cli_output.errors
   | None -> ()
 
 (* The findings of a report, sorted, then the timing table. A ci report
@@ -1026,6 +1027,7 @@ let pp_time ppf (cli_output : OutJ.cli_output) : unit =
    The skin draws each piece: the findings by file, the heading of a ci
    section with its count, and the rules fired. *)
 let pp_findings ~(is_ci_invocation : bool)
+    ~(lang_extra_exts : Lang.extra_exts)
     ~(pp_by_file : OutJ.cli_match list Fmt.t)
     ~(pp_ci_heading : blocking:bool -> int Fmt.t)
     ~(pp_rules_fired : OutJ.cli_match list Fmt.t) ppf
@@ -1047,7 +1049,7 @@ let pp_findings ~(is_ci_invocation : bool)
      section ~blocking:true blocking;
      section ~blocking:false advisory;
      pp_rules_fired ppf blocking);
-  pp_time ppf cli_output
+  pp_time ~lang_extra_exts ppf cli_output
 
 (* The path of a step outside the file of the finding, so that a trace
    across files can be followed. *)

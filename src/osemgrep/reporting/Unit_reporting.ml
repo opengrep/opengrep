@@ -384,6 +384,42 @@ let findings_layout_tests =
     ]
 
 (*****************************************************************************)
+(* Time_report *)
+(*****************************************************************************)
+
+let lang_of_path_cases =
+  let php = Lang.to_lowercase_alnum Lang.Php in
+  let js = Lang.to_lowercase_alnum Lang.Js in
+  [
+    (* title, extra_exts, file name, expected label *)
+    ("a built-in extension", [], "a.php", php);
+    ("a built-in extension wins over an added one", [ (Lang.Js, [ ".php" ]) ],
+      "a.php", php);
+    ("an added extension", [ (Lang.Php, [ ".module"; ".inc" ]) ],
+      "page.module", php);
+    ("a later added extension of the same language",
+      [ (Lang.Php, [ ".module"; ".inc" ]) ], "helper.inc", php);
+    ("an added extension of another language", [ (Lang.Js, [ ".es6" ]) ],
+      "h1.es6", js);
+    ("no matching extension", [ (Lang.Php, [ ".module" ]) ], "notes.zzz",
+      "generic");
+  ]
+
+let time_report_tests =
+  Testo.categorize "Time_report"
+    (lang_of_path_cases
+    |> List_.map (fun (title, extra_exts, name, expected) ->
+           t title (fun () ->
+               (* lang_of_path resolves through Lang.langs_of_filename, which
+                  stats the path, so the file must exist on disk as a scan's
+                  real targets do *)
+               UTmp.with_temp_dir (fun dir ->
+                   let path = Fpath.(dir / name) in
+                   UFile.write_file ~file:path "";
+                   Alcotest.(check string) __LOC__ expected
+                     (Time_report.lang_of_path ~extra_exts path)))))
+
+(*****************************************************************************)
 (* Skin_simple *)
 (*****************************************************************************)
 
@@ -682,6 +718,7 @@ let tests caps =
     [
       test_match_based_id_formula caps;
       findings_layout_tests;
+      time_report_tests;
       skin_simple_tests;
       skin_emit_tests;
       exit_code_of_errors_tests;
