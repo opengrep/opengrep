@@ -1,0 +1,54 @@
+rules:
+  - id: security-category
+    languages: [python]
+    pattern: a + b
+    message: Security category.
+    severity: CRITICAL
+    metadata:
+      category: security
+  - id: explicit-security-severity
+    languages: [python]
+    pattern: a + b
+    message: Explicit security severity.
+    severity: CRITICAL
+    metadata:
+      category: security
+      security-severity: "7.5"
+  - id: decimal-security-severity
+    languages: [python]
+    pattern: a + b
+    message: Decimal security severity override.
+    severity: CRITICAL
+    metadata:
+      category: security
+      security-severity: 7.5
+  - id: integer-security-severity
+    languages: [python]
+    pattern: a + b
+    message: Integer security severity override.
+    severity: CRITICAL
+    metadata:
+      category: security
+      security-severity: 8
+  - id: security-category-error
+    languages: [python]
+    pattern: a + b
+    message: Error severity with a mixed-case security category.
+    severity: ERROR
+    metadata:
+      category: Security
+      tags: [security]
+  - id: security-category-warning
+    languages: [python]
+    pattern: a + b
+    message: Warning severity with a security category.
+    severity: WARNING
+    metadata:
+      category: security
+  - id: security-tag-only
+    languages: [python]
+    pattern: a + b
+    message: Security tag only.
+    severity: CRITICAL
+    metadata:
+      tags: [security]

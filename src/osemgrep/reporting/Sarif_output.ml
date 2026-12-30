@@ -43,6 +43,31 @@ let severity_of_severity sev : Sarif.notification_level =
   | `Inventory ->
       raise Todo
 
+(* GitHub Code Scanning security-severity score mapping.
+ * See https://docs.github.com/en/code-security/code-scanning/integrating-with-code-scanning/sarif-support-for-code-scanning#reportingdescriptor-object
+ * GitHub translates numerical scores as follows:
+ *   over 9.0 = critical
+ *   7.0 to 8.9 = high
+ *   4.0 to 6.9 = medium
+ *   0.1 to 3.9 = low
+ *)
+let security_severity_of_severity (sev : Rule.severity) : string =
+  match sev with
+  | `Critical ->
+      "9.5"
+  | `High
+  | `Error ->
+      "8.0"
+  | `Medium
+  | `Warning ->
+      "6.0"
+  | `Low
+  | `Info ->
+      "3.0"
+  | `Experiment
+  | `Inventory ->
+      raise Todo
+
 let message ?markdown text = Sarif.create_message ?markdown ~text ()
 
 let multiformat_message ?markdown text =
@@ -60,8 +85,16 @@ let region ?message ?snippet (start : Out.position) (end_ : Out.position) =
   Sarif.create_region ~start_line ~start_column ~end_line ~end_column ?message
     ?snippet ()
 
+let is_security_rule (metadata : JSON.t) : bool =
+  match JSON.member "category" metadata with
+  | Some (JSON.String category) ->
+      String.equal (String.lowercase_ascii category) "security"
+  | Some _
+  | None ->
+      false
+
 (* Tags to display on SARIF-compliant UIs, such as GitHub security scans. *)
-let tags_of_metadata metadata =
+let tags_of_metadata (metadata : JSON.t) ~(is_security : bool) =
   (* XXX: Tags likely have to be strings, but what do we do with non-string json?! *)
   let best_effort_string = function
     | JSON.String s -> s
@@ -104,6 +137,7 @@ let tags_of_metadata metadata =
         []
   in
   let all_tags = cwe @ owasp @ confidence @ semgrep_policy_slug @ tags in
+  let all_tags = if is_security then "security" :: all_tags else all_tags in
   List.sort_uniq String.compare all_tags
 
 (* We want to produce a json object? with the following shape:
@@ -115,6 +149,7 @@ let tags_of_metadata metadata =
 *)
 let rule (rule_id, rule) : Sarif.reporting_descriptor =
   let metadata = rule.Rule.metadata ||| JSON.Null in
+  let is_security = is_security_rule metadata in
   let short_description =
     match JSON.member "shortDescription" metadata with
     | Some (JSON.String shortDescription) -> shortDescription
@@ -134,14 +169,19 @@ let rule (rule_id, rule) : Sarif.reporting_descriptor =
         rule.message
   in
   let security_severity =
-    (* TODO: no test case for this *)
+    (* GitHub Code Scanning uses this property to classify findings as security alerts. *)
     match JSON.member "security-severity" metadata with
+    | Some ((JSON.Int _ | JSON.Float _) as score) ->
+        [ ("security-severity", `String (JSON.string_of_json score)) ]
     | Some json ->
         [ ("security-severity", (JSON.to_yojson json :> Yojson.Safe.t)) ]
+    | None when is_security ->
+        let score = security_severity_of_severity rule.severity in
+        [ ("security-severity", `String score) ]
     | None -> []
   in
   let properties =
-    let tags = tags_of_metadata metadata in
+    let tags = tags_of_metadata metadata ~is_security in
     [
       ("precision", `String "very-high");
       ("tags", `List (List_.map (fun s -> `String s) tags));
