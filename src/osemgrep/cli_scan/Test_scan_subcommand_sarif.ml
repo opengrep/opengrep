@@ -49,7 +49,8 @@ let test_sarif_rule_board (caps : Scan_subcommand.caps) () =
 
 let test_sarif_security_severity (caps : Scan_subcommand.caps) () =
   run_scan caps ~rule:"rules/sarif-security-severity.yaml"
-    ~targets:[ "targets/basic/stupid.py" ] ()
+    ~targets:[ "targets/basic/stupid.py" ]
+    ()
 
 (* Port of: test_sarif_output_with_source.
  * Verifies that rules expose [helpUri] derived from metadata.source. The

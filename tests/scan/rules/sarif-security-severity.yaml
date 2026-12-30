@@ -14,6 +14,20 @@ rules:
     metadata:
       category: security
       security-severity: "7.5"
+  - id: security-category-error
+    languages: [python]
+    pattern: a + b
+    message: Error severity with a mixed-case security category.
+    severity: ERROR
+    metadata:
+      category: Security
+  - id: security-category-warning
+    languages: [python]
+    pattern: a + b
+    message: Warning severity with a security category.
+    severity: WARNING
+    metadata:
+      category: security
   - id: security-tag-only
     languages: [python]
     pattern: a + b
