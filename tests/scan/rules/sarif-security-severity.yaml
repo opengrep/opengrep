@@ -1,0 +1,23 @@
+rules:
+  - id: security-category
+    languages: [python]
+    pattern: a + b
+    message: Security category.
+    severity: CRITICAL
+    metadata:
+      category: security
+  - id: explicit-security-severity
+    languages: [python]
+    pattern: a + b
+    message: Explicit security severity.
+    severity: CRITICAL
+    metadata:
+      category: security
+      security-severity: "7.5"
+  - id: security-tag-only
+    languages: [python]
+    pattern: a + b
+    message: Security tag only.
+    severity: CRITICAL
+    metadata:
+      tags: [security]

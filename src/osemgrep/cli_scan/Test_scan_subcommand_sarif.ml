@@ -47,6 +47,10 @@ let test_sarif_rule_board (caps : Scan_subcommand.caps) () =
     ~targets:[ "targets/basic/stupid.py" ]
     ()
 
+let test_sarif_security_severity (caps : Scan_subcommand.caps) () =
+  run_scan caps ~rule:"rules/sarif-security-severity.yaml"
+    ~targets:[ "targets/basic/stupid.py" ] ()
+
 (* Port of: test_sarif_output_with_source.
  * Verifies that rules expose [helpUri] derived from metadata.source. The
  * Python test has a secondary MOCK_USING_REGISTRY run that is python-wrapper
@@ -153,6 +157,9 @@ let tests (caps : < Scan_subcommand.caps >) =
          t "SARIF: rule-board metadata"
            ~checked_output:(Testo.stdout ()) ~normalize:normalise
            (test_sarif_rule_board caps);
+         t "SARIF: security severity metadata"
+           ~checked_output:(Testo.stdout ()) ~normalize:normalise
+           (test_sarif_security_severity caps);
          t "SARIF: rule metadata.source drives helpUri"
            ~checked_output:(Testo.stdout ()) ~normalize:normalise
            (test_sarif_with_source caps);

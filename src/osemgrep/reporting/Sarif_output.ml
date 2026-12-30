@@ -53,7 +53,7 @@ let severity_of_severity sev : Sarif.notification_level =
  *)
 let security_severity_of_severity sev : string =
   match sev with
-  | `Critical -> "9.0"
+  | `Critical -> "9.5"
   | `High | `Error -> "8.0"
   | `Medium | `Warning -> "6.0"
   | `Low | `Info -> "3.0"
