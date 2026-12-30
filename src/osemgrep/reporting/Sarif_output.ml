@@ -163,7 +163,6 @@ let rule (rule_id, rule) : Sarif.reporting_descriptor =
      * This enables GitHub Code Scanning to display findings with
      * security severities (Critical/High/Medium/Low) instead of
      * quality severities (Error/Warning/Note).
-     * See https://github.com/opengrep/opengrep/issues/540
      *)
     match JSON.member "security-severity" metadata with
     | Some json ->
