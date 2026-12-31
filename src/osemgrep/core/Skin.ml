@@ -51,6 +51,9 @@ type ctx = {
   (* whether a rule runs across files; only then are the sources of a shared
      sink listed *)
   is_interfile : Rule_ID.t -> bool;
+  (* extensions added with --lang-ext, so the --time per-language summary can
+     label a file whose extension is not built in *)
+  lang_extra_exts : Lang.extra_exts;
 }
 
 (*****************************************************************************)

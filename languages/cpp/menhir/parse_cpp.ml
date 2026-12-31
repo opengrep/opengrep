@@ -16,7 +16,6 @@ open Common
 open Fpath_.Operators
 module Flag = Flag_parsing
 module PS = Parsing_stat
-module FT = File_type
 module Ast = Ast_cpp
 module Flag_cpp = Flag_parsing_cpp
 module T = Parser_cpp
@@ -442,17 +441,28 @@ let parse_with_lang ?(lang = Flag_parsing_cpp.Cplusplus) file :
   let tokens = xs |> List_.map snd |> List_.flatten in
   { Parsing_result.ast; tokens; stat }
 
-let parse2 file : (Ast.program, T.token) Parsing_result.t =
-  match File_type.file_type_of_file file with
-  | FT.PL (FT.C _) -> (
+(* Each grammar accepts constructs the other rejects, so a target one grammar
+   rejects is retried with the other: C++ code (templates, 'delete') parses as
+   C++, and a C header the C++ grammar rejects (a C++ keyword such as 'new'
+   used as an identifier) falls back to C. The grammar of the target's own
+   language is tried first, so a construct both grammars accept keeps its own
+   reading (a C++ 'delete e' is a delete expression, not a C declaration). *)
+let parse2 ~(lang : Flag_cpp.language) file
+    : (Ast.program, T.token) Parsing_result.t =
+  match lang with
+  | Flag_cpp.Cplusplus -> (
+      try parse_with_lang ~lang:Flag_cpp.Cplusplus file with
+      | Parsing_error.Syntax_error _ ->
+          parse_with_lang ~lang:Flag_cpp.C file)
+  | Flag_cpp.C -> (
       try parse_with_lang ~lang:Flag_cpp.C file with
-      | _exn -> parse_with_lang ~lang:Flag_cpp.Cplusplus file)
-  | FT.PL (FT.Cplusplus _) -> parse_with_lang ~lang:Flag_cpp.Cplusplus file
-  | _ -> failwith (spf "not a C/C++ file: %s" !!file)
+      | Parsing_error.Syntax_error _ ->
+          parse_with_lang ~lang:Flag_cpp.Cplusplus file)
 
-let parse file : (Ast.program, T.token) Parsing_result.t =
+let parse ~(lang : Flag_cpp.language) file
+    : (Ast.program, T.token) Parsing_result.t =
   Profiling.profile_code "Parse_cpp.parse" (fun () ->
-      try parse2 file with
+      try parse2 ~lang file with
       | Stack_overflow ->
           Log.err (fun m -> m "Stack overflow in %s" !!file);
           {
@@ -461,8 +471,8 @@ let parse file : (Ast.program, T.token) Parsing_result.t =
             stat = { (PS.bad_stat !!file) with PS.have_timeout = true };
           })
 
-let parse_program file =
-  let res = parse file in
+let parse_program ~(lang : Flag_cpp.language) file =
+  let res = parse ~lang file in
   res.Parsing_result.ast
 
 (*****************************************************************************)

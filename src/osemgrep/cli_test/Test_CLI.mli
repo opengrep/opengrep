@@ -11,6 +11,8 @@ type conf = {
   json : bool;
   (* --force-color, which wins over $NO_COLOR like it does for a scan *)
   force_color : bool;
+  (* --lang-ext: extra target extensions per language, as for a scan *)
+  lang_extra_exts : Lang.extra_exts;
   optimizations : bool;
   strict : bool;
   (* Whether to emit "matching diagnosis", which analyzes failing

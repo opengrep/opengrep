@@ -135,7 +135,8 @@ let pp_findings (ctx : Skin.ctx) ppf (cli_output : Semgrep_output_v1_t.cli_outpu
     ~max_lines_per_finding:ctx.max_lines_per_finding
     ~show_dataflow_traces:ctx.show_dataflow_traces
     ~interfile_dedup_by:ctx.interfile_dedup_by ~is_interfile:ctx.is_interfile
-    ~is_ci_invocation:ctx.is_ci_invocation ppf cli_output
+    ~lang_extra_exts:ctx.lang_extra_exts ~is_ci_invocation:ctx.is_ci_invocation
+    ppf cli_output
 
 let pp_matches (ctx : Skin.ctx) ppf
     (matches : Semgrep_output_v1_t.cli_match list) : unit =

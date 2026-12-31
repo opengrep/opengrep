@@ -850,7 +850,8 @@ let check_targets_with_rules ?(print_summary = true)
           in
           let skipped =
             skipped @ Skipped_report.errors_to_skipped res.core.errors
-            |> Skipped_report.for_languages xlangs
+            |> Skipped_report.for_languages
+                 ~extra_exts:conf.targeting_conf.lang_extra_exts xlangs
           in
           let res = adjust_skipped skipped res in
 

@@ -11,18 +11,31 @@
    skipped, unless an '--include' pattern names it; every other extension,
    '.d.ts' included, is a target of its language.
 *)
-val inspect_file_p : Lang.t -> Fpath.t -> bool
+(* [extra_exts] adds, for a language, file extensions that make a file a
+   target of it, beyond the language's own extensions. *)
+val inspect_file_p : extra_exts:Lang.extra_exts -> Lang.t -> Fpath.t -> bool
 
 val inspect_file :
-  Lang.t -> Fpath.t -> (Fpath.t, Semgrep_output_v1_t.skipped_target) result
+  extra_exts:Lang.extra_exts ->
+  Lang.t ->
+  Fpath.t ->
+  (Fpath.t, Semgrep_output_v1_t.skipped_target) result
 
 (*
    Split selected files (left) from excluded files (right).
 *)
 val inspect_files :
+  extra_exts:Lang.extra_exts ->
   Lang.t ->
   Fpath.t list ->
   Fpath.t list * Semgrep_output_v1_t.skipped_target list
+
+(* The extensions added for a language with --lang-ext, across every entry. *)
+val exts_for_lang : extra_exts:Lang.extra_exts -> Lang.t -> string list
+
+(* The first language of the file name, or the first one an added extension
+   (--lang-ext) selects it for; by extension only, not by contents. *)
+val lang_of_filename : extra_exts:Lang.extra_exts -> Fpath.t -> Lang.t option
 
 (*
    Get the first 'block_size' bytes of the file, which is ideally obtained

@@ -159,7 +159,7 @@ let run_core_search xconf rule (file : Fpath.t) =
      TODO: Maybe could be better to infer languages from each file,
      so we only have to look at each file once.
   *)
-  if Filter_target.filter_target_for_xlang xlang file then
+  if Filter_target.filter_target_for_xlang ~extra_exts:[] xlang file then
     let xtarget =
       Xtarget.resolve parse_and_resolve_name
         (Target.mk_regular ~target_proj_path:Not_in_project xlang Product.all

@@ -1212,10 +1212,15 @@ let run_pipeline (type structure) (caps : < Cap.fork >)
         (List.map absolutize files)
     | None -> Rust_crates.empty
   in
+  (* extensions added for this language with --lang-ext; the specifier
+     resolver tries them when an import omits the extension. *)
+  let extra_exts =
+    Guess_lang.exts_for_lang ~extra_exts:targeting_conf.lang_extra_exts lang
+  in
   let resolution =
     if Lang_config.import_specifiers_refer_to_files lang then
       timed "specifier resolution" @@ fun () ->
-      Module_paths.specifier_resolution_of_files ~cfg
+      Module_paths.specifier_resolution_of_files ~cfg ~extra_exts
         ~project_root:project_root_abs
         ~paths:discovered.Index_lang_rules.module_paths
         (List.map absolutize files)

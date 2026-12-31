@@ -33,6 +33,7 @@ type conf = {
    * non-blocking findings in separate groups and appends the
    * "RULES FIRED" sections *)
   is_ci_invocation : bool;
+  lang_extra_exts : Lang.extra_exts;
 }
 [@@deriving show]
 

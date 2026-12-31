@@ -114,6 +114,10 @@ val to_capitalized_alnum : t -> string
 *)
 val ext_of_lang : t -> string list
 
+(* A list of languages, each with the file extensions added for it on the
+   command line with --lang-ext. *)
+type extra_exts = (t * string list) list [@@deriving show]
+
 (*
    Return a list of programs that can run a script written in this language.
 *)

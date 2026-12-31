@@ -543,6 +543,12 @@ let core_scan_config (conf : Test_CLI.conf) (rules : Rule.t list)
               ~enable_interfile:conf.enable_interfile)
            rules);
     target_source = Targets targets;
+    (* carry --lang-ext into the indexer's targeting conf *)
+    targeting_conf =
+      {
+        Core_scan_config.default.targeting_conf with
+        lang_extra_exts = conf.lang_extra_exts;
+      };
     output_format = NoOutput;
     (* activate matching explanations for Diagnosis to work *)
     matching_explanations = conf.matching_diagnosis;
@@ -953,7 +959,10 @@ let run_test (caps : < scan_caps ; .. >) (conf : Test_CLI.conf)
    * if the rules contain multiple xlangs.
    *)
   let rule_ids = rules |> List_.map (fun (rule : Rule.t) -> fst rule.id) in
-  let targets, rules = Core_runner.targets_and_rules_for_files target_files rules in
+  let targets, rules =
+    Core_runner.targets_and_rules_for_files ~extra_exts:conf.lang_extra_exts
+      target_files rules
+  in
   let files_and_annots : (Fpath.t * A.annotations) list =
     target_files |> List_.map (fun file -> (file, A.annotations file))
   in

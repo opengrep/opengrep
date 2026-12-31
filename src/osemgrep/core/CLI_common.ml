@@ -235,6 +235,109 @@ let o_no_taint_liveness : bool Term.t =
   in
   Arg.value (Arg.flag info)
 
+(* --lang-ext, shared by 'scan', 'ci' and 'test' *)
+let o_lang_ext : Lang.extra_exts Term.t =
+  (* Parse and validate a single 'LANG:.ext[,.ext...]' token. Returning an
+     [Error] here makes cmdliner reject the command and identify the option, so
+     a mistake such as a glob ('php:*.module') cannot silently drop the files it
+     was meant to add. *)
+  let ( let* ) = Result.bind in
+  let resolve_lang (lang_s : string) : (Lang.t, string) result =
+    match Lang.of_string_opt lang_s with
+    | Some lang -> Ok lang
+    | None ->
+        if
+          Xlang.assoc
+          |> List.exists (fun ((key : string), _) ->
+                 String.equal key (String.lowercase_ascii lang_s))
+        then
+          Error
+            (Common.spf
+               "does not apply to %S: the regex and generic analyzers already \
+                select every file"
+               lang_s)
+        else Error (Lang.unsupported_language_message lang_s)
+  in
+  (* An extension may contain only letters, digits and the punctuation that
+     occurs in real extensions; this rejects globs and separators such as
+     '*', '{', '}', ';', ':' and whitespace (a tab included). *)
+  let valid_ext_char (c : char) : bool =
+    match c with
+    | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '-' | '+' | '.' -> true
+    | c -> Char.code c >= 0x80
+  in
+  (* An extension is a leading dot and one or more non-empty dot segments:
+     '.module' and '.component.html' are fine, but '.', '..module', '.module.'
+     and '...' have an empty segment and match no file. The leading dot the
+     parse adds below is discounted so a value given without one ('module') is
+     judged the same as '.module'. *)
+  let has_empty_dot_segment (ext : string) : bool =
+    let body =
+      if String.starts_with ~prefix:"." ext then
+        String.sub ext 1 (String.length ext - 1)
+      else ext
+    in
+    String.equal body ""
+    || List.exists (String.equal "") (String.split_on_char '.' body)
+  in
+  let parse (tok : string) : (Lang.t * string list, string) result =
+    match String.index_opt tok ':' with
+    | None -> Error (Common.spf "%S is not of the form LANG:.ext[,.ext...]" tok)
+    | Some i ->
+        let lang_s = String.sub tok 0 i in
+        let exts_s = String.sub tok (i + 1) (String.length tok - i - 1) in
+        let* lang = resolve_lang lang_s in
+        let exts = String.split_on_char ',' exts_s |> List_.map String.trim in
+        let* () =
+          (* a bare 'php:' or an all-empty 'php:,' gives no extension at all *)
+          match List.filter (fun (ext : string) -> not (String.equal ext "")) exts with
+          | [] -> Error (Common.spf "no extensions given for language %S" lang_s)
+          | _ :: _ -> Ok ()
+        in
+        let* () =
+          (* An empty entry, such as the one a trailing comma in 'php:.module,'
+             leaves, is rejected rather than dropped: a silently ignored value
+             would select fewer files than the command line asks for. *)
+          match
+            List.find_opt
+              (fun (ext : string) ->
+                String.equal ext "" || has_empty_dot_segment ext
+                || not (String.for_all valid_ext_char ext))
+              exts
+          with
+          | Some bad ->
+              Error
+                (Common.spf
+                   "%S is not a file extension; expected LANG:.ext[,.ext...]"
+                   bad)
+          | None -> Ok ()
+        in
+        (* Canonicalise to a leading dot here, the one place the option is
+           parsed, so target selection and import resolution match files the
+           same way. *)
+        let exts =
+          List_.map
+            (fun (ext : string) ->
+              if String.starts_with ~prefix:"." ext then ext else "." ^ ext)
+            exts
+        in
+        Ok (lang, exts)
+  in
+  let print fmt ((lang, exts) : Lang.t * string list) =
+    Format.fprintf fmt "%s:%s" (Lang.to_lowercase_alnum lang)
+      (String.concat "," exts)
+  in
+  let converter = Arg.conv' (parse, print) in
+  let info =
+    Arg.info [ "lang-ext" ] ~docv:"LANG:.ext[,.ext...]"
+      ~doc:
+        {|Treat files with these extensions as LANG targets, in addition to
+the extensions LANG has by default. Repeatable. Example:
+'--lang-ext php:.module,.inc'.
+|}
+  in
+  Arg.value (Arg.opt_all converter [] info)
+
 (*************************************************************************)
 (* Term for all common CLI flags *)
 (*************************************************************************)

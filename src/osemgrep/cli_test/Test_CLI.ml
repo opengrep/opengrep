@@ -27,6 +27,8 @@ type conf = {
   json : bool;
   (* --force-color, which wins over $NO_COLOR like it does for a scan *)
   force_color : bool;
+  (* --lang-ext: extra target extensions per language, as for a scan *)
+  lang_extra_exts : Lang.extra_exts;
   (* take the whole core_runner_conf? like for validate? *)
   optimizations : bool;
   strict : bool;
@@ -222,7 +224,7 @@ let cmdline_term : conf Term.t =
   (* !The parameters must be in alphabetic orders to match the order
    * of the corresponding '$ o_xx $' further below! *)
   let combine args common config disable_intrafile enable_interfile
-      force_color interfile_depth json matching_diagnosis max_memory_mb
+      force_color interfile_depth json lang_ext matching_diagnosis max_memory_mb
       no_taint_liveness opengrep_ignore_pattern strict taint_intrafile timeout
       timeout_threshold =
     let target =
@@ -233,6 +235,7 @@ let cmdline_term : conf Term.t =
       strict;
       json;
       force_color;
+      lang_extra_exts = lang_ext;
       common;
       optimizations = true;
       matching_diagnosis;
@@ -253,7 +256,8 @@ let cmdline_term : conf Term.t =
     $ o_config $ CLI_common.o_disable_intrafile
     $ CLI_common.o_enable_interfile
     $ CLI_common.o_force_color ~default:Output.default.force_color
-    $ CLI_common.o_interfile_depth $ o_json $ o_matching_diagnosis
+    $ CLI_common.o_interfile_depth $ o_json $ CLI_common.o_lang_ext
+    $ o_matching_diagnosis
     $ o_max_memory_mb $ CLI_common.o_no_taint_liveness
     $ CLI_common.o_opengrep_ignore_pattern $ o_strict
     $ CLI_common.o_taint_intrafile $ o_timeout $ o_timeout_threshold)

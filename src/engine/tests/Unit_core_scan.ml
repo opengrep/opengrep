@@ -69,7 +69,8 @@ let test_progress_adds_up (caps : Core_scan.caps) ~(ncores : int) () =
       let targets =
         found
         |> List.filter (fun ({ target_fpath; _ } : Target_and_root.t) ->
-               Filter_target.filter_target_for_xlang xlang target_fpath)
+               Filter_target.filter_target_for_xlang ~extra_exts:[] xlang
+                 target_fpath)
         |> List_.map
              (fun ({ target_fpath; target_proj_path; _ } : Target_and_root.t) ->
                Target.mk_target ~project_root:cwd ~target_proj_path xlang

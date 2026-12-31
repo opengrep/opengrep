@@ -130,7 +130,10 @@ val mk_core_run_for_osemgrep : Core_scan.func -> func
 (* Helper used in Test_subcommand.ml: the targets of the files given and
    the rules as a scan runs them *)
 val targets_and_rules_for_files :
-  Fpath.t list -> Rule.t list -> Target.t list * Rule.t list
+  extra_exts:Lang.extra_exts ->
+  Fpath.t list ->
+  Rule.t list ->
+  Target.t list * Rule.t list
 
 (* The targets and rules of [lang_jobs]; [content_path] as in [func]. *)
 val targets_and_rules_of_lang_jobs :

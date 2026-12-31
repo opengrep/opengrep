@@ -2,8 +2,13 @@
  * from a standard.h macro file. It will raise Parse_error unless
  * Flag_parsing_cpp.error_recovery is set.
  *)
-val parse : Fpath.t -> (Ast_cpp.program, Parser_cpp.token) Parsing_result.t
-val parse_program : Fpath.t -> Ast_cpp.program
+val parse :
+  lang:Flag_parsing_cpp.language ->
+  Fpath.t ->
+  (Ast_cpp.program, Parser_cpp.token) Parsing_result.t
+
+val parse_program :
+  lang:Flag_parsing_cpp.language -> Fpath.t -> Ast_cpp.program
 
 val parse_with_lang :
   ?lang:Flag_parsing_cpp.language ->
