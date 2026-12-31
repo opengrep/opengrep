@@ -1,0 +1,9 @@
+rules:
+  - id: unknown-option
+    pattern: $X == $X
+    message: "useless comparison"
+    languages: [python]
+    severity: ERROR
+    options:
+      not_an_option: true
+      symbolic_propagation: true

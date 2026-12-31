@@ -1,0 +1,33 @@
+--- begin input files ---
+rules/good_unknown_option.yaml
+target.py
+--- end input files ---
+Initialized empty Git repository in <TMP>/<MASKED>/.git/
+[main (root-commit) <MASKED>] Add files
+ 2 files changed, 10 insertions(+)
+ create mode 100644 rules/good_unknown_option.yaml
+ create mode 100644 target.py
+
+
+┌────────────────┐
+│ 1 Code Finding │
+└────────────────┘
+
+    target.py
+   ❯❯❱ rules.unknown-option
+          useless comparison
+
+            1┆ x == x
+
+exit code: 0
+--- begin input files ---
+rules/good_unknown_option.yaml
+target.py
+--- end input files ---
+Initialized empty Git repository in <TMP>/<MASKED>/.git/
+[main (root-commit) <MASKED>] Add files
+ 2 files changed, 10 insertions(+)
+ create mode 100644 rules/good_unknown_option.yaml
+ create mode 100644 target.py
+{"version":"<MASKED>","results":[{"check_id":"rules.unknown-option","path":"target.py","start":{"line":1,"col":1,"offset":0},"end":{"line":1,"col":7,"offset":6},"extra":{"metavars":{"$X":{"start":{"line":1,"col":1,"offset":0},"end":{"line":1,"col":2,"offset":1},"abstract_content":"x"}},"message":"useless comparison","metadata":{},"severity":"ERROR","fingerprint":"0df09a184da45356986430d3d3b851962c2267e825d726f892c88e1bad885ebbcc628b49c98dbafaef7afc98c2734cd12b443c9915dbacc017fb9c9bb0a2aeaf_0","lines":"x == x","is_ignored":false,"validation_state":"NO_VALIDATOR","engine_kind":"Opengrep"}}],"errors":[],"paths":{"scanned":["target.py"]},"interfile_languages_used":[],"skipped_rules":[]}
+exit code: 0

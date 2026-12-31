@@ -1,0 +1,9 @@
+rules:
+  - id: invalid-option-variant
+    pattern: $X == $X
+    message: "useless comparison"
+    languages: [python]
+    severity: ERROR
+    options:
+      symbolic_propagation: true
+      taint_focus_on: sanitizer

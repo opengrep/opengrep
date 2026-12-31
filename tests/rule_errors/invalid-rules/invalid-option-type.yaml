@@ -1,0 +1,9 @@
+rules:
+  - id: invalid-option-type
+    pattern: $X == $X
+    message: "useless comparison"
+    languages: [python]
+    severity: ERROR
+    options:
+      symbolic_propagation: true
+      taint_interfile_depth: "x"
