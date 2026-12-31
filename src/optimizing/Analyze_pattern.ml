@@ -62,6 +62,17 @@ class ['self] extract_strings_and_mvars_visitor =
             Stack_.push (Text str) strings
         | _ -> ()
 
+      (* YAML tag handles and percent escapes can represent the same tag
+       * without its expanded name occurring literally in the target. *)
+      method! visit_type_kind
+          ((_, _, lang) as env : string Stack_.t * string Stack_.t * Lang.t option)
+          (ty : type_kind) =
+        match (lang, ty) with
+        | Some Lang.Yaml, TyN (Id ((str, _), _))
+          when not (Mvar.is_metavar_name str) ->
+            ()
+        | _ -> super#visit_type_kind env ty
+
       method! visit_name env x =
         match x with
         | Id (_id, { id_flags; _ }) when IdFlags.is_hidden !id_flags ->

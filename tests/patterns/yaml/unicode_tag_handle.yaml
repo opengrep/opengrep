@@ -1,0 +1,6 @@
+entries:
+  # MATCH:
+  - key: !!str &β "value"
+  # MATCH:
+  - key: !!%73tr "value"
+  - key: !str "value"

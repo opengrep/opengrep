@@ -1,0 +1,4 @@
+entries:
+  # MATCH:
+  - key: !%CE%B1 &β "é"
+  - key: !%CE%B2 &β "é"

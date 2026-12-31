@@ -1,0 +1,15 @@
+accent: &größe first
+greek: &α first
+ascii: &0r second
+other: &xx second
+entries:
+  # MATCH:
+  - key: *größe
+  # MATCH:
+  - key: *α
+  - key: *0r
+  - key: *xx
+outer:
+  &β first: second
+# MATCH:
+key: *β
