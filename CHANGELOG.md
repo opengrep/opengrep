@@ -1,5 +1,36 @@
 # Changelog
 
+## [2.3.0](https://github.com/opengrep/opengrep/releases/tag/v2.3.0) - 31-12-2026
+
+### New features
+
+* Show: `--format` exports the call graph and the project structure as dot, graphml, networkx or csv by @corneliuhoffman in #957
+* SARIF: security rules carry a `security` tag and a `security-severity` score, by default derived from the rule severity by @notoriousmic and @dimitris-m in #1038
+
+### Language support
+
+* Bash, Dockerfile: new parsers replace the tree-sitter grammars, with better taint support in Bash by @maciejpirog in #979
+* Javascript, Typescript: `node:fs` and `fs` are the same module in imports, and import specifiers resolve the same way on every platform by @dimitris-m in #1034
+
+### Engine
+
+* Taint: a slice such as `x[1:]` keeps the taint of its base in Python, Go and Solidity by @maciejpirog in #1020
+* Taint: a rule for several languages uses the call graph of the target's language, and top-level constructions reach the constructor by @corneliuhoffman in #957
+* Targeting: `Containerfile` and `*.containerfile` files are scanned as Dockerfiles by @maciejpirog in #979
+
+### Bug fixes
+
+* Taint: a rule timeout no longer makes a scan with several jobs hang by @anze3db in #1021
+* Interfile: a partially parsed file is reported also when an ordinary rule applies to it by @corneliuhoffman in #982
+
+### New Contributors
+
+* @anze3db made their first contribution in #1021
+* @notoriousmic made their first contribution in #1038
+
+**Full Changelog**: https://github.com/opengrep/opengrep/compare/v2.2.0...v2.3.0
+
+
 ## [2.2.0](https://github.com/opengrep/opengrep/releases/tag/v2.2.0) - 15-12-2026
 
 ### New features
