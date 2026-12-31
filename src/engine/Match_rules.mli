@@ -11,6 +11,14 @@ type timeout_config = {
   caps : < Cap.time_limit >;
 }
 
+(* Runs the work of [rule] on [file] under the time limit of [timeout] for
+   that rule and file; None when the work exceeds the limit. *)
+val timeout_function :
+  Rule.t -> Fpath.t -> timeout_config option -> (unit -> 'a) -> 'a option
+
+(* The error of a rule whose work on a file exceeded its time limit. *)
+val timeout_error : Rule_ID.t -> Fpath.t -> Core_error.t
+
 (* Matches many rules against one target. This function is called from
  * Test_engine.ml, Test_subcommand.ml, and of course Core_scan.ml
  * (and also Match_extract_mode.ml now).

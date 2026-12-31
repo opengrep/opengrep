@@ -61,6 +61,7 @@ val build_rule_states :
   < Cap.fork ; Cap.time_limit ; Cap.memory_limit > ->
   ncores:int ->
   max_memory_mb:int ->
+  timeout:Match_rules.timeout_config option ->
   valid_rules:Rule.t list ->
   targets:Target.t list ->
   respect_rule_paths:bool ->
@@ -71,4 +72,7 @@ val build_rule_states :
   * (Fpath.t -> Tok.location list)
 (** Returns rule_states, the interfile languages, and the errors of the
     files the analysis lost or left out and of the rules that did not run,
-    as a per-target failure reports them; they go with the scan's errors. *)
+    as a per-target failure reports them; they go with the scan's errors.
+    The matching of a rule on a file and the file's global environment
+    run under [timeout], as in a per-target scan, but its [threshold] does
+    not apply: no file is skipped after a number of its rules time out. *)

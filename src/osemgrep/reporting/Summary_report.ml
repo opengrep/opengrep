@@ -199,8 +199,9 @@ let pp_summary ppf (summary : Skin_model.Summary.t) : unit =
            --verbose flag.@\n")
 
 (* python: OutputHandler._handle_semgrep_timeout_errors *)
-let pp_timeout_warnings ~(timeout_threshold : int) ppf
-    (errors : OutJ.cli_error list) : unit =
+let pp_timeout_warnings ~(timeout_threshold : int)
+    ~(is_interfile : Rule_ID.t -> bool) ppf (errors : OutJ.cli_error list) :
+    unit =
   let timeouts_by_file : (Fpath.t * Rule_ID.t list) list =
     errors
     |> List_.filter_map (fun (e : OutJ.cli_error) ->
@@ -215,22 +216,30 @@ let pp_timeout_warnings ~(timeout_threshold : int) ppf
     |> List.sort (fun ((p1 : Fpath.t), _) ((p2 : Fpath.t), _) ->
            Fpath.compare p1 p2)
   in
+  (* --timeout-threshold counts the timeouts of intrafile rules only *)
+  let num_intrafile (rule_ids : Rule_ID.t list) : int =
+    rule_ids
+    |> List.filter (fun (rule_id : Rule_ID.t) -> not (is_interfile rule_id))
+    |> List.length
+  in
   timeouts_by_file
   |> List.iter (fun ((path : Fpath.t), (rule_ids : Rule_ID.t list)) ->
-         let num_errs = List.length rule_ids in
          Fmt.pf ppf
            "%d timeout error(s) in %s when running the following rules: [%s]@\n"
-           num_errs (Fpath.to_string path)
+           (List.length rule_ids) (Fpath.to_string path)
            (rule_ids |> List_.map Rule_ID.to_string |> String.concat ", ");
-         if Int.equal num_errs timeout_threshold then
+         let num_counted = num_intrafile rule_ids in
+         if timeout_threshold > 0 && Int.equal num_counted timeout_threshold
+         then
            Fmt.pf ppf
              "Opengrep stopped running rules on %s after %d timeout \
               error(s). See `--timeout-threshold` for more info.@\n"
-             (Fpath.to_string path) num_errs);
+             (Fpath.to_string path) num_counted);
   if
     Int.equal timeout_threshold 0
     && timeouts_by_file
-       |> List.exists (fun (_path, rule_ids) -> List.length rule_ids > 5)
+       |> List.exists (fun ((_ : Fpath.t), (rule_ids : Rule_ID.t list)) ->
+              num_intrafile rule_ids > 5)
   then
     Fmt.pf ppf
       "You can use the `--timeout-threshold` flag to set a number of \

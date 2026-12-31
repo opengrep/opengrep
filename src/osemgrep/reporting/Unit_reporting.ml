@@ -674,6 +674,73 @@ let json_output_tests =
     ]
 
 (*****************************************************************************)
+(* Timeout warnings *)
+(*****************************************************************************)
+
+let timeout_error (rule_id : string) : Out.cli_error =
+  {
+    code = 2;
+    level = `Warning;
+    type_ = Out.Timeout;
+    rule_id = Some (Rule_ID.of_string_exn rule_id);
+    message = None;
+    path = Some (Fpath.v "a.py");
+    long_msg = None;
+    short_msg = None;
+    spans = None;
+    help = None;
+  }
+
+(* the rules whose id starts with "inter" are the interfile rules *)
+let timeout_warnings ~(timeout_threshold : int) (rule_ids : string list) :
+    string =
+  Fmt_.with_buffer_to_string (fun (ppf : Format.formatter) ->
+      Summary_report.pp_timeout_warnings ~timeout_threshold
+        ~is_interfile:(fun (rule_id : Rule_ID.t) ->
+          String.starts_with ~prefix:"inter" (Rule_ID.to_string rule_id))
+        ppf
+        (List_.map timeout_error rule_ids))
+
+let stops_file (warnings : string) : bool =
+  String_.contains ~term:"stopped running rules on a.py" warnings
+
+let timeout_warnings_tests =
+  Testo.categorize "timeout warnings"
+    [
+      t "interfile timeouts do not reach the threshold" (fun () ->
+          Alcotest.(check bool)
+            "stopped" false
+            (stops_file
+               (timeout_warnings ~timeout_threshold:3
+                  [ "inter1"; "inter2"; "inter3" ])));
+      t "intrafile timeouts reach the threshold" (fun () ->
+          Alcotest.(check bool)
+            "stopped" true
+            (stops_file
+               (timeout_warnings ~timeout_threshold:3
+                  [ "intra1"; "intra2"; "intra3" ])));
+      t "the threshold counts the intrafile timeouts of a file" (fun () ->
+          Alcotest.(check bool)
+            "stopped" true
+            (String_.contains ~term:"after 2 timeout error(s)"
+               (timeout_warnings ~timeout_threshold:2
+                  [ "inter1"; "intra1"; "intra2" ])));
+      t "interfile timeouts do not print the --timeout-threshold hint"
+        (fun () ->
+          Alcotest.(check bool)
+            "hint" false
+            (String_.contains ~term:"--timeout-threshold"
+               (timeout_warnings ~timeout_threshold:0
+                  (List.init 6 (fun (i : int) -> spf "inter%d" i)))));
+      t "intrafile timeouts print the --timeout-threshold hint" (fun () ->
+          Alcotest.(check bool)
+            "hint" true
+            (String_.contains ~term:"--timeout-threshold"
+               (timeout_warnings ~timeout_threshold:0
+                  (List.init 6 (fun (i : int) -> spf "intra%d" i)))));
+    ]
+
+(*****************************************************************************)
 (* Entry point *)
 (*****************************************************************************)
 
@@ -686,4 +753,5 @@ let tests caps =
       skin_emit_tests;
       exit_code_of_errors_tests;
       json_output_tests;
+      timeout_warnings_tests;
     ]

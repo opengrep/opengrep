@@ -99,6 +99,10 @@ val interfile_xconfig :
   equivs:Equivalence.equivalences ->
   Match_env.xconfig
 
+(* The per-rule, per-file time limit of [--timeout]. *)
+val timeout_config :
+  < Cap.time_limit > -> Core_scan_config.t -> Match_rules.timeout_config
+
 (* small wrapper around Parse_target.parse_and_resolve_name *)
 val parse_and_resolve_name :
   Lang.t -> Fpath.t -> AST_generic.program * Tok.location list

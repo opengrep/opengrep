@@ -387,6 +387,10 @@ let o_timeout : float option Term.t =
       (spf
          {|Maximum time to spend running a rule on a single file in
 seconds. If set to 0 will not have time limit. Defaults to %.1f s.
+For an interfile rule, the limit applies separately to at most two steps on
+each file: the matching of its sources and sinks, and the matching of its other
+patterns together with the preparation of the file for the analysis. The
+interfile analysis itself is limited by --interfile-timeout.
 May also be set with OPENGREP_TIMEOUT or SEMGREP_TIMEOUT.
 |}
          default)
@@ -451,6 +455,7 @@ let o_timeout_threshold : int option Term.t =
         (spf
            {|Maximum number of rules that can time out on a file before
 the file is skipped. If set to 0 will not have limit. Defaults to %d.
+Interfile rules do not count, and a file is never skipped for them.
 |}
            default)
   in

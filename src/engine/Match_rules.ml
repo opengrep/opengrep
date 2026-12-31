@@ -127,6 +127,9 @@ let timeout_function (rule : Rule.t) (file : Fpath.t)
             !!file);
       None
 
+let timeout_error (rule_id : Rule_ID.t) (file : Fpath.t) : E.t =
+  E.mk_error ~rule_id ~loc:(Tok.first_loc_of_file file) OutJ.Timeout
+
 let is_relevant_rule_for_xtarget r xconf xtarget =
   let { path = { internal_path_to_content; _ }; lazy_content; _ } : Xtarget.t =
     xtarget
@@ -300,11 +303,9 @@ let per_rule_boilerplate (timeout : timeout_config option)
         when threshold > 0 && List.length !timed_out >= threshold ->
           raise (File_timeout !timed_out)
       | _else_ -> ());
-      let loc = Tok.first_loc_of_file file in
-      let error = E.mk_error ~rule_id ~loc OutJ.Timeout in
       of_timeout
         (RP.mk_match_result []
-           (Core_error.ErrorSet.singleton error)
+           (Core_error.ErrorSet.singleton (timeout_error rule_id file))
            (Core_profiling.empty_rule_profiling rule))
 
 let scc_match_hook (match_hook : Core_match.t -> unit)

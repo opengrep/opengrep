@@ -125,6 +125,9 @@ let o_timeout : float option Term.t =
         (Common.spf
            {|Maximum time to spend running a rule on a single file in
 seconds. If set to 0 will not have time limit. Defaults to %.1f s.
+For an interfile rule, the limit applies separately to at most two steps on
+each file: the matching of its sources and sinks, and the matching of its other
+patterns together with the preparation of the file for the analysis.
 |}
            Core_runner.default_conf.timeout)
   in
@@ -138,6 +141,7 @@ let o_timeout_threshold : int option Term.t =
         (Common.spf
            {|Maximum number of rules that can time out on a file before
 the file is skipped. If set to 0 will not have limit. Defaults to %d.
+Interfile rules do not count, and a file is never skipped for them.
 |}
            Core_runner.default_conf.timeout_threshold)
   in

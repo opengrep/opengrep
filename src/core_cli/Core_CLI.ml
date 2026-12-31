@@ -639,8 +639,12 @@ let options caps (actions : unit -> Arg_.cmdline_actions) =
     ("-pfff_only", Arg.Set Flag.pfff_only, " only use pfff-based parsers");
     ( "-timeout",
       Arg.Set_float timeout,
-      " <float> maxinum time to spend running a rule on a single file (in \
-       seconds); 0 disables timeouts (default is 0)" );
+      " <float> maximum time to spend running a rule on a single file (in \
+       seconds); for an interfile rule, applied separately to at most two \
+       steps on each file, the matching of its sources and sinks and the \
+       matching of its other patterns with the preparation of the file, the \
+       analysis itself being limited by -interfile_timeout; 0 disables \
+       timeouts (default is 0)" );
     ( "-allow_rule_timeout_control",
       Arg.Unit (fun () -> allow_rule_timeout_control := true),
       " enable dynamic timeouts with parameters defined in rule options" );
@@ -656,7 +660,8 @@ let options caps (actions : unit -> Arg_.cmdline_actions) =
     ( "-timeout_threshold",
       Arg.Set_int timeout_threshold,
       " <int> maximum number of rules that can timeout on a file before the \
-       file is skipped; 0 disables it (default is 0)" );
+       file is skipped, interfile rules excluded; 0 disables it (default is \
+       0)" );
     ( "-max_memory",
       Arg.Set_int max_memory_mb,
       "<int>  maximum memory available (in MiB); allows for clean termination \
