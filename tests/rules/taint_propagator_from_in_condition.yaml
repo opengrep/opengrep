@@ -1,0 +1,18 @@
+rules:
+  - id: taint-propagator-from-in-condition
+    languages:
+      - python
+    severity: ERROR
+    message: The data of the request reaches the sink.
+    mode: taint
+    pattern-sources:
+      - pattern: request.data
+    pattern-propagators:
+      - pattern: |
+          while $FROM:
+            ...
+            $TO.add(...)
+        from: $FROM
+        to: $TO
+    pattern-sinks:
+      - pattern: sink(...)

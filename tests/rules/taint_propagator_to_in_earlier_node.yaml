@@ -1,0 +1,15 @@
+rules:
+  - id: taint-propagator-to-in-earlier-node
+    languages:
+      - go
+    severity: ERROR
+    message: The body of the event reaches the sink.
+    mode: taint
+    pattern-sources:
+      - pattern: $EV.Body
+    pattern-propagators:
+      - pattern: json.Unmarshal($FROM, &$TO)
+        from: $FROM
+        to: $TO
+    pattern-sinks:
+      - pattern: sink(...)
