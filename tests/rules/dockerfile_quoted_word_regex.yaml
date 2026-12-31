@@ -1,0 +1,10 @@
+rules:
+  - id: dockerfile-quoted-word-regex
+    languages: [dockerfile]
+    severity: INFO
+    message: a download from $URL
+    patterns:
+      - pattern: wget ... $URL
+      - metavariable-regex:
+          metavariable: $URL
+          regex: "https://"

@@ -1,0 +1,4 @@
+x=$(cat <<EOT
+bye
+EOT
+)

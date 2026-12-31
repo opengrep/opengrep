@@ -1,0 +1,8 @@
+rules:
+  - id: bash_redirection_and
+    message: m
+    severity: INFO
+    languages: [bash]
+    patterns:
+      - pattern: curl ...
+      - pattern: curl ... > /dev/null

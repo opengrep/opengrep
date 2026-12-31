@@ -1,0 +1,3 @@
+until docker $X ...; do
+  ...
+done

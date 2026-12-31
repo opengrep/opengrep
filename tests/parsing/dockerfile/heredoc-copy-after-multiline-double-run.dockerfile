@@ -1,10 +1,11 @@
 
 FROM ubuntu:22.04
 
-# RUN with a multi-line single-quoted shell string followed by a heredoc COPY.
-# Tree-sitter greedily folds the COPY and its <<'EOF' marker into the shell_fragment
-# of the RUN command; without the Here_marker_pat_ea34a52 fix the OCaml layer would
-# crash with an empty-list assertion in unsafe_concat_tokens.
+# RUN with a shell string that spans lines without continuations, followed
+# by a heredoc COPY. docker build ends the RUN at its first line without a
+# continuation and reads each line after it as an instruction of an unknown
+# keyword, which it rejects. Opengrep reads the lines up to the COPY as a
+# part of the RUN, with their newlines; the COPY and its heredoc are read.
 RUN mkdir -p /var/www/html && \
     echo "<!DOCTYPE html>
 <html>

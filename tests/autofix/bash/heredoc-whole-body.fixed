@@ -1,0 +1,11 @@
+cat <<EOT
+bye
+EOT
+f() {
+cat <<EOT
+bye
+EOT
+}
+cat <<EOT
+other
+EOT

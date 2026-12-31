@@ -936,6 +936,16 @@ and vof_other_stmt_with_stmt_operator = function
   | OSWS_Else_in_try -> OCaml.VSum ("OSWS_Else_in_try", [])
   | OSWS_Iterator -> OCaml.VSum ("OSWS_Iterator", [])
   | OSWS_SEH -> OCaml.VSum ("OSWS_SEH", [])
+  | OSWS_Redirection -> OCaml.VSum ("OSWS_Redirection", [])
+  | OSWS_Subshell -> OCaml.VSum ("OSWS_Subshell", [])
+  | OSWS_Shell_program v1 ->
+      let v1 =
+        match v1 with
+        | Heredoc_expanded -> OCaml.VSum ("Heredoc_expanded", [])
+        | Heredoc_literal -> OCaml.VSum ("Heredoc_literal", [])
+        | Instruction -> OCaml.VSum ("Instruction", [])
+      in
+      OCaml.VSum ("OSWS_Shell_program", [ v1 ])
   | OSWS_Todo -> OCaml.VSum ("OSWS_Todo", [])
 
 and vof_label_ident = function
@@ -1063,6 +1073,7 @@ and vof_other_stmt_operator = function
   | OS_Defer -> OCaml.VSum ("OS_Defer", [])
   | OS_Extension -> OCaml.VSum ("OS_Extension", [])
   | OS_Fallthrough -> OCaml.VSum ("OS_Fallthrough", [])
+  | OS_CaseResume -> OCaml.VSum ("OS_CaseResume", [])
 
 and vof_pattern = function
   | PatEllipsis v1 ->

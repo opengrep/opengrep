@@ -59,10 +59,16 @@ let bracket (loc : Tok_range.t) x : 'a bracket =
   let start, end_ = loc in
   (start, x, end_)
 
-let expr_of_stmt (st : G.stmt) : G.expr = G.stmt_to_expr st
-
-let expr_of_stmts loc (stmts : G.stmt list) : G.expr =
-  G.Block (bracket loc stmts) |> G.s |> expr_of_stmt
+(* Each instruction runs its shell program in a shell of its own, which the
+   assignments and the 'exit' of the program do not outlive. The program
+   carries the token of the instruction, and a pattern of a command matches
+   each command of the program. *)
+let shell_program (loc : Tok_range.t) (stmts : G.stmt list) : G.expr =
+  G.OtherStmtWithStmt
+    ( G.OSWS_Shell_program G.Instruction,
+      [ G.Tk (fst loc) ],
+      G.Block (bracket loc stmts) |> G.s )
+  |> G.s |> G.stmt_to_expr
 
 let unquoted_string_expr (s : string wrap) : G.expr =
   G.L (G.String (fb s)) |> G.e
@@ -154,17 +160,17 @@ let command (env : env) (x : command) : G.expr list =
   | Command_semgrep_ellipsis tok -> [ G.Ellipsis tok |> G.e ]
   | Command_semgrep_named_ellipsis x -> [ id_expr x ]
   | Argv (_loc, array) -> [ string_array array ]
-  | Sh_command (loc, x) ->
+  | Sh_command (loc, { source; program; errors = _ }) ->
       (* !!! Calling Bash_to_generic !!! *)
-      let args = Bash_to_generic.program_with_env env x |> expr_of_stmts loc in
+      let args =
+        Bash_to_generic.program_with_env env source program
+        |> shell_program loc
+      in
       [ call_shell loc Sh [ args ] ]
   | Other_shell_command (shell_compat, code) ->
       let args = [ unquoted_string_expr code ] in
       let loc = Loc.wrap_loc code in
       [ call_shell loc shell_compat args ]
-  | Shell_command_template (_loc, _args) ->
-      (* TODO: heredocs *)
-      []
 
 let param_arg (x : param) : G.argument =
   let _loc, (dashdash, (name_str, name_tok), _eq, value) = x in
@@ -363,7 +369,8 @@ let healthcheck env loc name (x : healthcheck) =
   match x with
   | Healthcheck_semgrep_metavar id -> call_exprs name loc [ metavar_expr id ]
   | Healthcheck_ellipsis tok -> G.Ellipsis tok |> G.e
-  | Healthcheck_none tok ->
+  | Healthcheck_none tok
+  | Healthcheck_other_type tok ->
       call_exprs name loc [ unquoted_string_expr (Tok.content_of_tok tok, tok) ]
   | Healthcheck_cmd (_cmd_loc, params, cmd) ->
       let args = healthcheck_cmd_args env params cmd in
@@ -371,8 +378,8 @@ let healthcheck env loc name (x : healthcheck) =
 
 let rec instruction_exprs env (x : instruction) : G.expr list =
   match x with
-  | From (loc, name, opt_param, image_spec, opt_alias) ->
-      let args = from (Option.to_list opt_param) image_spec opt_alias in
+  | From (loc, name, params, image_spec, opt_alias) ->
+      let args = from params image_spec opt_alias in
       [ call name loc args ]
   | Run (loc, name, params, x) -> [ cmd_instr_expr env loc name params x ]
   | Cmd (loc, name, params, x) -> [ cmd_instr_expr env loc name params x ]

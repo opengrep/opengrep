@@ -80,7 +80,6 @@ let command_loc = function
   | Argv (loc, _) -> loc
   | Sh_command (loc, _) -> loc
   | Other_shell_command (_, x) -> wrap_loc x
-  | Shell_command_template (loc, _) -> loc
 
 let param_loc ((loc, _) : param) : loc = loc
 
@@ -114,7 +113,9 @@ let cmd_instr_loc ((loc, _, _, _) : cmd_instr) = loc
 let healthcheck_loc = function
   | Healthcheck_semgrep_metavar (_, tok) -> (tok, tok)
   | Healthcheck_ellipsis tok -> (tok, tok)
-  | Healthcheck_none tok -> (tok, tok)
+  | Healthcheck_none tok
+  | Healthcheck_other_type tok ->
+      (tok, tok)
   | Healthcheck_cmd (loc, _, _) -> loc
 
 let expose_port_loc = function

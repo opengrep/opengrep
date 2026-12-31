@@ -1,0 +1,14 @@
+rules:
+  - id: dockerfile_stdin_function
+    message: a sink reads the output of source_cmd
+    languages:
+      - dockerfile
+    severity: WARNING
+    mode: taint
+    options:
+      taint_intrafile: true
+    pattern-sources:
+      - pattern: source_cmd ...
+    pattern-sinks:
+      - pattern: mysql ...
+      - pattern: rm ...

@@ -1,0 +1,4 @@
+cd /tmp
+if ...; then
+  ...
+fi

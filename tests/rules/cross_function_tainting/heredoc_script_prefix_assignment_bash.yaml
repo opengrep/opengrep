@@ -1,0 +1,10 @@
+rules:
+  - id: heredoc-script-prefix-assignment
+    message: a sink reads the output of source_cmd
+    languages: [bash]
+    severity: ERROR
+    mode: taint
+    pattern-sources:
+      - pattern: $(source_cmd)
+    pattern-sinks:
+      - pattern: sink ...

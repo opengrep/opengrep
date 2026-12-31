@@ -1,0 +1,6 @@
+rules:
+  - id: echo-argument
+    languages: [dockerfile]
+    severity: INFO
+    message: echo $X
+    pattern: RUN echo $X

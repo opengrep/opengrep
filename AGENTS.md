@@ -67,7 +67,8 @@ make opengrep-diff        # builds a tool that compares two JSON scan outputs
   repeated `-s`. Run several selections as separate commands.
 - `make core-test` builds the test executable, runs `./test -j0`, then the
   inline tests of `libs/commons`, `libs/lib_parsing`, `src/call_graph`,
-  `src/engine`, `src/tainting`, `src/fixing` and the expect tests of
+  `src/engine`, `src/tainting`, `src/fixing`, `languages/bash/parser`,
+  `languages/bash/generic`, `languages/dockerfile/parser` and the expect tests of
   `src/osemgrep`, through `scripts/run-core-test`. It is the only full check,
   and it is what CI runs (`.github/workflows/build-test-core-x86.yml`:
   `make core` then `make core-test` on pull requests to `main`).

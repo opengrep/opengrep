@@ -1,0 +1,6 @@
+time cat <<EOT
+bye
+EOT
+time cat <<EOT
+other
+EOT

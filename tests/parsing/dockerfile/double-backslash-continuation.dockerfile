@@ -1,8 +1,10 @@
 FROM alpine:3.19
 
 # Issue #629: double backslash at end of continuation line.
-# Docker treats the last backslash as the continuation marker regardless
-# of what precedes it, so "echo a \\ " still continues to the next line.
+# A line that ends with an escaped backslash does not continue, also with
+# trailing whitespace: docker build reads the next line as an instruction,
+# here of an unknown keyword, which it rejects. Opengrep reads the next line
+# as the continuation that the author meant.
 RUN echo a \\
     world
 

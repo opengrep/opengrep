@@ -1,0 +1,3 @@
+select $X in ...; do
+  ...
+done
