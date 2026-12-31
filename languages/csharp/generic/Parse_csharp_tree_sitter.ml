@@ -490,7 +490,7 @@ let modifier (env : env) (x : CST.modifier) =
   | `Inte tok -> unhandled_keywordattr (str env tok)
   | `New tok -> unhandled_keywordattr (str env tok)
   | `Over tok -> unhandled_keywordattr (str env tok)
-  | `Part tok -> unhandled_keywordattr (str env tok)
+  | `Part tok -> KeywordAttr (PartialDeclaration, token env tok) (* "partial" *)
   | `Priv tok -> KeywordAttr (Private, token env tok) (* "private" *)
   | `Prot tok -> KeywordAttr (Protected, token env tok) (* "protected" *)
   | `Public tok -> KeywordAttr (Public, token env tok) (* "public" *)
@@ -2181,9 +2181,8 @@ and constant_pattern (env : env) (x : CST.constant_pattern) : G.pattern =
       G.OtherPat (("ExprToPattern", Tok.unsafe_fake_tok ""), [ G.E e ])
 
 (* The grammar parses a positional pattern such as `(FOO, var y)` as a
- * constant pattern holding a tuple expression, and [declaration_expression]
- * converts `var y` to the same expression as a constant `y`. So the
- * elements are converted here, from the CST. *)
+ * constant pattern holding a tuple expression. So the elements are
+ * converted here, from the CST. *)
 and positional_pattern (env : env) ((v1, v2, v3, v4) : CST.tuple_expression) :
     G.pattern =
   let v1 = token env v1 (* "(" *) in
@@ -2978,15 +2977,11 @@ and select_or_group_clause (env : env) (x : CST.select_or_group_clause) =
       Select (v1, v2)
 
 and declaration_expression (env : env) ((v1, v2) : CST.declaration_expression) =
-  let v1 = local_variable_type env v1 in
+  let vtype = local_variable_type env v1 in
   let v2 = identifier env v2 (* identifier *) in
-  match v1 with
-  | Some t ->
-      let ent = basic_entity v2 in
-      let vardef = { vinit = None; vtype = Some t; vtok = G.no_sc } in
-      let st = DefStmt (ent, VarDef vardef) |> G.s in
-      G.stmt_to_expr st
-  | None -> N (Id (v2, empty_id_info ())) |> G.e
+  let ent = basic_entity v2 in
+  let vardef = { vinit = None; vtype; vtok = G.no_sc } in
+  DefStmt (ent, VarDef vardef) |> G.s |> G.stmt_to_expr
 
 (* The declaration of a using statement, converted as a variable declaration. *)
 and using_variable_declaration (env : env)

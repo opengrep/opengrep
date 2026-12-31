@@ -4,8 +4,10 @@
  * Note that the errors in Parsing_result2.t are partial errors
  * that tree-sitter was able to recover from. For other parse errors,
  * the function actually raises an exception (e.g. Parse_info.Pasing_error).
+ * [mark_types_and_modules] is passed to Naming_AST.resolve.
  *)
-val parse_and_resolve_name : Lang.t -> Fpath.t -> Parsing_result2.t
+val parse_and_resolve_name :
+  mark_types_and_modules:bool -> Lang.t -> Fpath.t -> Parsing_result2.t
 
 (* no naming, just parsing *)
 val just_parse_with_lang : Lang.t -> Fpath.t -> Parsing_result2.t
@@ -14,7 +16,11 @@ val just_parse_with_lang : Lang.t -> Fpath.t -> Parsing_result2.t
 val run_analyses_after_name_resolution : Lang.t -> AST_generic.program -> unit
 
 (* no parsing, just naming (may return a new AST for Ruby disambiguation) *)
-val just_resolve_name : Lang.t -> AST_generic.program -> AST_generic.program
+val just_resolve_name :
+  mark_types_and_modules:bool ->
+  Lang.t ->
+  AST_generic.program ->
+  AST_generic.program
 
 (* used in test code *)
 val parse_program : Fpath.t -> AST_generic.program

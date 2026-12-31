@@ -198,7 +198,7 @@ let tests =
                           file
                       in
                       (* BUG? resolve again? already done above *)
-                      Naming_AST.resolve lang ast;
+                      Naming_AST.resolve ~mark_types_and_modules:true lang ast;
 
                       let r = Range.range_of_linecol_spec range file in
 

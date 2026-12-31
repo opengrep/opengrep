@@ -1,0 +1,12 @@
+rules:
+  - id: collection_model_binding_of_another_function
+    languages: [java]
+    severity: ERROR
+    message: Tainted value reaches the sink.
+    mode: taint
+    options:
+      taint_intrafile: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

@@ -52,27 +52,22 @@ let rec canonical_name_of_expr (e : G.expr) : string list option =
         (canonical_name_of_expr receiver)
   | _ -> None
 
-(* A member that is not a class, such as Python [None], contributes no
-   class. *)
-let rec class_names_of_ty (lang : Lang.t) (ty : G.type_) : G.name list =
-  match qualified_class_name_of_ty ty with
-  | Some (name : G.name) -> [ name ]
-  | None -> (
-      match ty.G.t with
-      | G.TyOr (left, _, right) ->
-          class_names_of_ty lang left @ class_names_of_ty lang right
-      | G.TyQuestion (inner, _) -> class_names_of_ty lang inner
-      | G.TyExpr (e : G.expr) -> class_names_of_type_expr lang e
-      | _ -> [])
+let is_union_type_constructor (lang : Lang.t) (e : G.expr) : bool =
+  match canonical_name_of_expr e with
+  | Some (canonical : string list) ->
+      List.exists
+        (List.equal String.equal canonical)
+        (Lang_config.union_type_constructors lang)
+  | None -> false
 
 (* Python writes [X | Y], [Optional[X]] and [Union[X, Y]] as expressions. *)
-and class_names_of_type_expr (lang : Lang.t) (e : G.expr) : G.name list =
+let rec union_members_of_type_expr (lang : Lang.t) (e : G.expr) : G.expr list =
   match e.G.e with
   | G.Call ({ G.e = G.IdSpecial (G.Op G.BitOr, _); _ }, (_, args, _)) ->
     List.concat_map
       (fun (arg : G.argument) ->
         match arg with
-        | G.Arg (member : G.expr) -> class_names_of_type_expr lang member
+        | G.Arg (member : G.expr) -> union_members_of_type_expr lang member
         | _ -> [])
       args
   | G.ArrayAccess (constructor, (_, (index : G.expr), _))
@@ -82,16 +77,24 @@ and class_names_of_type_expr (lang : Lang.t) (e : G.expr) : G.name list =
       | G.Container (G.Tuple, (_, members, _)) -> members
       | _ -> [ index ]
     in
-    List.concat_map (class_names_of_type_expr lang) members
-  | _ -> Option.to_list (qualified_class_name_of_ty (G.t (G.TyExpr e)))
+    List.concat_map (union_members_of_type_expr lang) members
+  | _ -> [ e ]
 
-and is_union_type_constructor (lang : Lang.t) (e : G.expr) : bool =
-  match canonical_name_of_expr e with
-  | Some (canonical : string list) ->
-      List.exists
-        (List.equal String.equal canonical)
-        (Lang_config.union_type_constructors lang)
-  | None -> false
+let rec union_members_of_ty (lang : Lang.t) (ty : G.type_) : G.type_ list =
+  match ty.G.t with
+  | G.TyOr (left, _, right) ->
+      union_members_of_ty lang left @ union_members_of_ty lang right
+  | G.TyQuestion (inner, _) -> union_members_of_ty lang inner
+  | G.TyExpr (e : G.expr) ->
+      List.map
+        (fun (member : G.expr) -> G.t (G.TyExpr member))
+        (union_members_of_type_expr lang e)
+  | _ -> [ ty ]
+
+(* A member that is not a class, such as Python [None], contributes no
+   class. *)
+let class_names_of_ty (lang : Lang.t) (ty : G.type_) : G.name list =
+  List.filter_map qualified_class_name_of_ty (union_members_of_ty lang ty)
 
 let rec dotted_idents_of_expr (e : G.expr) : G.ident list option =
   match e.G.e with

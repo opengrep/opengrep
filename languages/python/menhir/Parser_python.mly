@@ -667,11 +667,8 @@ excepthandler:
   | EXCEPT test         ":" suite { ExceptHandler ($1, Some $2, None, $4) }
   | EXCEPT test AS NAME ":" suite { ExceptHandler ($1, Some $2, Some $4, $6)}
   (* python3.14 (PEP 758): `except A, B:` means "catch A or B", same as
-   * `except (A, B):`. Always interpreted as a tuple of exception types.
-   * This drops python2's `except Type, name:` bind-via-comma form, but
-   * that syntax was deprecated in python2 and removed in python3; the
-   * `as` form (`except Type as name:`) works in python 2.6+ and all of
-   * python3. *)
+   * `except (A, B):`. In python2 mode, Parsing_hacks_python rewrites the
+   * comma of python2's `except Type, name:` to AS. *)
   | EXCEPT test "," list_sep_term(test, ",") ":" suite
       { ExceptHandler ($1, Some (tuple_expr (Tup ($2 :: $4))), None, $6) }
 

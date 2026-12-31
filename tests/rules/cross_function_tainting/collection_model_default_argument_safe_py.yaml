@@ -1,0 +1,13 @@
+rules:
+  - id: collection_model_default_argument_safe
+    languages: [python]
+    severity: ERROR
+    message: Tainted value reaches the sink.
+    mode: taint
+    options:
+      taint_intrafile: true
+      taint_assume_safe_functions: true
+    pattern-sources:
+      - pattern: source()
+    pattern-sinks:
+      - pattern: sink(...)

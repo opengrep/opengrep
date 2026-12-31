@@ -221,7 +221,7 @@ let dump_ast ?(naming = false) (caps : < Cap.stdout ; Cap.exit >)
     (lang : Language.t) (file : Fpath.t) =
   Core_actions.try_with_log_exn_and_reraise file (fun () ->
       let res =
-        if naming then Parse_target.parse_and_resolve_name lang file
+        if naming then Parse_target.parse_and_resolve_name ~mark_types_and_modules:true lang file
         else Parse_target.just_parse_with_lang lang file
       in
       let v = Meta_AST.vof_any (AST_generic.Pr res.ast) in

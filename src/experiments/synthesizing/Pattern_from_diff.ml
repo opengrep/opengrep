@@ -22,7 +22,7 @@ open Fpath_.Operators
         let assign_to_vardef = true in
         let ast = Parse_python.parse_program file in
         let ast = Python_to_generic.program ~assign_to_vardef ast in
-        Naming_AST.resolve lang ast;
+        Naming_AST.resolve ~mark_types_and_modules:true lang ast;
         ast
 
       let get_root_dir filename =

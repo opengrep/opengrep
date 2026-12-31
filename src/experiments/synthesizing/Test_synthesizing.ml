@@ -22,7 +22,7 @@ let expr_at_range (s : string) (file : Fpath.t) : unit =
   let ast = Parse_target.parse_program file in
   (* just to see if it works with Naming on *)
   let lang = Lang.lang_of_filename_exn file in
-  Naming_AST.resolve lang ast;
+  Naming_AST.resolve ~mark_types_and_modules:true lang ast;
   let e_opt = Range_to_AST.expr_at_range r ast in
   match e_opt with
   | Some e -> UCommon.pr (AST_generic.show_expr e)

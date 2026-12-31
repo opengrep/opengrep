@@ -232,7 +232,7 @@ let run_conf (caps : < caps ; .. >) (conf : Show_CLI.conf) : Exit_code.t =
          * LATER? could also have a --pro where we use the advanced
          * naming/typing of Deep_scan by analyzing the files around too?
          *)
-        Parse_target.parse_and_resolve_name lang file
+        Parse_target.parse_and_resolve_name ~mark_types_and_modules:true lang file
       in
       (* 80 columns is too little *)
       UFormat.set_margin 120;
@@ -253,7 +253,7 @@ let run_conf (caps : < caps ; .. >) (conf : Show_CLI.conf) : Exit_code.t =
                 |> String.concat ", "));
           Exit_code.invalid_code ~__LOC__)
   | DumpIL (file, lang) ->
-      let parse = Parse_target.parse_and_resolve_name lang file in
+      let parse = Parse_target.parse_and_resolve_name ~mark_types_and_modules:true lang file in
       let ast = parse.Parsing_result2.ast in
       let xs = AST_to_IL.stmt lang (AST_generic.stmt1 ast) in
       print "=== Toplevel ===";
@@ -290,7 +290,7 @@ let run_conf (caps : < caps ; .. >) (conf : Show_CLI.conf) : Exit_code.t =
         Visit_function_defs.visit report_func_def_with_name ast;
       Exit_code.ok ~__LOC__
   | DumpILPP (file, lang) ->
-      let parse = Parse_target.parse_and_resolve_name lang file in
+      let parse = Parse_target.parse_and_resolve_name ~mark_types_and_modules:true lang file in
       let ast = parse.Parsing_result2.ast in
       let xs = AST_to_IL.stmt lang (AST_generic.stmt1 ast) in
       print "// === Toplevel ===";
@@ -498,7 +498,7 @@ let run_conf (caps : < caps ; .. >) (conf : Show_CLI.conf) : Exit_code.t =
             let xlang = Xlang.L (lang, []) in
             let parser xlang file =
               let { Parsing_result2.ast; skipped_tokens; _ } =
-                Parse_target.parse_and_resolve_name xlang file
+                Parse_target.parse_and_resolve_name ~mark_types_and_modules:true xlang file
               in
               (ast, skipped_tokens)
             in
