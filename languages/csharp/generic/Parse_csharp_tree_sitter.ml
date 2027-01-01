@@ -316,13 +316,6 @@ end
 *)
 
 
-let opt_semi (env : env) (v1 : CST.optional_semi) =
-  (* The external scanner emits optional_semi either empty or as a
-     semicolon, so the token's text tells which. *)
-  match snd v1 with
-  | ";" -> Some (token env v1)
-  | __else__ -> None
-
 let map_anon_choice_static_d4628a0 (env : env)
     (x : CST.anon_choice_static_d4628a0) =
   match x with
@@ -482,37 +475,42 @@ let overloadable_operator (env : env)
 let modifier (env : env) (x : CST.modifier) =
   (* TODO these should all be KeywordAttr, but pfff doesn't know about all keywords *)
   match x with
-  | `Abst tok -> KeywordAttr (Abstract, token env tok) (* "abstract" *)
-  | `Async tok -> KeywordAttr (Async, token env tok) (* "async" *)
-  | `Const tok -> KeywordAttr (Const, token env tok) (* "const" *)
   | `Extern tok -> KeywordAttr (Extern, token env tok) (* "extern" *)
-  | `Fixed tok -> unhandled_keywordattr (str env tok)
-  | `Inte tok -> unhandled_keywordattr (str env tok)
-  | `New tok -> unhandled_keywordattr (str env tok)
-  | `Over tok -> unhandled_keywordattr (str env tok)
-  | `Part tok -> unhandled_keywordattr (str env tok)
-  | `Priv tok -> KeywordAttr (Private, token env tok) (* "private" *)
-  | `Prot tok -> KeywordAttr (Protected, token env tok) (* "protected" *)
-  | `Public tok -> KeywordAttr (Public, token env tok) (* "public" *)
-  | `Read tok -> KeywordAttr (Const, token env tok) (* "readonly" *)
-  | `Requ tok -> unhandled_keywordattr (str env tok) (* "required" *)
-  | `File tok -> unhandled_keywordattr (str env tok) (* "file" *)
-  | `Sealed tok ->
-      (* TODO we map Sealed to Final here, is that OK? *)
-      KeywordAttr (Final, token env tok)
-      (* "sealed" *)
-  | `Static tok -> KeywordAttr (Static, token env tok) (* "static" *)
   | `Unsafe tok -> unhandled_keywordattr (str env tok)
-  | `Virt tok -> unhandled_keywordattr (str env tok)
-  | `Vola tok -> KeywordAttr (Volatile, token env tok)
-
-(* "volatile" *)
+  | `Choice_abst x -> (
+      match x with
+      | `Abst tok -> KeywordAttr (Abstract, token env tok) (* "abstract" *)
+      | `Async tok -> KeywordAttr (Async, token env tok) (* "async" *)
+      | `Const tok -> KeywordAttr (Const, token env tok) (* "const" *)
+      | `Closed tok -> unhandled_keywordattr (str env tok) (* "closed" *)
+      | `Fixed tok -> unhandled_keywordattr (str env tok)
+      | `Inte tok -> unhandled_keywordattr (str env tok)
+      | `New tok -> unhandled_keywordattr (str env tok)
+      | `Over tok -> unhandled_keywordattr (str env tok)
+      | `Part tok -> unhandled_keywordattr (str env tok)
+      | `Priv tok -> KeywordAttr (Private, token env tok) (* "private" *)
+      | `Prot tok -> KeywordAttr (Protected, token env tok) (* "protected" *)
+      | `Public tok -> KeywordAttr (Public, token env tok) (* "public" *)
+      | `Read tok -> KeywordAttr (Const, token env tok) (* "readonly" *)
+      | `Requ tok -> unhandled_keywordattr (str env tok) (* "required" *)
+      | `Safe tok -> unhandled_keywordattr (str env tok) (* "safe" *)
+      | `File tok -> unhandled_keywordattr (str env tok) (* "file" *)
+      | `Sealed tok ->
+          (* TODO we map Sealed to Final here, is that OK? *)
+          KeywordAttr (Final, token env tok)
+          (* "sealed" *)
+      | `Static tok -> KeywordAttr (Static, token env tok) (* "static" *)
+      | `Virt tok -> unhandled_keywordattr (str env tok)
+      | `Vola tok -> KeywordAttr (Volatile, token env tok) (* "volatile" *))
 
 let interpolation_format_clause (env : env)
     ((v1, v2) : CST.interpolation_format_clause) =
-  let _v1 = token env v1 (* ":" *) in
-  let v2 = token env v2 (* pattern "[^}\"]+" *) in
-  v2
+  let v1 = token env v1 (* ":" *) in
+  match v2 with
+  | Some (`Interp_format_text tok) -> token env tok
+  | Some (`Pat_52ffbd7 tok) -> token env tok
+  (* An empty format clause `{x:}` *)
+  | None -> v1
 
 (* The text between interpolations, as the external scanner delimits it, in
  * a regular, verbatim or raw interpolated string. *)
@@ -527,8 +525,10 @@ let real_literal (env : env) (tok : CST.real_literal) =
 let reserved_identifier (env : env) (x : CST.reserved_identifier) =
   match x with
   | `Alias x (* "alias" *)
+  | `Allows x (* "allows" *)
   | `Asce x (* "ascending" *)
   | `By x (* "by" *)
+  | `Closed x (* "closed" *)
   | `Desc x (* "descending" *)
   | `Equals x (* "equals" *)
   | `Field x (* "field" *)
@@ -544,15 +544,21 @@ let reserved_identifier (env : env) (x : CST.reserved_identifier) =
   | `On x (* "on" *)
   | `Orde x (* "orderby" *)
   | `Param x (* "param" *)
+  | `Part x (* "partial" *)
   | `Prop x (* "property" *)
+  | `Record x (* "record" *)
+  | `Requ x (* "required" *)
+  | `Safe x (* "safe" *)
   | `Scoped x (* "scoped" *)
   | `Select x (* "select" *)
   | `Type_599dcce x (* "type" *)
   | `Type_2a87ba5 x (* "typevar" *)
+  | `Union x (* "union" *)
   | `Unma x (* "unmanaged" *)
   | `Var x (* "var" *)
   | `When x (* "when" *)
   | `Where x (* "where" *)
+  | `With x (* "with" *)
   | `Yield x (* "yield" *) ->
       str env x
 
@@ -562,29 +568,44 @@ let identifier (env : env) (tok : CST.identifier) : ident =
   | `Choice_id_tok (`Rese_id kw) -> reserved_identifier env kw
   | `Semg_meta tok -> str env tok
 
+(* `global::A` and `alias::A` refer to a type or a namespace. *)
+let is_alias_qualified_name (n : CST.name) : bool =
+  match n with
+  | `Alias_qual_name _ -> true
+  | `Qual_name _
+  | `Simple_name _ ->
+      false
+
+(* A constant pattern, which matches the values equal to its expression. *)
+let constant_pattern_of_expr (e : G.expr) : G.pattern =
+  G.OtherPat (("ExprToPattern", Tok.unsafe_fake_tok ""), [ G.E e ])
+
 let rec variable_designation (env : env) (x : CST.variable_designation) =
   match x with
   | `Disc tok -> PatWildcard (token env tok) (* "_" *)
-  | `Paren_var_desi (v1, v2, v3) ->
-      let v1 = token env v1 (* "(" *) in
-      let v2 =
-        match v2 with
-        | Some (v1, v2) ->
-            let v1 = variable_designation env v1 in
-            let v2 =
-              List_.map
-                (fun (v1, v2) ->
-                  let _v1 = token env v1 (* "," *) in
-                  let v2 = variable_designation env v2 in
-                  v2)
-                v2
-            in
-            v1 :: v2
-        | None -> []
-      in
-      let v3 = token env v3 (* ")" *) in
-      PatTuple (v1, v2, v3)
+  | `Paren_var_desi x -> parenthesized_variable_designation env x
   | `Id tok -> PatId (identifier env tok, empty_id_info ())
+
+and parenthesized_variable_designation (env : env)
+    ((v1, v2, v3) : CST.parenthesized_variable_designation) =
+  let v1 = token env v1 (* "(" *) in
+  let v2 =
+    match v2 with
+    | Some (v1, v2) ->
+        let v1 = variable_designation env v1 in
+        let v2 =
+          List_.map
+            (fun (v1, v2) ->
+              let _v1 = token env v1 (* "," *) in
+              let v2 = variable_designation env v2 in
+              v2)
+            v2
+        in
+        v1 :: v2
+    | None -> []
+  in
+  let v3 = token env v3 (* ")" *) in
+  PatTuple (v1, v2, v3)
 
 (* identifier *)
 
@@ -592,63 +613,6 @@ let join_into_clause (env : env) ((v1, v2) : CST.join_into_clause) =
   let _v1 = token env v1 (* "into" *) in
   let v2 = identifier env v2 (* identifier *) in
   v2
-
-let rec tuple_pattern (env : env) ((v1, v2, v3, v4) : CST.tuple_pattern) =
-  let v1 = token env v1 (* "(" *) in
-  let v2 = anon_choice_id_c036834 env v2 in
-  let v3 =
-    List_.map
-      (fun (v1, v2) ->
-        let _v1 = token env v1 (* "," *) in
-        let v2 = anon_choice_id_c036834 env v2 in
-        v2)
-      v3
-  in
-  let v4 = token env v4 (* ")" *) in
-  PatTuple (v1, v2 :: v3, v4)
-
-and anon_choice_id_c036834 (env : env) (x : CST.anon_choice_id_c036834) =
-  match x with
-  | `Id tok ->
-      let id = identifier env tok (* identifier *) in
-      PatId (id, empty_id_info ())
-  | `Disc tok ->
-      let tok = token env tok (* "_" *) in
-      PatWildcard tok
-  | `Tuple_pat x -> tuple_pattern env x
-
-(* A verbatim string literal is one token, `@"..."` with an optional
- * encoding suffix. It is split into its opening quote, its content and its
- * closing quote, which converts it like a regular string literal. The
- * closing quote and the suffix are on the token's last line, so the closing
- * quote is located from the token's end. *)
-let verbatim_string_parts ((loc, s) : Tree_sitter_run.Token.t) :
-    Tree_sitter_run.Token.t
-    * Tree_sitter_run.Token.t option
-    * Tree_sitter_run.Token.t =
-  let shift (p : Tree_sitter_run.Loc.pos) (n : int) : Tree_sitter_run.Loc.pos =
-    { p with column = p.column + n }
-  in
-  let start = loc.Tree_sitter_run.Loc.start in
-  let open_len = 2 (* "@\"" *) in
-  let close_index = String.rindex s '"' in
-  let close_start = shift loc.Tree_sitter_run.Loc.end_ (close_index - String.length s) in
-  let lquote =
-    ({ Tree_sitter_run.Loc.start; end_ = shift start open_len }, "@\"")
-  in
-  let rquote =
-    ( { Tree_sitter_run.Loc.start = close_start; end_ = shift close_start 1 },
-      "\"" )
-  in
-  let content =
-    match String.sub s open_len (close_index - open_len) with
-    | "" -> None
-    | content ->
-        Some
-          ( { Tree_sitter_run.Loc.start = shift start open_len; end_ = close_start },
-            content )
-  in
-  (lquote, content, rquote)
 
 let literal (env : env) (x : CST.literal) : literal =
   match x with
@@ -676,15 +640,26 @@ let literal (env : env) (x : CST.literal) : literal =
           (fun x ->
             match x with
             | `Str_lit_content tok -> str env tok (* pattern "[^\"\\\\\\n]+" *)
-            | `Esc_seq tok -> str env tok (* escape_sequence *))
+            | `Esc_seq tok -> str env tok (* escape_sequence *)
+            | `Skip_text_never tok -> str env tok)
           v2
       in
       let r = token env v3 in
       G.String (G.string_ (l, xs, r))
-  | `Verb_str_lit tok ->
-      let l, content, r = verbatim_string_parts tok in
-      let xs = content |> Option.to_list |> List_.map (str env) in
-      G.String (G.string_ (token env l, xs, token env r))
+  | `Verb_str_lit (v1, v2, v3, _v4TODO) ->
+      (* v4 is the "string literal encoding" *)
+      let l = token env v1 (* "@\"" *) in
+      let xs =
+        List_.map
+          (fun x ->
+            match x with
+            | `Imm_tok_prec_p1_pat_98d585a tok -> str env tok (* content *)
+            | `Imm_tok_dquo tok -> str env tok (* escaped quote *)
+            | `Skip_text_never tok -> str env tok)
+          v2
+      in
+      let r = token env v3 (* "\"" *) in
+      G.String (G.string_ (l, xs, r))
   | `Raw_str_lit (v1, v2, v3, _v4TODO) ->
       (* v4 is the "string literal encoding" *)
       let l = token env v1 (* "\"\"\""\"" *) in
@@ -735,9 +710,17 @@ and parenthesized_expression (env : env)
   non_lvalue_expression env v2
   |> adjust_range_of_parenthesized_expr env v1 v3
 
+(* An operand that the grammar takes either as an expression or, to continue
+ * an access, as an lvalue expression. *)
+and expression_or_lvalue (env : env) (x : CST.anon_choice_exp_elem_819e40f) :
+    expr =
+  match x with
+  | `Exp x -> expression env x
+  | `Lvalue_exp x -> lvalue_expression env x
+
 and postfix_unary_expression (env : env)
     ((v1, v2) : CST.postfix_unary_expression) =
-  let v1 = expression env v1 in
+  let v1 = expression_or_lvalue env v1 in
   match v2 with
   | `PLUSPLUS tok ->
       let v2 = token env tok (* "++" *) in
@@ -747,9 +730,13 @@ and postfix_unary_expression (env : env)
       let v2 = token env tok (* "--" *) in
       Call (IdSpecial (IncrDecr (Decr, Postfix), v2) |> G.e, fb [ Arg v1 ])
       |> G.e
-  | `BANG tok ->
-      let v2 = token env tok (* "!" *) in
-      Call (IdSpecial (Op NotNullPostfix, v2) |> G.e, fb [ Arg v1 ]) |> G.e
+  | `BANG tok -> null_forgiving env tok v1
+
+(* `e!`, which asserts that e is not null *)
+and null_forgiving (env : env) (tok : Tree_sitter_run.Token.t) (operand : expr) :
+    expr =
+  let tok = token env tok (* "!" *) in
+  Call (IdSpecial (Op NotNullPostfix, tok) |> G.e, fb [ Arg operand ]) |> G.e
 
 and when_clause (env : env) ((v1, v2) : CST.when_clause) =
   let _v1 = token env v1 (* "when" *) in
@@ -794,106 +781,45 @@ and relational_pattern (env : env) (x : CST.relational_pattern) =
 
 and binary_expression (env : env) (x : CST.binary_expression) : G.expr =
   match x with
-  | `Exp_AMPAMP_exp (v1, v2, v3) ->
-      let v1 = expression env v1 in
-      let v2 = token env v2 (* "&&" *) in
-      let v3 = expression env v3 in
-      Call (IdSpecial (Op And, v2) |> G.e, fb [ Arg v1; Arg v3 ]) |> G.e
-  | `Exp_BARBAR_exp (v1, v2, v3) ->
-      let v1 = expression env v1 in
-      let v2 = token env v2 (* "||" *) in
-      let v3 = expression env v3 in
-      Call (IdSpecial (Op Or, v2) |> G.e, fb [ Arg v1; Arg v3 ]) |> G.e
-  | `Exp_GTGT_exp (v1, v2, v3) ->
-      let v1 = expression env v1 in
-      let v2 = token env v2 (* ">>" *) in
-      let v3 = expression env v3 in
-      Call (IdSpecial (Op ASR, v2) |> G.e, fb [ Arg v1; Arg v3 ]) |> G.e
-  | `Exp_GTGTGT_exp (v1, v2, v3) ->
-      let v1 = expression env v1 in
-      let v2 = token env v2 (* ">>>" *) in
-      let v3 = expression env v3 in
-      Call (IdSpecial (Op LSR, v2) |> G.e, fb [ Arg v1; Arg v3 ]) |> G.e
-  | `Exp_LTLT_exp (v1, v2, v3) ->
-      let v1 = expression env v1 in
-      let v2 = token env v2 (* "<<" *) in
-      let v3 = expression env v3 in
-      Call (IdSpecial (Op LSL, v2) |> G.e, fb [ Arg v1; Arg v3 ]) |> G.e
-  | `Exp_AMP_exp (v1, v2, v3) ->
-      let v1 = expression env v1 in
-      let v2 = token env v2 (* "&" *) in
-      let v3 = expression env v3 in
-      Call (IdSpecial (Op BitAnd, v2) |> G.e, fb [ Arg v1; Arg v3 ]) |> G.e
-  | `Exp_HAT_exp (v1, v2, v3) ->
-      let v1 = expression env v1 in
-      let v2 = token env v2 (* "^" *) in
-      let v3 = expression env v3 in
-      Call (IdSpecial (Op BitXor, v2) |> G.e, fb [ Arg v1; Arg v3 ]) |> G.e
-  | `Exp_BAR_exp (v1, v2, v3) ->
-      let v1 = expression env v1 in
-      let v2 = token env v2 (* "|" *) in
-      let v3 = expression env v3 in
-      Call (IdSpecial (Op BitOr, v2) |> G.e, fb [ Arg v1; Arg v3 ]) |> G.e
-  | `Exp_PLUS_exp (v1, v2, v3) ->
-      let v1 = expression env v1 in
-      let v2 = token env v2 (* "+" *) in
-      let v3 = expression env v3 in
-      Call (IdSpecial (Op Plus, v2) |> G.e, fb [ Arg v1; Arg v3 ]) |> G.e
-  | `Exp_DASH_exp (v1, v2, v3) ->
-      let v1 = expression env v1 in
-      let v2 = token env v2 (* "-" *) in
-      let v3 = expression env v3 in
-      Call (IdSpecial (Op Minus, v2) |> G.e, fb [ Arg v1; Arg v3 ]) |> G.e
-  | `Exp_STAR_exp (v1, v2, v3) ->
-      let v1 = expression env v1 in
-      let v2 = token env v2 (* "*" *) in
-      let v3 = expression env v3 in
-      Call (IdSpecial (Op Mult, v2) |> G.e, fb [ Arg v1; Arg v3 ]) |> G.e
-  | `Exp_SLASH_exp (v1, v2, v3) ->
-      let v1 = expression env v1 in
-      let v2 = token env v2 (* "/" *) in
-      let v3 = expression env v3 in
-      Call (IdSpecial (Op Div, v2) |> G.e, fb [ Arg v1; Arg v3 ]) |> G.e
-  | `Exp_PERC_exp (v1, v2, v3) ->
-      let v1 = expression env v1 in
-      let v2 = token env v2 (* "%" *) in
-      let v3 = expression env v3 in
-      Call (IdSpecial (Op Mod, v2) |> G.e, fb [ Arg v1; Arg v3 ]) |> G.e
-  | `Exp_LT_exp (v1, v2, v3) ->
-      let v1 = expression env v1 in
-      let v2 = token env v2 (* "<" *) in
-      let v3 = expression env v3 in
-      Call (IdSpecial (Op Lt, v2) |> G.e, fb [ Arg v1; Arg v3 ]) |> G.e
-  | `Exp_LTEQ_exp (v1, v2, v3) ->
-      let v1 = expression env v1 in
-      let v2 = token env v2 (* "<=" *) in
-      let v3 = expression env v3 in
-      Call (IdSpecial (Op LtE, v2) |> G.e, fb [ Arg v1; Arg v3 ]) |> G.e
-  | `Exp_EQEQ_exp (v1, v2, v3) ->
-      let v1 = expression env v1 in
-      let v2 = token env v2 (* "==" *) in
-      let v3 = expression env v3 in
-      Call (IdSpecial (Op Eq, v2) |> G.e, fb [ Arg v1; Arg v3 ]) |> G.e
-  | `Exp_BANGEQ_exp (v1, v2, v3) ->
-      let v1 = expression env v1 in
-      let v2 = token env v2 (* "!=" *) in
-      let v3 = expression env v3 in
-      Call (IdSpecial (Op NotEq, v2) |> G.e, fb [ Arg v1; Arg v3 ]) |> G.e
-  | `Exp_GTEQ_exp (v1, v2, v3) ->
-      let v1 = expression env v1 in
-      let v2 = token env v2 (* ">=" *) in
-      let v3 = expression env v3 in
-      Call (IdSpecial (Op GtE, v2) |> G.e, fb [ Arg v1; Arg v3 ]) |> G.e
-  | `Exp_GT_exp (v1, v2, v3) ->
-      let v1 = expression env v1 in
-      let v2 = token env v2 (* ">" *) in
-      let v3 = expression env v3 in
-      Call (IdSpecial (Op Gt, v2) |> G.e, fb [ Arg v1; Arg v3 ]) |> G.e
-  | `Exp_QMARKQMARK_exp (v1, v2, v3) ->
-      let v1 = expression env v1 in
-      let v2 = token env v2 (* "??" *) in
-      let v3 = expression env v3 in
-      Call (IdSpecial (Op Nullish, v2) |> G.e, fb [ Arg v1; Arg v3 ]) |> G.e
+  | `Tight_bin_exp x -> tight_binary_expression env x
+  | `Loose_bin_exp x -> loose_binary_expression env x
+
+and binop (env : env) (v1 : CST.expression) (op : G.operator)
+    (v2 : Tree_sitter_run.Token.t) (v3 : CST.expression) : G.expr =
+  let v1 = expression env v1 in
+  let v2 = token env v2 in
+  let v3 = expression env v3 in
+  Call (IdSpecial (Op op, v2) |> G.e, fb [ Arg v1; Arg v3 ]) |> G.e
+
+(* The shift, additive and multiplicative operators. *)
+and tight_binary_expression (env : env) (x : CST.tight_binary_expression) :
+    G.expr =
+  match x with
+  | `Exp_GTGT_exp (v1, v2, v3) -> binop env v1 ASR v2 v3
+  | `Exp_GTGTGT_exp (v1, v2, v3) -> binop env v1 LSR v2 v3
+  | `Exp_LTLT_exp (v1, v2, v3) -> binop env v1 LSL v2 v3
+  | `Exp_PLUS_exp (v1, v2, v3) -> binop env v1 Plus v2 v3
+  | `Exp_DASH_exp (v1, v2, v3) -> binop env v1 Minus v2 v3
+  | `Exp_STAR_exp (v1, v2, v3) -> binop env v1 Mult v2 v3
+  | `Exp_SLASH_exp (v1, v2, v3) -> binop env v1 Div v2 v3
+  | `Exp_PERC_exp (v1, v2, v3) -> binop env v1 Mod v2 v3
+
+and loose_binary_expression (env : env) (x : CST.loose_binary_expression) :
+    G.expr =
+  match x with
+  | `Exp_AMPAMP_exp (v1, v2, v3) -> binop env v1 And v2 v3
+  | `Exp_BARBAR_exp (v1, v2, v3) -> binop env v1 Or v2 v3
+  | `Exp_AMP_exp (v1, v2, v3) -> binop env v1 BitAnd v2 v3
+  | `Exp_HAT_exp (v1, v2, v3) -> binop env v1 BitXor v2 v3
+  | `Exp_BAR_exp (v1, v2, v3) -> binop env v1 BitOr v2 v3
+  | `Exp_LTEQ_exp (v1, v2, v3) -> binop env v1 LtE v2 v3
+  | `Exp_EQEQ_exp (v1, v2, v3) -> binop env v1 Eq v2 v3
+  | `Exp_BANGEQ_exp (v1, v2, v3) -> binop env v1 NotEq v2 v3
+  | `Exp_GTEQ_exp (v1, v2, v3) -> binop env v1 GtE v2 v3
+  | `Exp_GT_exp (v1, v2, v3) -> binop env v1 Gt v2 v3
+  | `Exp_QMARKQMARK_exp (v1, v2, v3) -> binop env v1 Nullish v2 v3
+  | `Exp_choice_LT_exp (v1, (`LT v2 | `Less_than v2), v3) ->
+      binop env v1 Lt v2 v3
 
 and block (env : env) ((v1, v2, v3) : CST.block) : stmt =
   let v1 = token env v1 (* "{" *) in
@@ -902,28 +828,41 @@ and block (env : env) ((v1, v2, v3) : CST.block) : stmt =
   G.Block (v1, v2, v3) |> G.s
 
 and variable_declarator (env : env) ((v1, v2, v3) : CST.variable_declarator) =
-  let v1, pattern =
-    match v1 with
-    | `Id tok -> (identifier env tok, None) (* identifier *)
-    | `Tuple_pat x ->
-        let tok, _, _, _ = x in
-        let id = (G.special_multivardef_pattern, token env tok) in
-        let pat = Some (tuple_pattern env x) in
-        (id, pat)
-  in
+  let v1 = identifier env v1 in
   let _v2TODO = Option.map (element_binding_expression env) v2 in
-  let v3 = Option.map (equals_value_clause env) v3 in
-  let vinit =
-    match (pattern, v3) with
-    | Some pat, Some init -> Some (LetPattern (pat, init) |> G.e)
-    | _ -> v3
-  in
+  let vinit = Option.map (variable_initializer env) v3 in
   let ent = basic_entity v1 in
   let vardef = { vinit; vtype = None; vtok = G.no_sc } in
   (ent, vardef)
 
-and with_body (env : env) ((v1, v2, v3, v4) : CST.with_body) :
-    G.field list G.bracket =
+(* `var (a, b) = e` declares a and b. As for other multiple-variable
+ * declarations, the entity has a special name and the initializer binds the
+ * pattern. *)
+and var_deconstruction_assignment (env : env)
+    ((v1, v2, v3) : CST.var_deconstruction_assignment) :
+    entity * variable_definition =
+  let pat = var_deconstruction env v1 in
+  let _v2 = token env v2 (* "=" *) in
+  let init = expression env v3 in
+  let (_var, (lp, _, _)) = v1 in
+  deconstruction_definition (token env lp) pat init
+
+and deconstruction_definition (lp : tok) (pat : G.pattern) (init : expr) :
+    entity * variable_definition =
+  let ent = basic_entity (G.special_multivardef_pattern, lp) in
+  (ent, { vinit = Some (LetPattern (pat, init) |> G.e); vtype = None; vtok = G.no_sc })
+
+and var_deconstruction (env : env) ((v1, v2) : CST.var_deconstruction) :
+    G.pattern =
+  let _v1 = token env v1 (* "var" *) in
+  parenthesized_variable_designation env v2
+
+and with_body (env : env)
+    ((v1, v2, v3, v4) :
+      Tree_sitter_run.Token.t
+      * CST.anon_with_init_rep_COMMA_with_init_42bdbae option
+      * Tree_sitter_run.Token.t option
+      * Tree_sitter_run.Token.t) : G.field list G.bracket =
   let v1 = token env v1 (* "{" *) in
   let v2 =
     match v2 with
@@ -951,21 +890,14 @@ and prefix_unary_expression (env : env)
   | `BANG tok ->
       let v1 = token env tok (* "!" *) in
       Call (IdSpecial (Op Not, v1) |> G.e, fb [ Arg v2 ]) |> G.e
-  | `PLUS tok ->
+  | `Choice_PLUS (`PLUS tok) ->
       let v1 = token env tok (* "+" *) in
       Call (IdSpecial (Op Plus, v1) |> G.e, fb [ Arg v2 ]) |> G.e
-  | `PLUSPLUS tok ->
-      let v1 = token env tok (* "++" *) in
-      Call (IdSpecial (IncrDecr (Incr, Prefix), v1) |> G.e, fb [ Arg v2 ])
-      |> G.e
-  | `DASH tok ->
+  | (`PLUSPLUS _ | `DASHDASH _) as op -> prefix_increment env op v2
+  | `Choice_PLUS (`DASH tok) ->
       let v1 = token env tok (* "-" *) in
       Call (IdSpecial (Op Minus, v1) |> G.e, fb [ Arg v2 ]) |> G.e
-  | `DASHDASH tok ->
-      let v1 = token env tok (* "--" *) in
-      Call (IdSpecial (IncrDecr (Decr, Prefix), v1) |> G.e, fb [ Arg v2 ])
-      |> G.e
-  | `HAT tok ->
+  | `Choice_PLUS (`HAT tok) ->
       let v1 = token env tok (* "^" *) in
       new_index_from_end v1 v2
   | `TILDE tok ->
@@ -989,7 +921,7 @@ and name (env : env) (x : CST.name) : G.name =
 
 and type_parameter (env : env) ((v1, v2, v3) : CST.type_parameter) :
     G.type_parameter =
-  let v1 = List.concat_map (attribute_list_ env) v1 in
+  let v1 = List.concat_map (attribute_list env) v1 in
   let v2 =
     match v2 with
     | Some (`In tok) -> Some (Contravariant, token env tok) (* "in" *)
@@ -1045,14 +977,10 @@ and array_base_type (env : env) (x : CST.array_base_type) : G.type_ =
   | `Pred_type tok -> predefined_type env tok (* predefined_type *)
   | `Tuple_type x -> tuple_type env x
 
-and interpolated_verbatim_string_content (env : env)
-    (x : CST.interpolated_verbatim_string_content) =
-  match x with
-  | `Interp_str_content tok -> L (interpolation_string_content env tok) |> G.e
-  | `Interp x -> Tok.unbracket (interpolation env x)
-
-and interpolated_raw_string_content (env : env)
-    (x : CST.interpolated_raw_string_content) =
+(* The content of a verbatim or raw interpolated string, which has no escape
+ * sequences. *)
+and interpolated_unescaped_string_content (env : env)
+    (x : CST.interpolated_unescaped_string_content) =
   match x with
   | `Interp_str_content tok -> L (interpolation_string_content env tok) |> G.e
   | `Interp x -> Tok.unbracket (interpolation env x)
@@ -1080,45 +1008,53 @@ and array_rank_specifier (env : env) ((v1, v2, v3) : CST.array_rank_specifier) =
 
 and argument (env : env) (x : CST.argument) : G.argument =
   match x with
-  | `Opt_id_COLON_opt_choice_ref_choice_exp (v1, v2, v3) -> (
-      let v1 =
-        Option.map
-          (fun (v1, v2) ->
-            let _v2 = token env v2 (* ":" *) in
-            identifier env v1)
-          v1
-      in
-      let _v2TODO =
-        match v2 with
-        | Some x -> (
-            match x with
-            | `Ref tok -> Some (token env tok) (* "ref" *)
-            | `Out tok -> Some (token env tok) (* "out" *)
-            | `In tok -> Some (token env tok) (* "in" *))
-        | None -> None
-      in
-      let v3 =
-        match v3 with
-        | `Exp x -> expression env x
-        | `Decl_exp x -> declaration_expression env x
-      in
-      match v1 with
-      | None -> G.Arg v3
-      | Some id -> G.ArgKwd (id, v3))
+  | `Opt_choice_id_COLON_choice_out_arg x -> tuple_argument env x
   | `Semg_vari_meta v1 ->
       let id = str env v1 in
       G.Arg (N (H2.name_of_id id) |> G.e)
 
+(* An argument, with an optional label, whose value can be passed by reference. *)
+and tuple_argument (env : env) ((v1, v2) : CST.tuple_argument) : G.argument =
+  let v1 = Option.map (fun (v1, _colon) -> argument_name env v1) v1 in
+  let v2 =
+    match v2 with
+    | `Out_arg (_out, x) -> expression_or_declaration env x
+    | `Opt_choice_ref_choice_exp (_ref_or_in, x) -> expression_or_declaration env x
+  in
+  match v1 with
+  | None -> G.Arg v2
+  | Some id -> G.ArgKwd (id, v2)
+
+(* An argument label, which can be the contextual keyword `async` or `await`. *)
+and argument_name (env : env)
+    (x : [ `Id of CST.identifier | `Kw_arg_name of CST.keyword_argument_name ]) :
+    ident =
+  match x with
+  | `Id x -> identifier env x
+  | `Kw_arg_name (`Async tok | `Await tok) -> str env tok
+
+and expression_or_declaration (env : env) (x : CST.anon_choice_exp_elem_e4ad030)
+    : expr =
+  match x with
+  | `Exp x -> expression env x
+  | `Decl_exp x -> declaration_expression env x
+
 and initializer_expression (env : env)
-    ((v1, v2, v3, v4) : CST.initializer_expression) : expr list G.bracket =
+    ((v1, v2, v3) : CST.initializer_expression) : expr list G.bracket =
   let v1 = token env v1 (* "{" *) in
-  let v2 = anon_opt_exp_elem_rep_interp_alig_clause_48c2617 env v2 in
-  let _v3 = Option.map (token env) v3 (* "," *) in
-  let v4 = token env v4 (* "}" *) in
-  (v1, v2, v4)
+  let v2 =
+    match v2 with
+    | Some (`Rep1_exp_COMMA_opt_exp (v1, v2)) ->
+        List_.map (fun (e, _comma) -> expression env e) v1
+        @ (Option.to_list v2 |> List_.map (expression env))
+    | Some (`Exp x) -> [ expression env x ]
+    | None -> []
+  in
+  let v3 = token env v3 (* "}" *) in
+  (v1, v2, v3)
 
 and switch_expression_arm (env : env)
-    ((v1, v2, v3, v4) : CST.switch_expression_arm) =
+    ((v1, v2, (v3, v4)) : CST.switch_expression_arm) =
   let v1 = pattern env v1 in
   let v2 =
     match v2 with
@@ -1131,24 +1067,18 @@ and switch_expression_arm (env : env)
 
 and tuple_expression (env : env) ((v1, v2, v3, v4) : CST.tuple_expression) =
   let v1 = token env v1 (* "(" *) in
-  let v2 = argument env v2 in
+  let v2 = tuple_argument env v2 in
   let v3 =
     List_.map
       (fun (v1, v2) ->
         let _v1 = token env v1 (* "," *) in
-        let v2 = argument env v2 in
+        let v2 = tuple_argument env v2 in
         v2)
       v3
   in
   let v4 = token env v4 (* ")" *) in
   let exprs = List_.map H2.argument_to_expr (v2 :: v3) in
   Container (Tuple, (v1, exprs, v4)) |> G.e
-
-and query_body (env : env) ((v1, v2, v3) : CST.query_body) =
-  let v1 = List_.map (query_clause env) v1 in
-  let v2 = select_or_group_clause env v2 in
-  let v3 = query_continuations env v3 in
-  v1 @ [ v2 ] @ v3
 
 and catch_clause (env : env) ((v1, v2, v3) : CST.catch_clause) =
   let v1 = token env v1 (* "catch" *) in
@@ -1234,12 +1164,7 @@ and type_of_expression env (v1, v2, v3, v4) =
 
 and member_access_expression (env : env)
     ((v1, v2, v3) : CST.member_access_expression) =
-  let v1 =
-    match v1 with
-    | `Exp x -> expression env x
-    | `Pred_type x -> pred_type env x
-    | `Name x -> N (name env x) |> G.e
-  in
+  let v1 = member_access_operand env v1 in
   match v2 with
   | `DOT tok (* "." *)
   | `DASHGT tok (* "->" *) ->
@@ -1248,48 +1173,120 @@ and member_access_expression (env : env)
       let n = H2.name_of_ids_with_opt_typeargs [ v3 ] in
       G.DotAccess (v1, v2, G.FN n) |> G.e
 
+and member_access_operand (env : env) (x : CST.anon_choice_exp_elem_e4d98ba) :
+    expr =
+  match x with
+  | `Exp x -> expression env x
+  | `Lvalue_exp x -> lvalue_expression env x
+  | `Pred_type x -> pred_type env x
+  | `Name x -> N (name env x) |> G.e
+
 (* `e?.m` and `e?[i]`: the receiver is wrapped in an Elvis call, which marks
- * the access as conditional on a non-null receiver. *)
+ * the access as conditional on a non-null receiver. The grammar gives the
+ * accesses after `?` as a chain under the conditional access, as Roslyn does:
+ * in `e?.m.n()` the chain is `.m.n()`. The chain is converted into accesses
+ * applied in order to the wrapped receiver, so `e?.m.n()` is the call of
+ * `.n` on `.m` of the receiver. *)
 and conditional_access_expression (env : env)
-    ((v1, v2, v3) : CST.conditional_access_expression) =
-  (* The receiver is a primary expression. *)
-  let v1 =
-    match v1 with
-    | (`This _ | `Member_access_exp _ | `Simple_name _ | `Elem_access_exp _
-      | `Tuple_exp _ | `Paren_lvalue_exp _ | `Cond_access_exp _ ) as x ->
-        lvalue_expression env x
-    | (`Invo_exp _ | `Post_un_exp _ | `Obj_crea_exp _ | `Paren_exp _) as x ->
-        expression_statement_expression env x
-    | ( `Base _ | `Lit _ | `Inte_str_exp _ | `Impl_obj_crea_exp _
-      | `Anon_obj_crea_exp _ | `Array_crea_exp _ | `Impl_array_crea_exp _
-      | `Typeof_exp _ | `Sizeof_exp _ | `Chec_exp _ | `Defa_exp _ ) as x ->
-        non_lvalue_expression env x
+    (x : CST.conditional_access_expression) =
+  match x with
+  | `Exp_cond_member_ques_choice_cond_bind_chain (v1, v2, v3) ->
+      let v1 = expression env v1 in
+      conditional_binding env (elvis env v1 v2) v3
+  | `Cond_access_rece_QMARK_choice_cond_bind_chain (v1, v2, v3) ->
+      let v1 = conditional_access_receiver env v1 in
+      conditional_binding env (elvis env v1 v2) v3
+
+(* The receiver of `e?[i]` is a primary expression, converted as the same
+ * expression elsewhere. *)
+and conditional_access_receiver (env : env)
+    (x : CST.conditional_access_receiver) : expr =
+  match x with
+  | `This tok -> lvalue_expression env (`This tok)
+  | `Simple_name x -> lvalue_expression env (`Simple_name x)
+  | `Member_access_exp x -> lvalue_expression env (`Member_access_exp x)
+  | `Cond_access_exp x -> lvalue_expression env (`Cond_access_exp x)
+  | `Invo_exp x -> lvalue_expression env (`Invo_exp x)
+  | `Elem_access_exp x -> lvalue_expression env (`Elem_access_exp x)
+  | `Tuple_exp x -> lvalue_expression env (`Tuple_exp x)
+  | `Paren_lvalue_exp x -> lvalue_expression env (`Paren_lvalue_exp x)
+  | `Chec_exp x -> lvalue_expression env (`Chec_exp x)
+  | `Unsafe_exp x -> non_lvalue_expression env (`Unsafe_exp x)
+  | `Base tok -> non_lvalue_expression env (`Base tok)
+  | `Lit x -> non_lvalue_expression env (`Lit x)
+  | `Inte_str_exp x -> non_lvalue_expression env (`Inte_str_exp x)
+  | `Paren_exp x ->
+      non_lvalue_expression env (`Choice_assign_exp (`Paren_exp x))
+  | `Post_un_exp x ->
+      non_lvalue_expression env (`Choice_assign_exp (`Post_un_exp x))
+  | `Obj_crea_exp x ->
+      non_lvalue_expression env (`Choice_assign_exp (`Obj_crea_exp x))
+  | `Impl_obj_crea_exp x -> non_lvalue_expression env (`Impl_obj_crea_exp x)
+  | `Anon_obj_crea_exp x -> non_lvalue_expression env (`Anon_obj_crea_exp x)
+  | `Array_crea_exp x -> non_lvalue_expression env (`Array_crea_exp x)
+  | `Impl_array_crea_exp x -> non_lvalue_expression env (`Impl_array_crea_exp x)
+  | `Typeof_exp x -> non_lvalue_expression env (`Typeof_exp x)
+  | `Sizeof_exp x -> non_lvalue_expression env (`Sizeof_exp x)
+  | `Defa_exp x -> non_lvalue_expression env (`Defa_exp x)
+
+and elvis (env : env) (e : expr) (question : Tree_sitter_run.Token.t) : expr =
+  let question = token env question (* "?" *) in
+  G.Call (G.IdSpecial (G.Op G.Elvis, question) |> G.e, fb [ G.Arg e ]) |> G.e
+
+and conditional_binding (env : env) (receiver : expr)
+    (x : CST.conditional_binding) : expr =
+  match x with
+  | `Cond_bind_chain x -> conditional_binding_chain env receiver x
+  | `Cond_bind_cond_access
+      ( `Choice_cond_bind_chain_cond_member_ques_choice_cond_bind_chain (v1, v2, v3)
+      | `Choice_cond_bind_chain_QMARK_choice_cond_bind_chain (v1, v2, v3) ) ->
+      let v1 = conditional_binding_operand env receiver v1 in
+      conditional_binding env (elvis env v1 v2) v3
+
+and conditional_binding_chain (env : env) (receiver : expr)
+    (x : CST.conditional_binding_chain) : expr =
+  match x with
+  | `Member_bind_exp (v1, v2) -> member_binding env receiver v1 v2
+  | `Brac_arg_list x -> element_binding env receiver x
+  | `Cond_bind_member_access (v1, v2, v3) ->
+      let v1 = conditional_binding_operand env receiver v1 in
+      member_binding env v1 v2 v3
+  | `Cond_bind_invo (v1, v2) ->
+      let v1 = conditional_binding_operand env receiver v1 in
+      let v2 = argument_list env v2 in
+      G.Call (v1, v2) |> G.e
+  | `Cond_bind_elem_access (v1, v2) ->
+      let v1 = conditional_binding_operand env receiver v1 in
+      element_binding env v1 v2
+
+and conditional_binding_operand (env : env) (receiver : expr)
+    (x : CST.conditional_binding_operand) : expr =
+  match x with
+  | `Cond_bind_chain x -> conditional_binding_chain env receiver x
+  | `Cond_bind_null_forg (v1, v2) ->
+      null_forgiving env v2 (conditional_binding_operand env receiver v1)
+
+and member_binding (env : env) (e : expr) (dot : Tree_sitter_run.Token.t)
+    (x : CST.simple_name) : expr =
+  let dot = token env dot (* "." *) in
+  let n = H2.name_of_ids_with_opt_typeargs [ simple_name env x ] in
+  DotAccess (e, dot, FN n) |> G.e
+
+and element_binding (env : env) (e : expr) (x : CST.bracketed_argument_list) :
+    expr =
+  let ((open_br, exprs, close_br) as x) = element_binding_expression env x in
+  (* Mirror the unwrapping in [element_access_expression], see the
+   * comment there. *)
+  let index_expr =
+    match exprs with
+    | [ e ] -> e
+    | _ -> Container (Tuple, x) |> G.e
   in
-  let v2 = token env v2 (* "?" *) in
-  let inner =
-    G.Call (G.IdSpecial (G.Op G.Elvis, v2) |> G.e, fb [ G.Arg v1 ]) |> G.e
-  in
-  match v3 with
-  | `Brac_arg_list x ->
-      let x = element_binding_expression env x in
-      let open_br, exprs, close_br = x in
-      (* Mirror the unwrapping in [element_access_expression], see the
-       * comment there. *)
-      let index_expr =
-        match exprs with
-        | [ e ] -> e
-        | _ -> Container (Tuple, x) |> G.e
-      in
-      ArrayAccess (inner, (open_br, index_expr, close_br)) |> G.e
-  | `Member_bind_exp (x1, x2) ->
-      let x1 = token env x1 (* "." *) in
-      let x2 = simple_name env x2 in
-      let n = H2.name_of_ids_with_opt_typeargs [ x2 ] in
-      DotAccess (inner, x1, FN n) |> G.e
+  ArrayAccess (e, (open_br, index_expr, close_br)) |> G.e
 
 and element_access_expression (env : env)
     ((v1, v2) : CST.element_access_expression) =
-  let v1 = expression env v1 in
+  let v1 = expression_or_lvalue env v1 in
   let open_br, exprs, close_br = element_binding_expression env v2 in
   (* TODO we map multidim arrays as jagged arrays when creating arrays, with as tuples here. Does that work? Should we map this as multiple nested ArrayAccess? *)
   (* Single-argument indexer [d[k]] must not be wrapped in a Tuple
@@ -1305,17 +1302,29 @@ and element_access_expression (env : env)
   in
   ArrayAccess (v1, (open_br, index_expr, close_br)) |> G.e
 
-and invocation_expression env (v1, v2) =
-  let v1 = expression env v1 in
+and invocation_expression (env : env) ((v1, v2) : CST.invocation_expression) =
+  let v1 = expression_or_lvalue env v1 in
   let v2 = argument_list env v2 in
   G.Call (v1, v2) |> G.e
 
-and cast_expression env (v1, v2, v3, v4) =
+and cast_expression (env : env) ((v1, v2, v3, v4) : CST.cast_expression) =
   let v1 = token env v1 (* "(" *) in
-  let v2 = type_pattern env v2 in
+  let v2 =
+    match v2 with
+    | `Type x -> type_pattern env x
+    | `Gene_cast_type x -> TyN (generic_cast_type env x) |> G.t
+  in
   let _v3 = token env v3 (* ")" *) in
   let v4 = expression env v4 in
   Cast (v2, v1, v4) |> G.e
+
+(* The generic type of a cast such as `(A<B>)[0]`. *)
+and generic_cast_type (env : env) (x : CST.generic_cast_type) : G.name =
+  match x with
+  | `Gene_name x -> H2.name_of_ids_with_opt_typeargs [ simple_name env (`Gene_name x) ]
+  | `Qual_gene_name (v1, _v2, v3) ->
+      let v1 = name env v1 in
+      H2.add_id_opt_type_args_to_name v1 (simple_name env (`Gene_name v3))
 
 and simple_name_expression env x =
   N (H2.name_of_ids_with_opt_typeargs [ simple_name env x ]) |> G.e
@@ -1328,12 +1337,7 @@ and deep_ellipsis (env : env) ((v1, v2, v3) : CST.deep_ellipsis) =
 
 and member_access_ellipsis (env : env)
     ((v1, v2, v3) : CST.member_access_ellipsis_expression) =
-  let e =
-    match v1 with
-    | `Exp x -> expression env x
-    | `Pred_type x -> pred_type env x
-    | `Name x -> N (name env x) |> G.e
-  in
+  let e = member_access_operand env v1 in
   let _tdot =
     match v2 with
     | `DOT tok -> token env tok (* "." *)
@@ -1362,6 +1366,8 @@ and expression (env : env) (x : CST.expression) : G.expr =
 
 and lvalue_expression (env : env) (x : CST.lvalue_expression) : G.expr =
   match x with
+  (* `async` is an identifier where it is not a modifier. *)
+  | `Async tok -> N (H2.name_of_id (str env tok)) |> G.e
   | `This tok ->
       let t = token env tok (* "this" *) in
       IdSpecial (This, t) |> G.e
@@ -1369,22 +1375,190 @@ and lvalue_expression (env : env) (x : CST.lvalue_expression) : G.expr =
   | `Tuple_exp x -> tuple_expression env x
   | `Simple_name x -> simple_name_expression env x
   | `Elem_access_exp x -> element_access_expression env x
+  | `Chec_exp x -> checked_expression env x
+  | `Refv_exp (v1, v2, v3, v4, v5, v6) ->
+      let v1 = token env v1 (* "__refvalue" *) in
+      let _v2 = token env v2 (* "(" *) in
+      let v3 = expression env v3 in
+      let _v4 = token env v4 (* "," *) in
+      let _v5 = type_pattern env v5 in
+      let _v6 = token env v6 (* ")" *) in
+      DeRef (v1, v3) |> G.e
   | `Brac_arg_list x ->
       Container (Tuple, element_binding_expression env x) |> G.e
   | `Poin_indi_exp (v1, v2) ->
-      DeRef (token env v1, expression env v2) |> G.e
-  | `Paren_lvalue_exp (_v1, v2, _v3) -> lvalue_expression env v2
+      let v1 = token env v1 (* "*" *) in
+      let v2 =
+        match v2 with
+        | `Lvalue_exp x -> lvalue_expression env x
+        | `Paren_exp x -> parenthesized_expression env x
+        | `Post_un_exp x -> postfix_unary_expression env x
+        | `Poin_step_exp x -> pointer_step_expression env x
+        | `Poin_cast_exp x -> pointer_cast_expression env x
+        | `Addr_of_exp x -> address_of_expression env x
+      in
+      DeRef (v1, v2) |> G.e
+  | `Paren_lvalue_exp (v1, v2, v3) ->
+      let e =
+        match v2 with
+        | `Lvalue_exp x -> lvalue_expression env x
+        | `Ref_cond_exp x -> ref_conditional_expression env x
+      in
+      adjust_range_of_parenthesized_expr env v1 v3 e
+  | `Invo_exp x -> invocation_expression env x
   | `Cond_access_exp x -> conditional_access_expression env x
+
+(* `(T* )e`, a cast to a pointer type. *)
+and pointer_cast_expression (env : env)
+    ((v1, v2, v3, v4) : CST.pointer_cast_expression) : expr =
+  let v1 = token env v1 (* "(" *) in
+  let v2 = pointer_type env v2 in
+  let _v3 = token env v3 (* ")" *) in
+  let v4 =
+    match v4 with
+    | `Lvalue_exp x -> lvalue_expression env x
+    | `Paren_exp x -> parenthesized_expression env x
+    | `Poin_cast_post_oper x -> postfix_unary_expression env x
+    | `Poin_cast_exp x -> pointer_cast_expression env x
+    | `Poin_step_exp x -> pointer_step_expression env x
+    | `Addr_of_exp x -> address_of_expression env x
+  in
+  Cast (v2, v1, v4) |> G.e
+
+(* `++p` and `--p` in the operand of a dereference or a pointer cast. *)
+and pointer_step_expression (env : env)
+    ((v1, v2) : CST.pointer_step_expression) : expr =
+  prefix_increment env v1 (lvalue_expression env v2)
+
+and prefix_increment (env : env)
+    (op : [ `PLUSPLUS of Tree_sitter_run.Token.t | `DASHDASH of Tree_sitter_run.Token.t ])
+    (operand : expr) : expr =
+  let kind, tok =
+    match op with
+    | `PLUSPLUS tok -> (Incr, tok) (* "++" *)
+    | `DASHDASH tok -> (Decr, tok) (* "--" *)
+  in
+  Call (IdSpecial (IncrDecr (kind, Prefix), token env tok) |> G.e, fb [ Arg operand ])
+  |> G.e
+
+and address_of_expression (env : env) ((v1, v2) : CST.address_of_expression) :
+    expr =
+  let v1 = token env v1 (* "&" *) in
+  let v2 =
+    match v2 with
+    | `Lvalue_exp x -> lvalue_expression env x
+    | `Post_un_exp x -> postfix_unary_expression env x
+  in
+  Ref (v1, v2) |> G.e
+
+(* `c ? ref a : ref b` *)
+and ref_conditional_expression (env : env)
+    ((v1, v2, v3, v4, v5) : CST.ref_conditional_expression) : expr =
+  let v1 = expression env v1 in
+  let _v2 = token env v2 (* "?" *) in
+  let v3 = ref_expression env v3 in
+  let _v4 = token env v4 (* ":" *) in
+  let v5 = ref_expression env v5 in
+  Conditional (v1, v3, v5) |> G.e
+
+and ref_expression (env : env) ((v1, v2) : CST.ref_expression) : expr =
+  let v1 = token env v1 (* "ref" *) in
+  let v2 = expression env v2 in
+  G.Ref (v1, v2) |> G.e
+
+and conditional_expression (env : env)
+    ((v1, v2, v3, v4, v5) : CST.conditional_expression) : expr =
+  let v1 = expression env v1 in
+  let _v2 = token env v2 (* "?" *) in
+  let v3 = expression env v3 in
+  let _v4 = token env v4 (* ":" *) in
+  let v5 = expression env v5 in
+  Conditional (v1, v3, v5) |> G.e
+
+(* `var (a, (b, _)) = e` outside a statement, where the grammar reads the
+ * left side as a call of `var`, and `var ($X, ...) = e` in a pattern, which
+ * the grammar of the declaration does not accept. `var` and the discard `_`
+ * are contextual keywords that the grammar returns as identifiers. A
+ * deconstruction has at least two elements, or an ellipsis, and an element
+ * with a label or with `ref`, `in` or `out` can only be an argument of a
+ * call. *)
+and var_deconstruction_declaration (env : env)
+    (x : CST.expression_statement_expression) :
+    (entity * variable_definition) option =
+  match x with
+  | `Assign_exp (lhs, `EQ _, rhs) ->
+      var_deconstruction_of_lvalue env lhs
+      |> Option.map (fun (lp, pat) ->
+             deconstruction_definition lp pat (expression env rhs))
+  | _ -> None
+
+and var_deconstruction_of_lvalue (env : env) (x : CST.lvalue_expression) :
+    (tok * G.pattern) option =
+  let tuple :
+        'a.
+        ('a -> G.pattern option) ->
+        Tree_sitter_run.Token.t ->
+        'a list ->
+        Tree_sitter_run.Token.t ->
+        G.pattern option =
+   fun designation l xs r ->
+    let pats = List_.filter_map designation xs in
+    if Int.equal (List.length pats) (List.length xs) then
+      Some (PatTuple (token env l, pats, token env r))
+    else None
+  in
+  let rec designation (x : CST.tuple_argument) : G.pattern option =
+    match x with
+    | None, `Opt_choice_ref_choice_exp (None, `Exp (`Ellips tok)) ->
+        Some (PatEllipsis (token env tok))
+    | None, `Opt_choice_ref_choice_exp (None, `Exp (`Lvalue_exp e)) -> (
+        match e with
+        | `Simple_name (`Id id) -> (
+            match identifier env id with
+            | ("_", tok) -> Some (PatWildcard tok)
+            | id -> Some (PatId (id, empty_id_info ())))
+        | `Tuple_exp (l, x, xs, r) ->
+            tuple designation l (x :: List_.map snd xs) r
+        | _ -> None)
+    | _ -> None
+  in
+  let argument_designation (x : CST.argument) : G.pattern option =
+    match x with
+    | `Opt_choice_id_COLON_choice_out_arg x -> designation x
+    (* The matching of a tuple pattern does not bind `$...XS`, so
+     * `var ($A, $...XS) = $O` is an error, as `$O is ($A, $...XS)` is. *)
+    | `Semg_vari_meta _ -> raise Parsing.Parse_error
+  in
+  match x with
+  | `Invo_exp
+      ( ( `Lvalue_exp (`Simple_name (`Id callee))
+        | `Exp (`Lvalue_exp (`Simple_name (`Id callee))) ),
+        (l, Some (arg, args), r) )
+    when String.equal (fst (identifier env callee)) "var" -> (
+      match tuple argument_designation l (arg :: List_.map snd args) r with
+      | Some (PatTuple (_, (_ :: _ :: _ | [ PatEllipsis _ ]), _) as pat) ->
+          Some (token env l, pat)
+      | _ -> None)
+  | _ -> None
+
+(* The type after `is` and `as`. *)
+and is_as_type (env : env) (x : CST.anon_choice_type_pat_44f2dc6) : type_ =
+  match x with
+  | `Type x -> type_ env x
+  | `Name_type_oper_end (v1, _v2) -> TyN (name env v1) |> G.t
 
 and expression_statement_expression (env : env)
     (x : CST.expression_statement_expression) =
   match x with
-  | `Assign_exp (v1, v2, v3) ->
-      let v1 = lvalue_expression env v1 in
-      let v2 = assignment_operator env v2 in
-      let v3 = expression env v3 in
-      AssignOp (v1, v2, v3) |> G.e
-  | `Invo_exp x -> invocation_expression env x
+  | `Assign_exp (v1, v2, v3) -> (
+      match (v2, var_deconstruction_of_lvalue env v1) with
+      (* `var (a, b) = e` declares a and b, as a statement does. *)
+      | `EQ _, Some (_lp, pat) -> LetPattern (pat, expression env v3) |> G.e
+      | _ ->
+          let v1 = lvalue_expression env v1 in
+          let v2 = assignment_operator env v2 in
+          let v3 = expression env v3 in
+          AssignOp (v1, v2, v3) |> G.e)
   | `Post_un_exp x -> postfix_unary_expression env x
   | `Prefix_un_exp x -> prefix_unary_expression env x
   | `Await_exp (v1, v2) ->
@@ -1473,7 +1647,7 @@ and non_lvalue_expression (env : env) (x : CST.non_lvalue_expression) : G.expr =
   | `As_exp (v1, v2, v3) ->
       let v1 = expression env v1 in
       let v2 = token env v2 (* "as" *) in
-      let v3 = type_ env v3 in
+      let v3 = is_as_type env v3 in
       (* TODO `as` is really a conditional cast *)
       Cast (v3, v2, v1) |> G.e
   | `Base tok ->
@@ -1481,33 +1655,35 @@ and non_lvalue_expression (env : env) (x : CST.non_lvalue_expression) : G.expr =
       IdSpecial (Super, x) |> G.e
   | `Bin_exp x -> binary_expression env x
   | `Cast_exp x -> cast_expression env x
-  | `Chec_exp x -> checked_expression env x
-  | `Cond_access_exp x -> conditional_access_expression env x
-  | `Cond_exp (v1, v2, v3, v4, v5) ->
-      let v1 = expression env v1 in
-      let _v2 = token env v2 (* "?" *) in
-      let v3 = expression env v3 in
-      let _v4 = token env v4 (* ":" *) in
-      let v5 = expression env v5 in
-      Conditional (v1, v3, v5) |> G.e
+  | `Cond_exp x -> conditional_expression env x
   | `Coll_exp (v1, v2, v3) ->
       let v1 = token env v1 (* "[" *) in
       let v2 =
         match v2 with
-        | Some (v1, v2, _v3) ->
-            let v1 = collection_element env v1 in
-            let v2 =
-              List_.map
-                (fun (v1, v2) ->
-                  let _v1 = token env v1 (* "," *) in
-                  collection_element env v2)
-                v2
+        | Some (`With_elem_opt_COMMA_opt_coll_items ((w1, w2), rest)) ->
+            (* C# 15 `[with(args), ...]`: the arguments of the collection's
+             * construction come first, as a call of `with`, so that they
+             * are analysed as the arguments of a call. *)
+            let w1 = str env w1 (* "with" *) in
+            let w2 = argument_list env w2 in
+            let with_ = Call (N (H2.name_of_id w1) |> G.e, w2) |> G.e in
+            let items =
+              match rest with
+              | Some (_comma, Some items) -> collection_items env items
+              | Some (_, None)
+              | None ->
+                  []
             in
-            v1 :: v2
+            with_ :: items
+        | Some (`Coll_items x) -> collection_items env x
         | None -> []
       in
       let v3 = token env v3 (* "]" *) in
       Container (List, (v1, v2, v3)) |> G.e
+  (* C# 15 `unsafe(e)` evaluates e in an unsafe context, like `checked(e)`. *)
+  | `Unsafe_exp (v1, (_lp, v2, _rp)) ->
+      let v1 = token env v1 (* "unsafe" *) in
+      OtherExpr (("Unsafe", v1), [ E (expression env v2) ]) |> G.e
   | `Defa_exp x -> default_expression env x
   | `Impl_array_crea_exp (v1, v2, v3, v4, v5) ->
       let _v1TODO = token env v1 (* "new" *) in
@@ -1537,18 +1713,26 @@ and non_lvalue_expression (env : env) (x : CST.non_lvalue_expression) : G.expr =
       Container (Array, v5) |> G.e
   | `Init_exp x -> Container (Tuple, initializer_expression env x) |> G.e
   | `Inte_str_exp x -> interpolated_string_expression env x
+  (* In `x is A.B`, `A.B` refers to a type or to a constant, which only name
+   * resolution determines. It is converted as a constant pattern, as in
+   * `x is A.B or C`. *)
+  | `Is_exp (v1, _v2, (`Type (`Name n) | `Name_type_oper_end (n, _)))
+    when not (is_alias_qualified_name n) ->
+      let v1 = expression env v1 in
+      LetPattern (constant_pattern_of_expr (name_expression env n), v1) |> G.e
+  (* In `x is var`, `var` refers to a type or a constant called `var`. *)
+  | `Is_exp (v1, _v2, `Type (`Impl_type tok)) ->
+      let v1 = expression env v1 in
+      let var = G.N (H2.name_of_id (str env tok)) |> G.e in
+      LetPattern (constant_pattern_of_expr var, v1) |> G.e
   | `Is_exp (v1, v2, v3) ->
       let v1 = expression env v1 in
       let v2 = token env v2 (* "is" *) in
-      let v3 = type_ env v3 in
+      let v3 = is_as_type env v3 in
       Call (IdSpecial (Op Is, v2) |> G.e, fb [ Arg v1; ArgType v3 ]) |> G.e
-  | `Is_pat_exp (v1, v2, v3) ->
-      let v1 = expression env v1 in
-      let _v2 = token env v2 (* "is" *) in
-      let v3 = pattern env v3 in
-      LetPattern (v3, v1) |> G.e
+  | `Is_pat_exp x -> is_pattern_expression env x
   | `Lambda_exp ((v1, v2, v3, v4), v5, v6) ->
-      let _v1TODO = List_.map (attribute_list_ env) v1 in
+      let _v1TODO = List_.map (attribute_list env) v1 in
       let v2 = List_.map (map_anon_choice_static_d4628a0 env) v2 in
       let v3 =
         match v3 with
@@ -1564,22 +1748,22 @@ and non_lvalue_expression (env : env) (x : CST.non_lvalue_expression) : G.expr =
       in
       Lambda { fkind = (Arrow, v5); fparams = v4; frettype = v3; fbody = v6; fattrs = v2 }
       |> G.e
-  | `Make_exp (v1, v2, v3, v4) ->
+  | `Make_exp (v1, (_v2, v3, _v4)) ->
       let v1 = token env v1 (* "__makeref" *) in
-      let _v2 = token env v2 (* "(" *) in
       let v3 = expression env v3 in
-      let _v4 = token env v4 (* ")" *) in
       Ref (v1, v3) |> G.e
-  | `Query_exp (v1, v2) ->
+  | `Query_exp (v1, v2, v3, v4) ->
       let v1 = from_clause env v1 in
-      let v2 = query_body env v2 in
-      linq_to_expr v1 v2
-  | `Range_exp (v1, v2, v3) ->
+      let v2 = List_.map (query_clause env) v2 in
+      let v3 = select_or_group_clause env v3 in
+      let v4 = query_continuations env v4 in
+      linq_to_expr v1 (v2 @ [ v3 ] @ v4)
+  | `Range_exp x ->
       let fake_zero = L (Int Parsed_int.fake_zero) |> G.e in
-      let v1 =
-        match v1 with
-        | Some x -> expression env x
-        | None -> fake_zero
+      let v1, (v2, v3) =
+        match x with
+        | `Exp_range_tail (v1, tail) -> (expression env v1, tail)
+        | `Range_tail tail -> (fake_zero, tail)
       in
       let v2 = token env v2 (* ".." *) in
       let v3 =
@@ -1588,15 +1772,9 @@ and non_lvalue_expression (env : env) (x : CST.non_lvalue_expression) : G.expr =
         | None -> new_index_from_end v2 fake_zero
       in
       Call (IdSpecial (Op Range, v2) |> G.e, fb [ Arg v1; Arg v3 ]) |> G.e
-  | `Ref_exp (v1, v2) ->
-      let v1 = token env v1 (* "ref" *) in
-      let v2 = expression env v2 in
-      G.Ref (v1, v2) |> G.e
-  | `Addr_of_exp (v1, v2) ->
-      let v1 = token env v1 (* "&" *) in
-      let v2 = lvalue_expression env v2 in
-      Ref (v1, v2) |> G.e
-  | `Reft_exp (v1, v2, v3, v4) ->
+  | `Ref_exp x -> ref_expression env x
+  | `Addr_of_exp x -> address_of_expression env x
+  | `Reft_exp (v1, (v2, v3, v4)) ->
       let v1 = token env v1 (* "__reftype" *) in
       let v2 = token env v2 (* "(" *) in
       let v3 = expression env v3 in
@@ -1605,14 +1783,6 @@ and non_lvalue_expression (env : env) (x : CST.non_lvalue_expression) : G.expr =
         ( IdSpecial (Typeof, v1) |> G.e,
           (v2, [ Arg (DeRef (v1, v3) |> G.e) ], v4) )
       |> G.e
-  | `Refv_exp (v1, v2, v3, v4, v5, v6) ->
-      let v1 = token env v1 (* "__refvalue" *) in
-      let _v2 = token env v2 (* "(" *) in
-      let v3 = expression env v3 in
-      let _v4 = token env v4 (* "," *) in
-      let _v5 = type_pattern env v5 in
-      let _v6 = token env v6 (* ")" *) in
-      DeRef (v1, v3) |> G.e
   | `Sizeof_exp x -> size_of_expression env x
   | `Stac_exp (v1, v2, v3) ->
       let v1 = token env v1 (* "stackalloc" *) in
@@ -1625,7 +1795,7 @@ and non_lvalue_expression (env : env) (x : CST.non_lvalue_expression) : G.expr =
       let lb, _, rb = v3 in
       let args = (lb, [ Arg (G.Container (G.Tuple, v3) |> G.e) ], rb) in
       New (v1, v2, empty_id_info (), args) |> G.e
-  | `Switch_exp (v1, v2, (v3, v4, _vTODO, v5)) ->
+  | `Switch_exp (v1, v2, v3, v4, _vTODO, v5) ->
       let v1 = expression env v1 in
       let v2 = token env v2 (* "switch" *) in
       let _v3 = token env v3 (* "{" *) in
@@ -1654,10 +1824,10 @@ and non_lvalue_expression (env : env) (x : CST.non_lvalue_expression) : G.expr =
       let throw = Throw (v1, v2, sc) |> G.s in
       G.stmt_to_expr throw
   | `Typeof_exp x -> type_of_expression env x
-  | `With_exp (v1, v2, v3) ->
+  | `With_exp (v1, v2, v3, v4, v5, v6) ->
       let v1 = expression env v1 in
       let v2 = token env v2 (* "with" *) in
-      let with_fields = G.Record (with_body env v3) |> G.e in
+      let with_fields = G.Record (with_body env (v3, v4, v5, v6)) |> G.e in
       (* THINK:
        * - with-expressions may deserve first-class support in Generic AST
        * - record patterns perhaps should match with-expressions
@@ -1666,7 +1836,23 @@ and non_lvalue_expression (env : env) (x : CST.non_lvalue_expression) : G.expr =
   | `Lit x ->
       let x = literal env x in
       G.L x |> G.e
-  | `Exp_stmt_exp x -> expression_statement_expression env x
+  | `Choice_assign_exp x -> expression_statement_expression env x
+
+and is_pattern_expression (env : env) (x : CST.is_pattern_expression) : expr =
+  match x with
+  | `Exp_is_pat (v1, v2, v3)
+  | `Exp_is_pat_DOT_skip_text_never (v1, v2, v3, _, _) ->
+      let v1 = expression env v1 in
+      let _v2 = token env v2 (* "is" *) in
+      let v3 = pattern env v3 in
+      LetPattern (v3, v1) |> G.e
+
+and collection_items (env : env) (x : CST.collection_items) : expr list =
+  match x with
+  | `Rep1_coll_elem_COMMA_opt_coll_elem (v1, v2) ->
+      List_.map (fun (e, _comma) -> collection_element env e) v1
+      @ (Option.to_list v2 |> List_.map (collection_element env))
+  | `Coll_elem x -> [ collection_element env x ]
 
 and collection_element (env : env) (x : CST.collection_element) : G.expr =
   match x with
@@ -1676,46 +1862,41 @@ and collection_element (env : env) (x : CST.collection_element) : G.expr =
       let v2 = expression env v2 in
       Call (IdSpecial (Spread, v1) |> G.e, fb [ Arg v2 ]) |> G.e
 
-and with_initializer (env : env) ((v1, v2, v3) : CST.with_initializer) :
-    G.field =
+and with_initializer (env : env) ((v1, v2) : CST.with_initializer) : G.field =
   let v1 = identifier env v1 in
-  let _v2 = token env v2 (* "=" *) in
-  let v3 = expression env v3 in
-  G.basic_field v1 (Some v3) None
+  let v2 = variable_initializer env v2 in
+  G.basic_field v1 (Some v2) None
 
-(* An attribute list is wrapped in a choice of one alternative, the other
- * alternative of the base grammar being a conditional-compilation block,
- * which is an extra in this grammar. *)
-and attribute_list_ (env : env) (x : CST.attribute_list_) : attribute list =
-  match x with
-  | `Attr_list x -> attribute_list env x
+and variable_initializer (env : env) ((v1, v2) : CST.variable_initializer) :
+    expr =
+  let _v1 = token env v1 (* "=" *) in
+  expression env v2
 
 and lambda_parameters (env : env) (x : CST.lambda_parameters) : G.parameters =
   match x with
   | `Param_list x -> parameter_list env x
   | `Id x -> fb [ Param (param_of_id (identifier env x)) ]
-  | `Impl_param_list_with_modifs (v1, v2, v3, v4) ->
+  | `Lambda_paren_open_rep_attr_list_rep_choice_scoped_id_rep_COMMA_rep_attr_list_rep_choice_scoped_id_RPAR
+      (v1, v2, v3, v4, v5, v6) ->
       let v1 = token env v1 (* "(" *) in
-      let v2 = implicit_parameter_with_modifiers env v2 in
-      let v3 =
+      let p = implicit_parameter_with_modifiers env v2 v3 v4 in
+      let ps =
         List_.map
-          (fun (v1, v2) ->
+          (fun (v1, v2, v3, v4) ->
             let _v1 = token env v1 (* "," *) in
-            implicit_parameter_with_modifiers env v2)
-          v3
+            implicit_parameter_with_modifiers env v2 v3 v4)
+          v5
       in
-      let v4 = token env v4 (* ")" *) in
-      (v1, v2 :: v3, v4)
+      let v6 = token env v6 (* ")" *) in
+      (v1, p :: ps, v6)
 
 (* A lambda parameter without a type, with modifiers such as `ref` or `out`. *)
 and implicit_parameter_with_modifiers (env : env)
-    (x : CST.anon_choice_rep1_choice_scoped_id_5b70ee9) : G.parameter =
-  match x with
-  | `Id x -> Param (param_of_id (identifier env x))
-  | `Rep1_choice_scoped_id (v1, v2) ->
-      let pattrs = parameter_modifiers env v1 in
-      let v2 = identifier env v2 in
-      Param { (param_of_id v2) with pattrs }
+    (attrs : CST.attribute_list list) (mods : CST.anon_choice_scoped_3da72f4 list)
+    (id : CST.identifier) : G.parameter =
+  let attrs = List.concat_map (attribute_list env) attrs in
+  let pattrs = parameter_modifiers env mods in
+  Param { (param_of_id (identifier env id)) with pattrs = attrs @ pattrs }
 
 (* The modifiers of a parameter, each an attribute whose name is its keyword,
  * in the reverse of their source order. *)
@@ -1755,7 +1936,7 @@ and anon_choice_param_ce11a32 (env : env) (x : CST.anon_choice_param_ce11a32) =
   match x with
   | `Param x -> parameter env x
   | `Param_array (v1, v2, v3, v4) ->
-      let v1 = List.concat_map (attribute_list_ env) v1 in
+      let v1 = List.concat_map (attribute_list env) v1 in
       let v2 = token env v2 (* "params" *) in
       let v3 = type_ env v3 in
       let v4 = identifier env v4 (* identifier *) in
@@ -1772,20 +1953,15 @@ and anon_choice_param_ce11a32 (env : env) (x : CST.anon_choice_param_ce11a32) =
 and map_anon_choice_pat_29be9ad (env : env) (x : CST.anon_choice_pat_29be9ad) =
   match x with
   | `Pat x -> pattern env x
-  | `Slice_pat (v1, v2) ->
+  | `Slice_pat x ->
       (* ".." rest/slice pattern in a list pattern; ast_generic has no
        * native slice pattern, so preserve it as an OtherPat *)
-      let v2 = v2 |> Option.to_list |> List_.map (fun x -> G.P (pattern env x)) in
+      let v1, v2 =
+        match x with
+        | `DOTDOT v1 -> (v1, [])
+        | `DOTDOT_pat (v1, v2) -> (v1, [ G.P (pattern env v2) ])
+      in
       G.OtherPat (("SlicePattern", token env v1), v2)
-
-and anon_opt_exp_elem_rep_interp_alig_clause_48c2617 (env : env)
-    (opt : CST.anon_opt_exp_elem_rep_interp_alig_clause_48c2617) : expr list =
-  match opt with
-  | Some (v1, v2) ->
-      let v1 = expression env v1 in
-      let v2 = List_.map (interpolation_alignment_clause env) v2 in
-      v1 :: v2
-  | None -> []
 
 and type_parameter_list (env : env) ((v1, v2, v3, v4) : CST.type_parameter_list)
     : G.type_parameters =
@@ -1805,22 +1981,23 @@ and type_parameter_list (env : env) ((v1, v2, v3, v4) : CST.type_parameter_list)
 and type_parameter_constraint (env : env) (x : CST.type_parameter_constraint) :
     (G.todo_kind, type_) Either.t =
   match x with
-  | `Choice_class_opt_QMARK (`Class_opt_QMARK (tok, _))
+  | `Class_opt_QMARK (tok, _)
   (* "class" *)
   (* TODO handle question mark *)
-  | `Choice_class_opt_QMARK (`Struct tok) (* "struct" *)
-  | `Choice_class_opt_QMARK (`Notn tok) (* "notnull" *)
-  | `Choice_class_opt_QMARK (`Unma tok) ->
-      (* "unmanaged" *)
+  | `Struct tok (* "struct" *)
+  | `Notn tok (* "notnull" *)
+  | `Unma tok (* "unmanaged" *)
+  | `Defa tok ->
+      (* "default" *)
       let t = G.ty_builtin (str env tok) in
       Right t
-  | `Choice_class_opt_QMARK (`Cons_cons (v1, v2, v3)) ->
+  | `Cons_cons (v1, v2, v3) ->
       let v1 = token env v1 (* "new" *) in
       let v2 = token env v2 (* "(" *) in
       let v3 = token env v3 (* ")" *) in
       let tok = Tok.combine_toks v1 [ v2; v3 ] in
       Left ("HasConstructor", tok)
-  | `Choice_class_opt_QMARK (`Type x) -> Right (type_constraint env x)
+  | `Type x -> Right (type_constraint env x)
   | `Allows_ref_struct (v1, v2, v3) ->
       let v1 = token env v1 (* "allows" *) in
       let v2 = token env v2 (* "ref" *) in
@@ -1839,10 +2016,18 @@ and local_variable_type (env : env) (x : CST.type_) : type_ option =
 
 and expr_statement (env : env) (x : CST.expression_statement) : stmt =
   match x with
-  | `Exp_stmt_exp_SEMI (v1, v2) ->
-      let v1 = expression_statement_expression env v1 in
+  | `Choice_choice_assign_exp_SEMI (v1, v2) -> (
       let v2 = token env v2 (* ";" *) in
-      G.ExprStmt (v1, v2) |> G.s
+      let expr_stmt (e : expr) = G.ExprStmt (e, v2) |> G.s in
+      match v1 with
+      | `Var_deco_assign x ->
+          var_def_stmt [] [ var_deconstruction_assignment env x ] v2
+      | `Choice_assign_exp x -> (
+          match var_deconstruction_declaration env x with
+          | Some decl -> var_def_stmt [] [ decl ] v2
+          | None -> expr_stmt (expression_statement_expression env x))
+      | `Invo_exp x -> expr_stmt (invocation_expression env x)
+      | `Cond_access_exp x -> expr_stmt (conditional_access_expression env x))
   | `Ellips_SEMI (v1, v2) ->
       let v1 = token env v1 in
       let v2 = token env v2 in
@@ -1871,10 +2056,11 @@ and expr_statement (env : env) (x : CST.expression_statement) : stmt =
 and statement (env : env) (x : CST.statement) =
   match x with
   | `Blk x -> block env x
-  | `Brk_stmt (v1, v2) ->
+  | `Brk_stmt (v1, v2, v3) ->
       let v1 = token env v1 (* "break" *) in
-      let v2 = token env v2 (* ";" *) in
-      G.Break (v1, G.LNone, v2) |> G.s
+      let v2 = jump_label env v2 in
+      let v3 = token env v3 (* ";" *) in
+      G.Break (v1, v2, v3) |> G.s
   | `Chec_stmt (v1, v2) ->
       let v1 =
         match v1 with
@@ -1887,19 +2073,18 @@ and statement (env : env) (x : CST.statement) =
       in
       let v2 = block env v2 in
       OtherStmtWithStmt (v1, [], v2) |> G.s
-  | `Cont_stmt (v1, v2) ->
+  | `Cont_stmt (v1, v2, v3) ->
       let v1 = token env v1 (* "continue" *) in
-      let v2 = token env v2 (* ";" *) in
-      Continue (v1, LNone, v2) |> G.s
-  | `Do_stmt (v1, v2, v3, v4, v5, v6, v7) ->
+      let v2 = jump_label env v2 in
+      let v3 = token env v3 (* ";" *) in
+      Continue (v1, v2, v3) |> G.s
+  | `Do_stmt (v1, v2, v3, v4, v5) ->
       let v1 = token env v1 (* "do" *) in
       let v2 = statement env v2 in
       let _v3 = token env v3 (* "while" *) in
-      let _v4 = token env v4 (* "(" *) in
-      let v5 = expression env v5 in
-      let _v6 = token env v6 (* ")" *) in
-      let _v7 = token env v7 (* ";" *) in
-      DoWhile (v1, v2, v5) |> G.s
+      let v4 = parenthesized_condition env v4 in
+      let _v5 = token env v5 (* ";" *) in
+      DoWhile (v1, v2, v4) |> G.s
   | `Empty_stmt tok ->
       let v1 = token env tok (* ";" *) in
       Block (v1, [], v1) |> G.s
@@ -1924,18 +2109,12 @@ and statement (env : env) (x : CST.statement) =
       let _v3 = token env v3 (* "(" *) in
       let v4 =
         match v4 with
-        | `Type_choice_id (v1, v2) -> (
-            let v2 =
-              match v2 with
-              | `Id x ->
-                  let x = identifier env x in
-                  PatId (x, empty_id_info ())
-              | `Tuple_pat x -> tuple_pattern env x
-            in
-            let v1 = local_variable_type env v1 in
-            match v1 with
+        | `Type_id (v1, v2) -> (
+            let v2 = PatId (identifier env v2, empty_id_info ()) in
+            match local_variable_type env v1 with
             | Some t -> PatTyped (v2, t)
             | None -> v2)
+        | `Var_deco x -> var_deconstruction env x
         | `Exp x -> H2.expr_to_pattern (expression env x)
       in
       let v5 = token env v5 (* "in" *) in
@@ -1948,7 +2127,7 @@ and statement (env : env) (x : CST.statement) =
       let _v7 = token env v7 (* ")" *) in
       let v8 = statement env v8 in
       For (v2, ForEach (v4, v5, v6), v8) |> G.s
-  | `For_stmt (v1, (v2, v3, v4, v5, v6, v7, v8), v9) ->
+  | `For_stmt (v1, (v2, v3, (v4, v5, v6, (v7, v8))), v9) ->
       let v1 = token env v1 (* "for" *) in
       let _v2 = token env v2 (* "(" *) in
       let v3 =
@@ -1959,6 +2138,9 @@ and statement (env : env) (x : CST.statement) =
                 List_.map
                   (fun (e, v) -> ForInitVar (e, v))
                   (variable_declaration env x)
+            | `Var_deco_assign x ->
+                let ent, def = var_deconstruction_assignment env x in
+                [ ForInitVar (ent, def) ]
             | `Exp_rep_COMMA_exp (v1, v2) ->
                 let v1 = expression env v1 in
                 let v2 = List_.map (interpolation_alignment_clause env) v2 in
@@ -1969,7 +2151,12 @@ and statement (env : env) (x : CST.statement) =
       let _v4 = token env v4 (* ";" *) in
       let v5 = Option.map (expression env) v5 in
       let v6 = token env v6 (* ";" *) in
-      let v7 = anon_opt_exp_elem_rep_interp_alig_clause_48c2617 env v7 in
+      let v7 =
+        match v7 with
+        | Some (v1, v2) ->
+            expression env v1 :: List_.map (interpolation_alignment_clause env) v2
+        | None -> []
+      in
       let v8 = token env v8 (* ")" *) in
       let v9 = statement env v9 in
       let next =
@@ -1980,7 +2167,7 @@ and statement (env : env) (x : CST.statement) =
       in
       let for_header = ForClassic (v3, v5, next) in
       For (v1, for_header, v9) |> G.s
-  | `Goto_stmt (v1, v2, v3, v4) -> (
+  | `Goto_stmt (v1, v2, (v3, v4)) -> (
       let v1 = token env v1 (* "goto" *) in
       let v4 = token env v4 (* ";" *) in
       match (v2, v3) with
@@ -2005,21 +2192,19 @@ and statement (env : env) (x : CST.statement) =
           let tdefault = token env tok (* "default" *) in
           G.OtherStmt (G.OS_Todo, [ G.Tk v1; G.Tk tdefault; G.Tk v4 ]) |> G.s
       | _ -> G.OtherStmt (G.OS_Todo, [ G.Tk v1; G.Tk v4 ]) |> G.s)
-  | `If_stmt (v1, v2, v3, v4, v5, v6) ->
+  | `If_stmt (v1, v2, v3, v4) ->
       let v1 = token env v1 (* "if" *) in
-      let _v2 = token env v2 (* "(" *) in
-      let v3 = expression env v3 in
-      let _v4 = token env v4 (* ")" *) in
-      let v5 = statement env v5 in
-      let v6 =
-        match v6 with
-        | Some (v1, v2) ->
+      let v2 = parenthesized_condition env v2 in
+      let v3 = statement env v3 in
+      let v4 =
+        match v4 with
+        | Some (`Else_stmt (v1, v2)) ->
             let _v1 = token env v1 (* "else" *) in
             let v2 = statement env v2 in
             Some v2
         | None -> None
       in
-      G.If (v1, G.Cond v3, v5, v6) |> G.s
+      G.If (v1, G.Cond v2, v3, v4) |> G.s
   | `Labe_stmt (v1, v2, v3) ->
       let v1 = identifier env v1 (* identifier *) in
       let _v2 = token env v2 (* ":" *) in
@@ -2032,8 +2217,8 @@ and statement (env : env) (x : CST.statement) =
       let vardefs = variable_declaration env v4 in
       let sc = token env v5 (* ";" *) in
       var_def_stmt attrs vardefs sc
-  | `Local_func_stmt ((v1, v2, v3, v4, v5, v6), v7, v8) ->
-      let v1 = List.concat_map (attribute_list_ env) v1 in
+  | `Local_func_stmt ((v1, v2, v3, (v4, v5, v6)), v7, v8) ->
+      let v1 = List.concat_map (attribute_list env) v1 in
       let v2 = List_.map (modifier env) v2 in
       let v3 = type_pattern env v3 in
       let v4 = identifier env v4 (* identifier *) in
@@ -2056,14 +2241,12 @@ and statement (env : env) (x : CST.statement) =
           }
       in
       G.DefStmt (ent, def) |> G.s
-  | `Lock_stmt (v1, v2, v3, v4, v5) ->
+  | `Lock_stmt (v1, (_l, v3, _r), v5) ->
       let tlock = token env v1 (* "lock" *) in
-      let _l = token env v2 (* "(" *) in
       let e = expression env v3 in
-      let _r = token env v4 (* ")" *) in
       let st = statement env v5 in
       OtherStmtWithStmt (OSWS_Block ("Lock", tlock), [ E e ], st) |> G.s
-  | `Ret_stmt (v1, v2, v3) ->
+  | `Ret_stmt (v1, (v2, v3)) ->
       let v1 = token env v1 (* "return" *) in
       let v2 = Option.map (expression env) v2 in
       let v3 = token env v3 (* ";" *) in
@@ -2077,7 +2260,7 @@ and statement (env : env) (x : CST.statement) =
       in
       let v3 = switch_body env v3 in
       G.Switch (v1, Some (G.Cond v2), v3) |> G.s
-  | `Throw_stmt (v1, v2, v3) ->
+  | `Throw_stmt (v1, (v2, v3)) ->
       let v1 = token env v1 (* "throw" *) in
       let v2 = Option.map (expression env) v2 in
       let v3 = token env v3 (* ";" *) in
@@ -2114,13 +2297,11 @@ and statement (env : env) (x : CST.statement) =
       let _v5 = token env v5 (* ")" *) in
       let v6 = statement env v6 in
       WithUsingResource (v2, [ v4 ], v6) |> G.s
-  | `While_stmt (v1, v2, v3, v4, v5) ->
+  | `While_stmt (v1, v2, v3) ->
       let v1 = token env v1 (* "while" *) in
-      let _v2 = token env v2 (* "(" *) in
-      let v3 = expression env v3 in
-      let _v4 = token env v4 (* ")" *) in
-      let v5 = statement env v5 in
-      While (v1, G.Cond v3, v5) |> G.s
+      let v2 = parenthesized_condition env v2 in
+      let v3 = statement env v3 in
+      While (v1, G.Cond v2, v3) |> G.s
   | `Yield_stmt (v1, v2, v3) ->
       let v1 = token env v1 (* "yield" *) in
       let v2 =
@@ -2135,6 +2316,19 @@ and statement (env : env) (x : CST.statement) =
       let v3 = token env v3 (* ";" *) in
       ExprStmt (Yield (v1, v2, false) |> G.e, v3) |> G.s
 
+and parenthesized_condition (env : env)
+    ((v1, v2, v3) : CST.parenthesized_condition) : expr =
+  let _v1 = token env v1 (* "(" *) in
+  let v2 = expression env v2 in
+  let _v3 = token env v3 (* ")" *) in
+  v2
+
+(* The label of C# 15 `break label;` and `continue label;`. *)
+and jump_label (env : env) (x : CST.identifier option) : G.label_ident =
+  match x with
+  | Some id -> G.LId (identifier env id)
+  | None -> G.LNone
+
 and interpolated_string_expression (env : env)
     (x : CST.interpolated_string_expression) =
   (* The opening token is the start, `$`, `$@`, `@$` or `$$...`, joined to
@@ -2142,22 +2336,22 @@ and interpolated_string_expression (env : env)
   let opening start quote = Tok.combine_toks (token env start) [ token env quote ] in
   let x =
     match x with
-    | `Interp_regu_start_interp_start_quote_rep_inte_str_content_interp_end_quote
+    | `Interp_regu_start_interp_start_quote_rep_choice_interp_str_content_interp_end_quote
         (v0, v1, v2, v3) ->
         let v1 = opening v0 v1 (* "$\"" *) in
         let v2 = List_.map (interpolated_string_content env) v2 in
         let v3 = token env v3 (* "\"" *) in
         (v1, v2, v3)
-    | `Interp_verb_start_interp_start_quote_rep_inte_verb_str_content_interp_end_quote
+    | `Interp_verb_start_interp_start_quote_rep_choice_interp_str_content_interp_end_quote
         (v0, v1, v2, v3) ->
         let v1 = opening v0 v1 (* "$@\"" or "@$\"" *) in
-        let v2 = List_.map (interpolated_verbatim_string_content env) v2 in
+        let v2 = List_.map (interpolated_unescaped_string_content env) v2 in
         let v3 = token env v3 (* "\"" *) in
         (v1, v2, v3)
-    | `Interp_raw_start_interp_start_quote_rep_inte_raw_str_content_interp_end_quote
+    | `Interp_raw_start_interp_start_quote_rep_choice_interp_str_content_interp_end_quote
         (v0, v1, v2, v3) ->
         let v1 = opening v0 v1 (* "$\"\"\"" *) in
-        let v2 = List_.map (interpolated_raw_string_content env) v2 in
+        let v2 = List_.map (interpolated_unescaped_string_content env) v2 in
         let v3 = (* "\"\"\"" *) token env v3 in
         (v1, v2, v3)
   in
@@ -2166,79 +2360,23 @@ and interpolated_string_expression (env : env)
   (* TODO should we use FString here instead of InterpolatedConcat? *)
   Call (IdSpecial (ConcatString InterpolatedConcat, v1) |> G.e, args) |> G.e
 
-and tuple_element (env : env) ((v1, v2) : CST.tuple_element) =
-  let v1 = type_pattern env v1 in
-  let _v2TODO = Option.map (identifier env) v2 (* identifier *) in
-  v1
+and tuple_element (env : env) (x : CST.tuple_element) =
+  match x with
+  | `Type x -> type_pattern env x
+  | `Type_id (v1, _v2TODO) -> type_pattern env v1
 
 (* A name in a constant pattern is a value, never a binder: C# binders are
  * `var x` and `T x`, and a bare name is a constant or a type. *)
 and constant_pattern (env : env) (x : CST.constant_pattern) : G.pattern =
-  match x with
-  | `Tuple_exp x -> positional_pattern env x
-  | _ ->
-      let e = constant_pattern_aux env x in
-      G.OtherPat (("ExprToPattern", Tok.unsafe_fake_tok ""), [ G.E e ])
-
-(* The grammar parses a positional pattern such as `(FOO, var y)` as a
- * constant pattern holding a tuple expression, and [declaration_expression]
- * converts `var y` to the same expression as a constant `y`. So the
- * elements are converted here, from the CST. *)
-and positional_pattern (env : env) ((v1, v2, v3, v4) : CST.tuple_expression) :
-    G.pattern =
-  let v1 = token env v1 (* "(" *) in
-  let v2 = positional_pattern_element env v2 in
-  let v3 =
-    List_.map
-      (fun (v1, v2) ->
-        let _v1 = token env v1 (* "," *) in
-        positional_pattern_element env v2)
-      v3
-  in
-  let v4 = token env v4 (* ")" *) in
-  G.PatTuple (v1, v2 :: v3, v4)
-
-and positional_pattern_element (env : env) (x : CST.argument) : G.pattern =
-  match x with
-  | `Opt_id_COLON_opt_choice_ref_choice_exp (v1, _v2, v3) -> (
-      let v1 =
-        Option.map
-          (fun (v1, v2) ->
-            let _v2 = token env v2 (* ":" *) in
-            identifier env v1)
-          v1
-      in
-      let pat =
-        match v3 with
-        | `Decl_exp x -> H2.expr_to_pattern (declaration_expression env x)
-        | `Exp (`Lvalue_exp (`Tuple_exp x)) -> positional_pattern env x
-        | `Exp x -> (
-            match expression env x with
-            | { e = G.Ellipsis tok; _ } -> G.PatEllipsis tok
-            | e -> G.OtherPat (("ExprToPattern", Tok.unsafe_fake_tok ""), [ G.E e ]))
-      in
-      match v1 with
-      | None -> pat
-      (* A subpattern `a: p`: the identifier refers to the tuple element at
-       * this position, and `p` is tested there; the identifier binds
-       * nothing. *)
-      | Some id -> G.OtherPat (("Subpattern", snd id), [ G.I id; G.P pat ]))
-  | `Semg_vari_meta _ -> H2.expr_to_pattern (H2.argument_to_expr (argument env x))
+  constant_pattern_of_expr (constant_pattern_aux env x)
 
 (* TODO: generate directly pattern so no need to use H2.expr_to_pattern *)
 and constant_pattern_aux env (x : CST.constant_pattern) : G.expr =
   match x with
-  | `Cst_pat_bin_exp x ->
-      binary_expression env (x :> CST.binary_expression)
-  | `Defa_exp x -> default_expression env x
-  | `Inte_str_exp x -> interpolated_string_expression env x
-  | `Paren_exp x -> parenthesized_expression env x
+  | `Loose_bin_exp x -> loose_binary_expression env x
+  | `Tight_bin_exp x -> tight_binary_expression env x
   | `Post_un_exp x -> postfix_unary_expression env x
-  | `Prefix_un_exp x -> prefix_unary_expression env x
-  | `Sizeof_exp x -> size_of_expression env x
-  | `Tuple_exp x -> tuple_expression env x
-  | `Typeof_exp x -> type_of_expression env x
-  | `Member_access_exp x -> member_access_expression env x
+  | `Cond_access_exp x -> conditional_access_expression env x
   | `Name_invo_pat (v1, v2) ->
       let v1 = name_expression env v1 in
       let v2 = argument_list env v2 in
@@ -2250,16 +2388,25 @@ and constant_pattern_aux env (x : CST.constant_pattern) : G.expr =
         | `Elem_access_exp x -> element_access_expression env x
         | `Invo_exp x -> invocation_expression env x
         | `Paren_exp x -> parenthesized_expression env x
-        | `Cond_access_exp x -> conditional_access_expression env x
         | `Cast_exp x -> cast_expression env x
       in
       let v2 = argument_list env v2 in
       G.Call (v1, v2) |> G.e
-  | `Cast_exp x -> cast_expression env x
-  | `Simple_name x -> simple_name_expression env x
-  | `Lit x ->
-      let lit = literal env x in
-      G.L lit |> G.e
+  | `Choice_chec_exp x -> (
+      match x with
+      | `Chec_exp x -> checked_expression env x
+      | `Defa_exp x -> default_expression env x
+      | `Inte_str_exp x -> interpolated_string_expression env x
+      | `Paren_exp x -> parenthesized_expression env x
+      | `Prefix_un_exp x -> prefix_unary_expression env x
+      | `Sizeof_exp x -> size_of_expression env x
+      | `Typeof_exp x -> type_of_expression env x
+      | `Member_access_exp x -> member_access_expression env x
+      | `Cast_exp x -> cast_expression env x
+      | `Simple_name x -> simple_name_expression env x
+      | `Lit x ->
+          let lit = literal env x in
+          G.L lit |> G.e)
 
 (* A name used as an expression, converted as the expression grammar
  * converts a member access: `A.B` is a DotAccess on `A`. *)
@@ -2285,7 +2432,7 @@ and catch_declaration (env : env) ((v1, v2, v3, v4) : CST.catch_declaration) :
 and query_clause (env : env) (x : CST.query_clause) =
   match x with
   | `From_clause x -> from_clause env x
-  | `Join_clause (v1, (v2, v3, v4, v5), (v6, v7, v8, v9), v10) ->
+  | `Join_clause (v1, (v2, v3, v4, v5), v6, v7, v8, v9, v10) ->
       let v1 = token env v1 (* "join" *) in
       let v2 = Option.map (type_pattern env) v2 in
       let v3 = identifier env v3 (* identifier *) in
@@ -2343,8 +2490,8 @@ and attribute_argument (env : env) ((v1, v2) : CST.attribute_argument) =
   | Some name -> ArgKwd (name, v2)
   | None -> Arg v2
 
-and catch_filter_clause (env : env) ((v1, v2, v3, v4) : CST.catch_filter_clause)
-    =
+and catch_filter_clause (env : env)
+    ((v1, (v2, v3, v4)) : CST.catch_filter_clause) =
   let _v1 = token env v1 (* "when" *) in
   let _v2 = token env v2 (* "(" *) in
   let v3 = expression env v3 in
@@ -2398,21 +2545,17 @@ and switch_section (env : env) ((v1, v2, v3) : CST.switch_section) :
     G.case * stmt list =
   let v1 =
     match v1 with
-    | `Case_choice_exp (v1, `Exp x) ->
+    | `Case_choice_case_exp (v1, `Case_exp x) ->
         let v1 = token env v1 (* "case" *) in
         let x = expression env x in
         G.CaseEqualExpr (v1, x)
     (* A constant pattern tests equality with its constant, as the case
-     * expression of a switch label does. A tuple is a positional pattern,
-     * see [constant_pattern]. *)
-    | `Case_choice_exp (v1, `Pat_opt_when_clause (`Cst_pat x, None))
-      when match x with
-           | `Tuple_exp _ -> false
-           | _ -> true ->
+     * expression of a switch label does. *)
+    | `Case_choice_case_exp (v1, `Pat_opt_when_clause (`Cst_pat x, None)) ->
         let v1 = token env v1 (* "case" *) in
         let x = constant_pattern_aux env x in
         G.CaseEqualExpr (v1, x)
-    | `Case_choice_exp (v1, `Pat_opt_when_clause (x, when_)) ->
+    | `Case_choice_case_exp (v1, `Pat_opt_when_clause (x, when_)) ->
         let v1 = token env v1 (* "case" *) in
         let x = pattern env x in
         let x =
@@ -2484,6 +2627,9 @@ and pattern (env : env) (x : CST.pattern) : G.pattern =
       let v2 = pattern env v2 in
       (* ast_generic has no negation pattern; preserve the inner pattern *)
       G.OtherPat (("NotPattern", v1), [ G.P v2 ])
+  (* `(...)` is a positional pattern of any length, as `(1, ...)` is. *)
+  | `Paren_pat (v1, `Ellips tok, v3) ->
+      PatTuple (token env v1, [ PatEllipsis (token env tok) ], token env v3)
   | `Paren_pat (v1, _v2lp, v3) ->
       (* parentheses are transparent; keep the inner pattern *)
       let _v1 = token env v1 (* "(" *) in
@@ -2507,7 +2653,19 @@ and pattern (env : env) (x : CST.pattern) : G.pattern =
       let _v2 = (* "or" *) token env v2 in
       let v3 = pattern env v3 in
       PatDisj (v1, v3)
-  | `List_pat (v1, v2, v3, v4) ->
+  | `List_pat x -> list_pattern env x
+  | `Var_deco x -> var_deconstruction env x
+  | `Ellips tok -> PatEllipsis (token env tok)
+  | `Type_pat x -> PatType (type_pattern env x)
+
+and list_pattern (env : env) (x : CST.list_pattern) : G.pattern =
+  match x with
+  | `List_pat_body x -> list_pattern_body env x
+  | `List_pat_body_var_desi (v1, v2) ->
+      pattern_with_designation env (list_pattern_body env v1) v2
+
+and list_pattern_body (env : env) ((v1, v2, v3) : CST.list_pattern_body) :
+    G.pattern =
       let v1 = (* "[" *) token env v1 in
       let v2 =
         match v2 with
@@ -2524,11 +2682,7 @@ and pattern (env : env) (x : CST.pattern) : G.pattern =
         | None -> []
       in
       let v3 = (* "]" *) token env v3 in
-      let pat = PatList (v1, v2, v3) in
-      (match v4 with
-      | None -> pat
-      | Some x -> pattern_with_designation env pat x)
-  | `Type_pat x -> PatType (type_pattern env x)
+      PatList (v1, v2, v3)
 
 and recursive_pattern (env : env) (x : CST.recursive_pattern) : G.pattern =
   let ty, pat, desig =
@@ -2537,26 +2691,30 @@ and recursive_pattern (env : env) (x : CST.recursive_pattern) : G.pattern =
         (Some (type_name env v1), positional_and_property env v2 v3, Some v4)
     | `Name_posi_pat_clause_opt_prop_pat_clause (v1, v2, v3) ->
         (Some (type_name env v1), positional_and_property env v2 v3, None)
-    | `Posi_pat_clause_var_desi (v1, v2) ->
-        (None, positional_pattern_clause env v1, Some v2)
-    | `Posi_pat_clause x -> (None, positional_pattern_clause env x, None)
-    | `Type_choice_posi_pat_clause_opt_prop_pat_clause_opt_var_desi (v1, v2, v3)
-      ->
-        let pat =
+    | `Opt_type_recu_pat_clauses (v1, v2) ->
+        let ty = Option.map (type_ env) v1 in
+        let pat, desig =
           match v2 with
-          | `Posi_pat_clause_opt_prop_pat_clause (v1, v2) ->
-              positional_and_property env v1 v2
-          | `Prop_pat_clause x -> property_pattern_clause env x
+          | `Posi_pat_clause_var_desi (v1, v2) ->
+              (positional_pattern_clause env v1, Some v2)
+          | `Posi_pat_clause x -> (positional_pattern_clause env x, None)
+          | `Opt_choice_posi_pat_clause_prop_pat_clause_opt_var_desi (v1, v2, v3)
+            ->
+              let pat =
+                match v1 with
+                | Some (`Posi_pat_clause v1) ->
+                    positional_and_property env v1 (Some v2)
+                | Some (`Single_posi_pat_clause (l, p, r)) ->
+                    let positional =
+                      PatTuple (token env l, [ pattern env p ], token env r)
+                    in
+                    positional_and_property_pats positional
+                      (property_pattern_clause env v2)
+                | None -> property_pattern_clause env v2
+              in
+              (pat, v3)
         in
-        (Some (type_ env v1), pat, v3)
-    | `Choice_posi_pat_clause_prop_pat_clause_opt_var_desi (v1, v2) ->
-        let pat =
-          match v1 with
-          | `Posi_pat_clause_prop_pat_clause (v1, v2) ->
-              positional_and_property env v1 (Some v2)
-          | `Prop_pat_clause x -> property_pattern_clause env x
-        in
-        (None, pat, v2)
+        (ty, pat, desig)
   in
   let pat =
     match ty with
@@ -2574,11 +2732,13 @@ and positional_and_property (env : env) (v1 : CST.positional_pattern_clause)
    * `Point (1, 2) { Name: "p" }`; preserve both when present *)
   match v2 with
   | None -> positional
-  | Some x ->
-      let prop = property_pattern_clause env x in
-      G.OtherPat
-        ( ("PositionalAndProperty", fake "recursive_pattern"),
-          [ G.P positional; G.P prop ] )
+  | Some x -> positional_and_property_pats positional (property_pattern_clause env x)
+
+and positional_and_property_pats (positional : G.pattern) (prop : G.pattern) :
+    G.pattern =
+  G.OtherPat
+    ( ("PositionalAndProperty", fake "recursive_pattern"),
+      [ G.P positional; G.P prop ] )
 
 and pattern_with_designation (env : env) (pat : G.pattern)
     (x : CST.variable_designation) : G.pattern =
@@ -2607,9 +2767,31 @@ and positional_pattern_clause (env : env)
   let v3 = token env v3 (* ")" *) in
   PatTuple (v1, v2, v3)
 
-and subpattern (env : env) ((_v1TODO, v2) : CST.subpattern) =
-  let v2 = pattern env v2 in
-  v2
+(* A positional subpattern. In `a: p`, the identifier refers to the element
+ * at this position, and `p` is tested there; the identifier binds nothing. *)
+and subpattern (env : env) ((v1, v2) : CST.subpattern) =
+  let pat = subpattern_pattern env v2 in
+  let labeled (id : ident) =
+    G.OtherPat (("Subpattern", snd id), [ G.I id; G.P pat ])
+  in
+  match v1 with
+  | None -> pat
+  | Some (((`Id _ | `Kw_arg_name _) as label), _colon) ->
+      labeled (argument_name env label)
+  | Some (`Exp e, colon) -> (
+      (* A label such as `b:` is also an expression of the grammar. *)
+      match expression env e with
+      | { e = G.N (G.Id (id, _)); _ } -> labeled id
+      | e -> G.OtherPat (("Subpattern", token env colon), [ G.E e; G.P pat ]))
+
+and subpattern_pattern (env : env)
+    (x : [ `Pat of CST.pattern | `Cond_cst_pat of CST.conditional_constant_pattern ])
+    : G.pattern =
+  match x with
+  | `Pat x -> pattern env x
+  (* `x is (a ? 1 : 2, 3)`: the conditional is a constant. *)
+  | `Cond_cst_pat x ->
+      constant_pattern_of_expr (conditional_expression env x)
 
 (* A property subpattern `Name: pat` (or extended `A.B: pat`). Returns the
  * property name as a dotted_ident plus the pattern, for use in PatRecord. *)
@@ -2617,7 +2799,7 @@ and property_subpattern (env : env) ((v1, v2) : CST.subpattern) :
     G.dotted_ident * G.pattern =
   let name =
     match v1 with
-    | Some (`Exp_COLON (name_expr, _colon)) -> (
+    | Some (`Exp name_expr, _colon) -> (
         let e = expression env name_expr in
         let rec dotted_of_expr e =
           match e.G.e with
@@ -2627,10 +2809,11 @@ and property_subpattern (env : env) ((v1, v2) : CST.subpattern) :
           | _ -> [ ("", fake "_") ]
         in
         dotted_of_expr e)
-    | Some (`Id_COLON (id, _colon)) -> [ identifier env id ]
+    | Some (((`Id _ | `Kw_arg_name _) as label), _colon) ->
+        [ argument_name env label ]
     | None -> [ ("", fake "_") ]
   in
-  let pat = pattern env v2 in
+  let pat = subpattern_pattern env v2 in
   (name, pat)
 
 and property_pattern_clause (env : env)
@@ -2639,13 +2822,13 @@ and property_pattern_clause (env : env)
   let fields =
     match v2 with
     | Some (v1, v2) ->
-        let v1 = property_subpattern env v1 in
-        let v2 =
-          List_.map
-            (fun (_comma, sp) -> property_subpattern env sp)
-            v2
-        in
-        v1 :: v2
+        (* A PatRecord matches the records that have at least its fields, so
+         * the ellipsis in `{ A: $X, ... }` adds nothing to it. *)
+        v1 :: List_.map snd v2
+        |> List.filter (function
+             | None, `Pat (`Ellips _) -> false
+             | _ -> true)
+        |> List_.map (property_subpattern env)
     | None -> []
   in
   let rb = token env v4 (* "}" *) in
@@ -2654,7 +2837,7 @@ and property_pattern_clause (env : env)
 and anonymous_object_member_declarator (env : env)
     (x : CST.anonymous_object_member_declarator) =
   match x with
-  | `Id_EQ_exp x -> with_initializer env x
+  | `Id_EQ_exp (v1, v2, v3) -> with_initializer env (v1, (v2, v3))
   | `Exp x ->
       let expr = expression env x in
       F (exprstmt expr)
@@ -2678,7 +2861,7 @@ and finally_clause (env : env) ((v1, v2) : CST.finally_clause) =
 
 and parameter (env : env) (v1 : CST.parameter) : G.parameter =
   match v1 with
-  | `Rep_attr_list__opt_rep_choice_this_type_id_opt_EQ_exp x ->
+  | `Rep_attr_list_opt_rep_choice_choice_this_type_id_opt_var_init x ->
       explicit_parameter env x
   | `Ellips v1 -> ParamEllipsis (token env v1)
 
@@ -2689,20 +2872,21 @@ and parameter_type_with_modifiers (env : env)
   let receiver_tok =
     List.find_map
       (function
-        | `This tok -> Some (token env tok) (* "this" *)
-        | `Scoped _
-        | `Ref _
-        | `Out _
-        | `In _
-        | `Read _ ->
+        | `Choice_this (`This tok) -> Some (token env tok) (* "this" *)
+        | `Choice_this (`Scoped _ | `Ref _ | `Read _)
+        | `Choice_out _ ->
             None)
       v1
   in
   let modifiers =
     List.filter_map
       (function
-        | `This _ -> None
-        | (`Scoped _ | `Ref _ | `Out _ | `In _ | `Read _) as x -> Some x)
+        | `Choice_this (`This _) -> None
+        | `Choice_this (`Scoped tok) -> Some (`Scoped tok)
+        | `Choice_this (`Ref tok) -> Some (`Ref tok)
+        | `Choice_this (`Read tok) -> Some (`Read tok)
+        | `Choice_out (`Out tok) -> Some (`Out tok)
+        | `Choice_out (`In tok) -> Some (`In tok))
       v1
   in
   let attrs = parameter_modifiers env modifiers in
@@ -2711,14 +2895,14 @@ and parameter_type_with_modifiers (env : env)
 
 and explicit_parameter (env : env)
     ((v1, v2, v3, v4) :
-      CST.attribute_list_ list
+      CST.attribute_list list
       * CST.parameter_type_with_modifiers option
       * CST.identifier
-      * (Tree_sitter_run.Token.t * CST.expression) option) =
-  let v1 = List.concat_map (attribute_list_ env) v1 in
+      * CST.variable_initializer option) =
+  let v1 = List.concat_map (attribute_list env) v1 in
   let v2 = Option.map (parameter_type_with_modifiers env) v2 in
   let v3 = identifier env v3 (* identifier *) in
-  let v4 = Option.map (equals_value_clause env) v4 in
+  let v4 = Option.map (variable_initializer env) v4 in
   let param =
     {
       pname = Some v3;
@@ -2739,7 +2923,11 @@ and from_clause (env : env) ((v1, v2, v3, v4, v5) : CST.from_clause) :
     linq_query_part =
   let v1 = token env v1 (* "from" *) in
   let v2 = Option.map (type_pattern env) v2 in
-  let v3 = identifier env v3 (* identifier *) in
+  let v3 =
+    match v3 with
+    | `Id x -> identifier env x
+    | `Disc tok -> str env tok (* "_" *)
+  in
   let _v4 = token env v4 (* "in" *) in
   let v5 = expression env v5 in
   From (v1, (v2, v3), v5)
@@ -2784,6 +2972,7 @@ and pointer_type env (v1, v2) =
 
 and pointer_base_type (env : env) (x : CST.pointer_base_type) =
   match x with
+  | `Array_type x -> array_type env x
   | `Name x -> type_name env x
   | `Null_type x -> nullable_type env x
   | `Poin_type x -> pointer_type env x
@@ -2810,6 +2999,11 @@ and function_pointer_type env (v1, v2, _v3conv, v4, v5, v6, v7) =
               [ NamedAttr (fake "@", H2.name_of_id ("out", token env tok), fb []) ]
           | Some (`In tok) ->
               [ NamedAttr (fake "@", H2.name_of_id ("in", token env tok), fb []) ]
+          | Some (`Ref_read (tok, tok2)) ->
+              [
+                NamedAttr (fake "@", H2.name_of_id ("ref", token env tok), fb []);
+                NamedAttr (fake "@", H2.name_of_id ("readonly", token env tok2), fb []);
+              ]
           | None -> []
         in
         G.Param (G.param_of_type ~pattrs (ref_base_type env base_ty)))
@@ -3025,7 +3219,7 @@ let explicit_interface_specifier (env : env)
 
 let accessor_declaration (env : env)
     ((v1, v2, v3, v4) : CST.accessor_declaration) =
-  let v1 = List.concat_map (attribute_list_ env) v1 in
+  let v1 = List.concat_map (attribute_list env) v1 in
   let v2 = List_.map (modifier env) v2 in
   let v3 =
     match v3 with
@@ -3070,10 +3264,10 @@ let constructor_initializer (env : env)
 
 let enum_member_declaration (env : env) (x : CST.enum_member_declaration) =
   match x with
-  | `Rep_attr_list__id_opt_EQ_exp (v1, v2, v3) ->
-      let _v1TODO = List.concat_map (attribute_list_ env) v1 in
+  | `Rep_attr_list_id_opt_EQ_exp (v1, v2, v3) ->
+      let _v1TODO = List.concat_map (attribute_list env) v1 in
       let v2 = identifier env v2 (* identifier *) in
-      let v3 = Option.map (equals_value_clause env) v3 in
+      let v3 = Option.map (variable_initializer env) v3 in
       OrEnum (v2, v3)
   | `Ellips tok -> OrEllipsis (token env tok)
 
@@ -3140,7 +3334,7 @@ let accessor_list (env : env) ((v1, v2, v3) : CST.accessor_list) =
 let enum_member_declaration_list (env : env)
     ((v1, v2, v3, v4) : CST.enum_member_declaration_list) =
   let _v1 = token env v1 (* "{" *) in
-  let member (`Enum_member_decl x) = enum_member_declaration env x in
+  let member (x : CST.enum_member_declaration) = enum_member_declaration env x in
   let v2 =
     match v2 with
     | Some (v1, v2) ->
@@ -3262,11 +3456,26 @@ and namespace_member_declaration (env : env)
 
 and compilation_unit (env : env) (xs : CST.compilation_unit) : any =
   match xs with
-  | `Opt_sheb_dire_rep_top_level_item (_v1, v2) ->
-      G.Pr (List_.map (top_level_item env) v2)
-  | `Semg_exp (_v1, v2) ->
-      let v2 = expression env v2 in
-      G.E v2
+  | `Opt_sheb_dire_rep_choice_choice_extern_alias_dire_opt_file_scoped_name_decl
+      (_v1, v2, v3) ->
+      let v2 = List_.map (top_level_item env) v2 in
+      let v3 =
+        match v3 with
+        | Some x -> file_scoped_namespace_declaration env x
+        | None -> []
+      in
+      G.Pr (v2 @ v3)
+  | `Semg_exp (_v1, v2) -> (
+      let declaration =
+        match v2 with
+        | `Non_lvalue_exp (`Choice_assign_exp x) ->
+            var_deconstruction_declaration env x
+        | _ -> None
+      in
+      match declaration with
+      (* As a whole pattern, `var ($A, $B) = $O` is the declaration. *)
+      | Some decl -> G.S (var_def_stmt [] [ decl ] G.sc)
+      | None -> G.E (expression env v2))
 
 and top_level_item (env : env) (x : CST.top_level_item) : stmt =
   match x with
@@ -3280,27 +3489,31 @@ and top_level_item_no_statement (env : env)
   | `Using_dire x -> using_directive env x
   | `Global_attr x -> global_attribute env x
   | `Choice_name_decl x -> namespace_member_declaration env x
-  | `File_scoped_name_decl x -> file_scoped_namespace_declaration env x
 
 (* The members of a file-scoped namespace follow it as top-level items. *)
 and file_scoped_namespace_declaration (env : env)
-    ((v1, v2, v3) : CST.file_scoped_namespace_declaration) =
+    ((v1, v2, v3, v4) : CST.file_scoped_namespace_declaration) : stmt list =
   let tnamespace = (* "namespace" *) token env v1 in
   let n = name env v2 in
   let _tsemi = (* ";" *) token env v3 in
   let dotted_ident = H2.dotted_ident_of_name n in
   let namespace = G.Package (tnamespace, dotted_ident) |> G.d in
-  G.DirectiveStmt namespace |> G.s
+  let members = List_.map (top_level_item_no_statement env) v4 in
+  (G.DirectiveStmt namespace |> G.s) :: members
 
 and namespace_declaration (env : env)
-    ((v1, v2, v3, _semi) : CST.namespace_declaration) =
+    ((v1, v2, (v3, v4, v5, v6), _end) : CST.namespace_declaration) =
   (*
         namespace MySpace { ... } ;
             v1       v2      v3  v4
       *)
   let v1 = token env v1 (* "namespace" *) in
   let v2 = name env v2 in
-  let open_brace, decls, close_brace = declaration_list env v3 in
+  let open_brace = token env v3 (* "{" *) in
+  let aliases = List_.map (extern_alias_directive env) v4 in
+  let decls = List_.map (declaration ~this_param:None env) v5 in
+  let close_brace = token env v6 (* "}" *) in
+  let decls = aliases @ decls in
   let opening =
     G.DirectiveStmt (G.Package (v1, H2.dotted_ident_of_name v2) |> G.d) |> G.s
   in
@@ -3315,6 +3528,7 @@ and type_declaration (env : env) (x : CST.type_declaration) : stmt =
   | `Record_decl x -> record_declaration env x
   | `Dele_decl x -> delegate_declaration env x
   | `Struct_decl x -> struct_declaration env x
+  | `Union_decl x -> union_declaration env x
   | `Ellips tok ->
       let tok = token env tok in
       ExprStmt (Ellipsis tok |> G.e, tok) |> G.s
@@ -3344,19 +3558,36 @@ and interface_declaration (env : env)
 
 and struct_declaration (env : env)
     (((v1, v2, v3, v4, v5, v6, v7), v8) : CST.struct_declaration) =
+  (* In `ref partial struct`, the modifiers after `ref` follow it. *)
   let v3 =
     match v3 with
-    | Some tok -> [ (* "ref" *) unhandled_keywordattr ("ref", token env tok) ]
+    | Some (tok, mods) ->
+        (* "ref" *) unhandled_keywordattr ("ref", token env tok)
+        :: List_.map (modifier env) mods
     | None -> []
   in
   let tparams, params, bases = class_parts v6 in
   class_struct env Class (v1, v2, v3, v4, v5, tparams, params, bases, v7, v8)
 
+(* A C# 15 union `union U(A, B) { ... }` is a struct whose value has one of
+ * its case types. The generic AST has no union kind: the union is a class
+ * whose case types are in an attribute, as they are neither parents nor
+ * members. *)
+and union_declaration (env : env)
+    ((v1, v2, (v3, v4, v5, v6), (v7, v8, v9)) : CST.union_declaration) =
+  let cases =
+    match v6 with
+    | Some (_lp, t, ts, _rp) ->
+        let utok = token env v3 (* "union" *) in
+        let ts = t :: List_.map snd ts |> List_.map (fun t -> G.T (type_pattern env t)) in
+        [ G.OtherAttribute (("UnionCases", utok), ts) ]
+    | None -> []
+  in
+  class_struct env Class (v1, v2, cases, v3, v4, v5, None, v7, v8, v9)
+
 and declaration_list_body (env : env) (x : CST.declaration_list_body) =
   match x with
-  | `Decl_list_opt_semi (v1, v2) ->
-      let _v2 = opt_semi env v2 in
-      declaration_list env v1
+  | `Decl_list_decl_end (v1, _v2) -> declaration_list env v1
   | `SEMI tok ->
       let t = token env tok (* ";" *) in
       (* no body: use a fake bracket around no fields *)
@@ -3380,11 +3611,12 @@ and parameter_to_field (p : parameter) : stmt option =
   | _ ->
       None
 
-(* A class, a struct or an interface. The attributes [v3] follow the
- * modifiers: the `ref` of a ref struct. *)
+(* A class, a struct, an interface or a union. The attributes [v3] follow
+ * the modifiers: the `ref` of a ref struct with the modifiers after it, or
+ * the case types of a union. *)
 and class_struct (env : env) (class_kind : G.class_kind)
     ((v1, v2, v3, v4, v5, v6, v7, v8, v9, v10) :
-      CST.attribute_list_ list
+      CST.attribute_list list
       * CST.modifier list
       * G.attribute list
       * Tree_sitter_run.Token.t
@@ -3398,7 +3630,7 @@ and class_struct (env : env) (class_kind : G.class_kind)
    [Attr] public ref class MyClass<MyType>(args) : IClass where MyType : SomeType { ... };
       v1     v2   v3   v4    v5      v6      v7       v8           v9                 v10
    *)
-  let v1 = List.concat_map (attribute_list_ env) v1 in
+  let v1 = List.concat_map (attribute_list env) v1 in
   let v2 = List.map (modifier env) v2 in
   let v4 = token env v4 (* "class" *) in
   let v5 = identifier env v5 (* identifier *) in
@@ -3436,7 +3668,7 @@ and class_struct (env : env) (class_kind : G.class_kind)
 
 and enum_declaration (env : env)
     (((v1, v2, v3, v4, v5), v6) : CST.enum_declaration) =
-  let v1 = List.concat_map (attribute_list_ env) v1 in
+  let v1 = List.concat_map (attribute_list env) v1 in
   let v2 = List_.map (modifier env) v2 in
   let _v3TODO = token env v3 (* "enum" *) in
   let v4 = identifier env v4 (* identifier *) in
@@ -3447,8 +3679,7 @@ and enum_declaration (env : env)
   in
   let v6 =
     match v6 with
-    | `Enum_member_decl_list_opt_semi (v1, v2) ->
-        let _v2 = opt_semi env v2 (* ";" *) in
+    | `Enum_member_decl_list_decl_end (v1, _v2) ->
         enum_member_declaration_list env v1
     | `SEMI tok ->
         let _tok = token env tok (* ";" *) in
@@ -3459,8 +3690,8 @@ and enum_declaration (env : env)
   G.DefStmt (ent, G.TypeDef { tbody = OrType v6 }) |> G.s
 
 and delegate_declaration (env : env)
-    (((v1, v2, v3, v4, v5, v6, v7), v8, v9) : CST.delegate_declaration) =
-  let v1 = List.concat_map (attribute_list_ env) v1 in
+    (((v1, v2, v3, v4, (v5, v6, v7)), v8, v9) : CST.delegate_declaration) =
+  let v1 = List.concat_map (attribute_list env) v1 in
   let v2 = List_.map (modifier env) v2 in
   let _v3 = token env v3 (* "delegate" *) in
   let v4 = type_pattern env v4 in
@@ -3482,7 +3713,7 @@ and delegate_declaration (env : env)
 and build_record_def env ~class_kind ~attrs_extra
     (v1, v2, record_tok, name, tparams_opt, params_opt, base_opt, constraints,
      body) =
-  let v1 = List.concat_map (attribute_list_ env) v1 in
+  let v1 = List.concat_map (attribute_list env) v1 in
   let v2 = List_.map (modifier env) v2 in
   let record_tok = token env record_tok (* "record" *) in
   let name = identifier env name in
@@ -3581,13 +3812,14 @@ and declaration ?(this_param=None) (env : env) (x : CST.declaration) : stmt =
       let v1 = token env v1 in
       G.ExprStmt (G.Ellipsis v1 |> G.e, sc) |> G.s
   | `Class_decl x -> class_declaration env x
+  | `Union_decl x -> union_declaration env x
   | `Dele_decl x -> delegate_declaration env x
   | `Enum_decl x -> enum_declaration env x
   | `Inte_decl x -> interface_declaration env x
   | `Record_decl x -> record_declaration env x
   | `Struct_decl x -> struct_declaration env x
   | `Cons_decl ((v1, v2, v3, v4, v5), v6) ->
-      let v1 = List.concat_map (attribute_list_ env) v1 in
+      let v1 = List.concat_map (attribute_list env) v1 in
       let v2 = List_.map (modifier env) v2 in
       let v3 = identifier env v3 (* identifier *) in
       let _, tok = v3 in
@@ -3611,7 +3843,7 @@ and declaration ?(this_param=None) (env : env) (x : CST.declaration) : stmt =
       G.DefStmt (ent, def) |> G.s
   | `Conv_op_decl (v1, v2, v3, v4, v7, v8, v9) ->
       (* https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/operators/user-defined-conversion-operators *)
-      let v1 = List.concat_map (attribute_list_ env) v1 in
+      let v1 = List.concat_map (attribute_list env) v1 in
       let v2 = List_.map (modifier env) v2 in
       let v3 =
         match v3 with
@@ -3655,16 +3887,33 @@ and declaration ?(this_param=None) (env : env) (x : CST.declaration) : stmt =
           }
       in
       G.DefStmt (ent, def) |> G.s
-  | `Dest_decl (v1, v2, v3, v4, v5, v6) ->
-      let v1 = List.concat_map (attribute_list_ env) v1 in
-      let v2 =
-        match v2 with
-        | Some tok -> [ KeywordAttr (Extern, token env tok) ] (* "extern" *)
-        | None -> []
+  | `Dest_decl (v1, x, v6) ->
+      let v1 = List.concat_map (attribute_list env) v1 in
+      let v2, v3, v4, v5 =
+        match x with
+        | `Opt_extern_TILDE_id_param_list (v2, v3, v4, v5) ->
+            let v2 =
+              match v2 with
+              | Some tok -> [ KeywordAttr (Extern, token env tok) ] (* "extern" *)
+              | None -> []
+            in
+            (v2, v3, v4, parameter_list env v5)
+        | `Choice_extern_unsafe_TILDE_id_unsafe_dest_params (v2, v3, v4, v5) ->
+            (* `unsafe ~C(...)`: a finalizer has no parameters, the list only
+             * holds conditional-compilation directives. *)
+            let v2 =
+              match v2 with
+              | `Extern_unsafe (ext, uns) ->
+                  [ KeywordAttr (Extern, token env ext); unhandled_keywordattr (str env uns) ]
+              | `Unsafe_opt_extern (uns, ext) ->
+                  unhandled_keywordattr (str env uns)
+                  :: (Option.to_list ext |> List_.map (fun t -> KeywordAttr (Extern, token env t)))
+            in
+            let lp, _, rp = v5 in
+            (v2, v3, v4, (token env lp, [], token env rp))
       in
       let v3 = token env v3 (* "~" *) in
       let _v4TODO = identifier env v4 (* identifier *) in
-      let v5 = parameter_list env v5 in
       let v6 = function_body env v6 in
       let name = ("Finalize", v3) in
       let def =
@@ -3675,7 +3924,7 @@ and declaration ?(this_param=None) (env : env) (x : CST.declaration) : stmt =
       let ent = basic_entity name ~attrs:((dtor :: v1) @ v2) in
       G.DefStmt (ent, def) |> G.s
   | `Event_decl (v1, v2, v3, v4, v5, v6, v7) ->
-      let v1 = List.concat_map (attribute_list_ env) v1 in
+      let v1 = List.concat_map (attribute_list env) v1 in
       let _v2TODO = List_.map (modifier env) v2 in
       let v3 = unhandled_keywordattr (str env v3) (* "event" *) in
       let v4 = type_pattern env v4 in
@@ -3739,7 +3988,7 @@ and declaration ?(this_param=None) (env : env) (x : CST.declaration) : stmt =
       Block (open_br, (DefStmt (ent, VarDef vardef) |> G.s) :: funcs, close_br)
       |> G.s
   | `Event_field_decl (v1, v2, v3, v4, v5) ->
-      let v1 = List.concat_map (attribute_list_ env) v1 in
+      let v1 = List.concat_map (attribute_list env) v1 in
       let v2 = List_.map (modifier env) v2 in
       let v3 = unhandled_keywordattr (str env v3) (* "event" *) in
       let attrs = (v3 :: v1) @ v2 in
@@ -3747,20 +3996,22 @@ and declaration ?(this_param=None) (env : env) (x : CST.declaration) : stmt =
       let sc = token env v5 (* ";" *) in
       var_def_stmt attrs vardefs sc
   | `Field_decl (v1, v2, v3, v4) ->
-      let v1 = List.concat_map (attribute_list_ env) v1 in
+      let v1 = List.concat_map (attribute_list env) v1 in
       let v2 = List_.map (modifier env) v2 in
       let attrs = v1 @ v2 in
       let vardefs = variable_declaration env v3 in
       let sc = token env v4 (* ";" *) in
       var_def_stmt attrs vardefs sc
   | `Inde_decl (v1, v2, v3, v4, v5, v6, v7) -> (
-      let v1 = List.concat_map (attribute_list_ env) v1 in
+      let v1 = List.concat_map (attribute_list env) v1 in
       let v2 = List_.map (modifier env) v2 in
       let v3 = type_pattern env v3 in
       let _v4TODO = Option.map (explicit_interface_specifier env) v4 in
-      let _v5 = token env v5 (* "this" *) in
+      let this_tok = token env v5 (* "this" *) in
       let lbra, params, rbra = bracketed_parameter_list env v6 in
       let indexer_attrs = v1 @ v2 in
+      (* In an extension block, the accessors also take the receiver. *)
+      let add_this_param = add_this_param ~this_param ~anchor:this_tok in
       match v7 with
       | `Acce_list x ->
           let open_br, accs, close_br = accessor_list env x in
@@ -3781,8 +4032,8 @@ and declaration ?(this_param=None) (env : env) (x : CST.declaration) : stmt =
                              fattrs = [];
                            }
                        in
-                       DefStmt (ent, funcdef) |> G.s
-                   | "set" ->
+                       DefStmt (ent, funcdef) |> G.s |> add_this_param
+                   | "set" | "init" ->
                        let valparam =
                          Param
                            {
@@ -3804,7 +4055,7 @@ and declaration ?(this_param=None) (env : env) (x : CST.declaration) : stmt =
                              fattrs = [];
                            }
                        in
-                       DefStmt (ent, funcdef) |> G.s
+                       DefStmt (ent, funcdef) |> G.s |> add_this_param
                    | _ -> raise Impossible)
           in
           Block (open_br, funcs, close_br) |> G.s
@@ -3824,13 +4075,13 @@ and declaration ?(this_param=None) (env : env) (x : CST.declaration) : stmt =
                 fattrs = [];
               }
           in
-          DefStmt (ent, funcdef) |> G.s)
-  | `Meth_decl (v1, v2, v3, _v4TODO, v5, v6, v7, v8, v9) ->
+          DefStmt (ent, funcdef) |> G.s |> add_this_param)
+  | `Meth_decl (v1, v2, v3, _v4TODO, (v5, v6, v7), (v8, v9)) ->
       (*
         [Attr] static int IList<T>.MyMethod<T>(int p1) where T : Iterator { ... }
           v1     v2   v3    v4        v5    v6  v7           v8              v9
       *)
-      let v1 = List.concat_map (attribute_list_ env) v1 in
+      let v1 = List.concat_map (attribute_list env) v1 in
       let v2 = List_.map (modifier env) v2 in
       let v3 = type_pattern env v3 in
       let v5 = identifier env v5 (* identifier *) in
@@ -3857,7 +4108,7 @@ and declaration ?(this_param=None) (env : env) (x : CST.declaration) : stmt =
       |> add_this_param ~this_param ~anchor:(snd v5)
   | `Name_decl x -> namespace_declaration env x
   | `Op_decl (v1, v2, v3, v4, v5, v6, v7, v8, v9) ->
-      let v1 = List.concat_map (attribute_list_ env) v1 in
+      let v1 = List.concat_map (attribute_list env) v1 in
       let v2 = List_.map (modifier env) v2 in
       let v3 = type_pattern env v3 in
       let _v4TODO =
@@ -3895,7 +4146,7 @@ and declaration ?(this_param=None) (env : env) (x : CST.declaration) : stmt =
          [Attr] public string IFace.Field => "hello";
            v1     v2     v3    v4    v5      v6
          Map `Prop` as field. Map getter and setter as methods. *)
-      let v1 = List.concat_map (attribute_list_ env) v1 in
+      let v1 = List.concat_map (attribute_list env) v1 in
       let v2 = List_.map (modifier env) v2 in
       let v3 = type_pattern env v3 in
       let _v4TODO = Option.map (explicit_interface_specifier env) v4 in
@@ -3917,7 +4168,7 @@ and declaration ?(this_param=None) (env : env) (x : CST.declaration) : stmt =
       in
       let accessors, vinit =
         match v6 with
-        | `Acce_list_opt_EQ_exp_SEMI (v1, v2) ->
+        | `Acce_list_opt_prop_defa (v1, v2) ->
             let v1 = accessor_list env v1 in
             let v2 =
               match v2 with
@@ -4043,7 +4294,7 @@ and declaration ?(this_param=None) (env : env) (x : CST.declaration) : stmt =
   | `Using_dire x -> using_directive env x
   | `Exte_decl (v1, v2, v3, v4, (_v5TODO, v5mods, v5type, v5name), v6, v7, v8)
     ->
-      let _v1TODO = List.concat_map (attribute_list_ env) v1 in
+      let _v1TODO = List.concat_map (attribute_list env) v1 in
       let _v2 = (* "extension" *) token env v2 in
       let v3 = Option.map (type_parameter_list env) v3 in
       let _v4 = (* "(" *) token env v4 in
@@ -4082,6 +4333,7 @@ and extension_member_declaration ?(this_param = None) (env : env)
   | `Meth_decl x -> declaration ~this_param env (`Meth_decl x)
   | `Prop_decl x -> declaration ~this_param env (`Prop_decl x)
   | `Op_decl x -> declaration ~this_param env (`Op_decl x)
+  | `Inde_decl x -> declaration ~this_param env (`Inde_decl x)
   | `Ellips tok -> declaration ~this_param env (`Ellips tok)
 
 (* The type parameters of an extension block are type parameters of each
@@ -4122,18 +4374,260 @@ let parse_string (file : Fpath.t) (text : string) =
     (fun () -> Tree_sitter_c_sharp.Parse.string ~src_file:!!file text)
     (program_of_cst file)
 
-let parse_pattern_aux str =
+(* A place where a `;` may be missing: the end of the code of a line, before any
+ * comment. *)
+type semicolon_place = {
+  row : int;
+  column : int;
+  after_brace : bool; (* the code of the line ends in `}` *)
+  before_brace : bool; (* the next line starts with `{` *)
+}
+
+(* Comments come from the extras that tree-sitter returns, also when the pattern
+ * has errors. A line that ends in `;` or `{`, a line with only `...`, and the
+ * last line, whose `;` parse_pattern_aux tries first, are no such places. The
+ * search is for short patterns: each line costs a few more parses, so a pattern
+ * with more than 20 places gets no search. *)
+let semicolon_places (lines : string list) (extras : CST.extra list) :
+    semicolon_place list =
+  let comments : Tree_sitter_run.Loc.t list =
+    extras
+    |> List_.filter_map (function
+         | `Comment (loc, _)
+         | `Documentation_comment (loc, _) ->
+             Some loc
+         | `Pp_directive _ -> None)
+  in
+  let code_of_line (row : int) (line : string) : string =
+    let length = String.length line in
+    comments
+    |> List.fold_left
+         (fun (column : int) (loc : Tree_sitter_run.Loc.t) ->
+           if loc.start.row < row && loc.end_.row > row then 0
+           else if
+             Int.equal loc.start.row row
+             && (loc.end_.row > row || loc.end_.column >= length)
+           then Int.min column loc.start.column
+           else column)
+         length
+    |> String.sub line 0
+  in
+  let rec places (codes : (int * string) list) : semicolon_place list =
+    match codes with
+    | (row, code) :: ((_, next) :: _ as rest) ->
+        let ends_in (suffix : string) =
+          String.ends_with ~suffix (String.trim code)
+        in
+        if ends_in ";" || ends_in "{" || String.equal (String.trim code) "..."
+        then places rest
+        else
+          {
+            row;
+            column = String.length code;
+            after_brace = ends_in "}";
+            before_brace = String.starts_with ~prefix:"{" (String.trim next);
+          }
+          :: places rest
+    | [ _ ]
+    | [] ->
+        []
+  in
+  let places =
+    lines
+    |> List.mapi (fun row line -> (row, code_of_line row line))
+    |> List.filter (fun (_, code) ->
+           not (String.equal (String.trim code) ""))
+    |> places
+  in
+  if List.length places > 20 then [] else places
+
+let insert_semicolons (lines : string list) (places : semicolon_place list) :
+    string =
+  lines
+  |> List.mapi (fun row line ->
+         match List.find_opt (fun place -> Int.equal place.row row) places with
+         | None -> line
+         | Some { column; _ } ->
+             String.sub line 0 column ^ ";"
+             ^ String.sub line column (String.length line - column))
+  |> String.concat "\n"
+
+(* What the `;` of a row is in the parsed pattern. *)
+type semicolon_role =
+  | Ends_expression
+  | No_statement_end
+      (** an empty statement, or the missing body in `void $F();` *)
+
+let semicolon_roles (text : string) (cst : CST.compilation_unit) :
+    (int * semicolon_role) list =
+  let env =
+    {
+      H.file = Fpath.v "<pattern>";
+      conv = H.line_col_to_pos_pattern text;
+      extra = ();
+    }
+  in
+  let row (tok : Tok.t) = Tok.line_of_tok tok - 1 in
+  let is_semicolon (tok : Tok.t) = String.equal (Tok.content_of_tok tok) ";" in
+  let visitor =
+    object
+      inherit [_] G.iter_no_id_info as super
+
+      method! visit_stmt roles stmt =
+        (match stmt.G.s with
+        | G.Block (tok, [], _) when is_semicolon tok ->
+            Stack.push (row tok, No_statement_end) roles
+        | G.ExprStmt (_, tok) when is_semicolon tok ->
+            Stack.push (row tok, Ends_expression) roles
+        | _ -> ());
+        super#visit_stmt roles stmt
+
+      method! visit_function_body roles body =
+        (match body with
+        | G.FBDecl tok -> Stack.push (row tok, No_statement_end) roles
+        | _ -> ());
+        super#visit_function_body roles body
+    end
+  in
+  let roles = Stack.create () in
+  visitor#visit_any roles (compilation_unit env cst);
+  List.of_seq (Stack.to_seq roles)
+
+let parse_pattern_aux (str : string) =
   (* ugly: coupling: see grammar.js of csharp.
    * todo: will need to adjust position information in parsing errors! *)
   let expr_str = "__SEMGREP_EXPRESSION " ^ str in
+  let parse = Tree_sitter_c_sharp.Parse.string in
+  let clean_cst (res : _ Tree_sitter_run.Parsing_result.t) =
+    match res.errors with
+    | [] -> res.program
+    | _ -> None
+  in
+  let is_clean res = Option.is_some (clean_cst res) in
+  let lines = String.split_on_char '\n' str in
+  let final_row = List.length lines in
+  let parse_with_roles (text : string) =
+    let res = parse text in
+    clean_cst res |> Option.map (fun cst -> (res, semicolon_roles text cst))
+  in
+  (* The pattern with a `;` at these places, and with a final one if that ends a
+   * statement. The final `;` goes on a line of its own, after any comment that
+   * ends the pattern. Returns also the places whose `;` does not end a
+   * statement. A `;` before a `{` has to end an expression, as in
+   * `$X.Foo(...)` followed by a block: after the header of a declaration, the
+   * `{` starts its body. *)
+  let with_semicolons (places : semicolon_place list) =
+    let text = insert_semicolons lines places in
+    let role roles row = List.assoc_opt row roles in
+    let misplaced roles =
+      places
+      |> List.filter (fun place ->
+             match role roles place.row with
+             | Some No_statement_end -> true
+             | Some Ends_expression -> false
+             | None -> place.before_brace)
+    in
+    let with_final =
+      match parse_with_roles (text ^ "\n;") with
+      | Some (_, roles) as parsed -> (
+          match role roles final_row with
+          | Some No_statement_end -> None
+          | Some Ends_expression
+          | None ->
+              parsed)
+      | None -> None
+    in
+    let parsed =
+      match (with_final, places) with
+      | Some _, _ -> with_final
+      | None, [] -> None
+      | None, _ :: _ -> parse_with_roles text
+    in
+    parsed |> Option.map (fun (res, roles) -> (res, misplaced roles))
+  in
+  let accept (places : semicolon_place list) =
+    match with_semicolons places with
+    | Some (res, []) -> Some res
+    | Some (_, _ :: _)
+    | None ->
+        None
+  in
+  let without (dropped : semicolon_place list) =
+    List.filter (fun place ->
+        not (List.exists (fun other -> Int.equal place.row other.row) dropped))
+  in
+  (* All places, without those that do not end a statement, and without those
+   * that the pattern does not need, as a `;` inside a string over several
+   * lines. *)
+  let needed (places : semicolon_place list) =
+    with_semicolons places
+    |> Option.map (fun (_, misplaced) ->
+           let places = without misplaced places in
+           places
+           |> List.fold_left
+                (fun places place ->
+                  let fewer = without [ place ] places in
+                  if Option.is_some (accept fewer) then fewer else places)
+                places)
+  in
+  let search (places : semicolon_place list) =
+    match (List.find_map (fun place -> accept [ place ]) places, places) with
+    | Some res, _ -> Some res
+    | None, ([] | [ _ ]) -> None
+    | None, _ -> (
+        match needed places with
+        | Some places -> accept places
+        | None ->
+            (* in a class, a `}` may end a method, which takes no `;` *)
+            Option.bind
+              (needed (List.filter (fun place -> not place.after_brace) places))
+              accept)
+  in
   (* If possible, we always prefer to parse a pattern as an expression than
    * as a program, since an expression is also a statement, but a statement
    * is not an expression! E.g., `Foo()` as an statement will not match
    * `if (null == Foo()) ...` whereas as an expression it does. *)
-  let res = Tree_sitter_c_sharp.Parse.string expr_str in
-  match res.errors with
-  | [] -> res
-  | _ -> Tree_sitter_c_sharp.Parse.string str
+  let res = parse expr_str in
+  if is_clean res then res
+  else
+    let res = parse str in
+    if is_clean res then res
+    else
+      let places = semicolon_places lines res.extras in
+      let attempts =
+        [
+          (* `return $X` *)
+          (fun () -> accept []);
+          (fun () ->
+            search (List.filter (fun place -> not place.before_brace) places));
+          (fun () ->
+            if List.exists (fun place -> place.before_brace) places then
+              search places
+            else None);
+          (* `void $F(...) { ...`, without its last `}` *)
+          (fun () ->
+            let res = parse (str ^ "\n}") in
+            if is_clean res then Some res else None);
+        ]
+      in
+      List.find_map (fun attempt -> attempt ()) attempts
+      |> Option.value ~default:res
+
+(* An identifier of a pattern is empty when tree-sitter inserted it, as the
+ * missing name in `public $C(...) { ... }`, or when a property subpattern has
+ * no label, as in `$X is { $V }`: such a pattern is incomplete. *)
+let check_no_inserted_identifier (any : G.any) : unit =
+  let checker =
+    object
+      inherit [_] G.iter_no_id_info as super
+
+      method! visit_ident env id =
+        match id with
+        | "", _ -> raise Parsing.Parse_error
+        | _ -> super#visit_ident env id
+    end
+  in
+  checker#visit_any () any
 
 let parse_pattern str =
   H.wrap_parser
@@ -4141,4 +4635,6 @@ let parse_pattern str =
     (fun cst _extras ->
       let file = Fpath.v "<pattern>" in
       let env = { H.file; conv = H.line_col_to_pos_pattern str; extra = () } in
-      compilation_unit env cst)
+      let any = compilation_unit env cst in
+      check_no_inserted_identifier any;
+      any)

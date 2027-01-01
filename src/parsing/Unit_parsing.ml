@@ -282,6 +282,81 @@ rules:
 |});
     ]
 
+(* A C# pattern may omit the `;` at the end of a statement or a declaration,
+ * but a pattern that the `;` would complete as an empty statement, or that
+ * parses only with an identifier that tree-sitter inserts, is incomplete and is
+ * rejected. *)
+let csharp_pattern_tests () =
+  let test_parses (pattern : string) (expected : bool) () : unit =
+    match Parse_pattern.parse_pattern Lang.Csharp pattern with
+    | Ok _ when expected -> ()
+    | exception Parsing.Parse_error when not expected -> ()
+    | Ok _ -> failwith (spf "the pattern `%s` should be rejected" pattern)
+    | Error msg -> failwith (spf "the pattern `%s` is invalid: %s" pattern msg)
+    | exception Parsing.Parse_error ->
+        failwith (spf "the pattern `%s` should parse" pattern)
+  in
+  Testo.categorize "C# patterns without a final semicolon"
+    [
+      t "`return $X` parses" (test_parses "return $X" true);
+      t "`int $X = $Y` parses" (test_parses "int $X = $Y" true);
+      t "`do { ... } while ($X)` parses"
+        (test_parses "do { ... } while ($X)" true);
+      t "`if ($X) { ... } else` is rejected"
+        (test_parses "if ($X) { ... } else" false);
+      t "`void $F()` is rejected" (test_parses "void $F()" false);
+      t "`int $X` parses" (test_parses "int $X" true);
+      t "`throw` parses" (test_parses "throw" true);
+      t "`namespace $N` parses" (test_parses "namespace $N" true);
+      t "`public class $C : $B` parses"
+        (test_parses "public class $C : $B" true);
+      t "`public $C(...) { ... }` is rejected"
+        (test_parses "public $C(...) { ... }" false);
+      t "`return $X // c` parses" (test_parses "return $X // c" true);
+      t "`public int $P { ... }` parses"
+        (test_parses "public int $P { ... }" true);
+      t "`$X.Foo(...)` and an `if` parse"
+        (test_parses "$X.Foo(...)\nif ($C) { ... }" true);
+      t "`$X.Foo(...)` and a `throw` parse"
+        (test_parses "$X.Foo(...)\nthrow $E" true);
+      t "`foo(` is rejected" (test_parses "foo(" false);
+      t "`var $X = $Y.Foo()` and a `return` parse"
+        (test_parses "var $X = $Y.Foo()\nreturn $X;" true);
+      t "`$X.Foo(...)` and an assignment parse"
+        (test_parses "$X.Foo(...)\n$V = Open();" true);
+      t "an `if` with calls without `;` in its body keeps them in the body"
+        (fun () ->
+          match
+            Parse_pattern.parse_pattern Lang.Csharp "if ($C)\n{\n$A()\n$B()\n}"
+          with
+          | Ok
+              (AST_generic.S
+                 {
+                   s = If (_, _, { s = Block (_, [ _; _ ], _); _ }, None);
+                   _;
+                 }) ->
+              ()
+          | Ok any ->
+              failwith (spf "unexpected pattern: %s" (AST_generic.show_any any))
+          | Error msg -> failwith msg);
+      t "`return await $X?.Run()` parses"
+        (test_parses "return await $X?.Run()" true);
+      t "`var $X = new $T(...)` and a call parse"
+        (test_parses "var $X = new $T(...)\n$X.Foo(...)" true);
+      t "a missing `;` before a comment"
+        (test_parses "var $X = $Y.Foo() // c\nreturn $X;" true);
+      t "`namespace $N` and a class parse"
+        (test_parses "namespace $N\nclass $C { ... }" true);
+      t "a call chain that ends in an ellipsis, and a `return`"
+        (test_parses "$O.foo(). ...\nreturn $O" true);
+      t "a method without its last `}` parses"
+        (test_parses "void $F($P) {\n  ..." true);
+      t "an enum without commas is rejected"
+        (test_parses "enum $E\n{\n  $A\n  $B\n}" false);
+      t "`var ($A, $...XS) = $O` is rejected"
+        (test_parses "var ($A, $...XS) = $O" false);
+    ]
+
 let parsing_rules_with_atd_tests () =
   let dir = tests_path / "rules_v2" in
   let tests1 =
@@ -309,6 +384,7 @@ let make_tests langs_with_tolerance =
       parsing_rules_tests ();
       supply_chain_rules_tests ();
       regex_only_rules_tests ();
+      csharp_pattern_tests ();
       parsing_rules_with_atd_tests ();
     ]
 

@@ -1,0 +1,10 @@
+rules:
+- id: taint
+  mode: taint
+  languages: [csharp]
+  message: "tainted"
+  severity: INFO
+  pattern-sources:
+    - pattern: source()
+  pattern-sinks:
+    - pattern: sink(...)
